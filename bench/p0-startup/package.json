@@ -1,0 +1,29 @@
+{
+  "name": "pugillares-p0-startup",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "spec 01 P0: エディタ部品と画面の枠組みの起動時間の計測 (使い捨て)",
+  "scripts": {
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@codemirror/lang-markdown": "6.5.3",
+    "@tauri-apps/api": "2.13.0",
+    "codemirror": "6.0.2",
+    "monaco-editor": "0.58.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

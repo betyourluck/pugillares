@@ -1,6 +1,9 @@
 # Rust / Tauri
 target/
 
+# 計測用の殻が生成するスキーマ (spec 01 P0)
+bench/p0-startup/src-tauri/gen/
+
 # Node
 node_modules/
 dist/

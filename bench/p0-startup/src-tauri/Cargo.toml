@@ -1,0 +1,20 @@
+[package]
+name = "p0-startup"
+version = "0.0.0"
+description = "spec 01 P0: 起動時間の計測用の殻 (使い捨て)。どの種類でも Rust 側は同じ"
+edition = "2024"
+publish = false
+
+# リポジトリに置く将来の workspace とは混ぜない
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
+sysinfo = "0.40.5"
+
+[profile.release]
+# 製品の release と同じ前提で測るため、既定から変えない (lto・opt-level・strip を足さない)

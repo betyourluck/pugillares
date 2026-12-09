@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "計測用の殻。core の既定だけ",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
