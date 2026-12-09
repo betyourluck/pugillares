@@ -1,0 +1,122 @@
+// タブ列: 切り替え・閉じる・ドラッグで並べ替え・ホイールで横送り・左右の送りボタン (棚卸し #4)
+// HTML5 のドラッグを使うので tauri.conf.json の dragDropEnabled は false (Kataribe #88)
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Note } from '../lib/types';
+
+interface Props {
+  notes: Note[];
+  activeId: string | null;
+  onSelect(id: string): void;
+  onClose(id: string): void;
+  onMove(from: number, to: number): void;
+  onNew(): void;
+}
+
+export function TabBar({ notes, activeId, onSelect, onClose, onMove, onNew }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+
+  const updateButtons = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 0);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    const ro = new ResizeObserver(updateButtons);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      ro.disconnect();
+    };
+  }, [updateButtons]);
+
+  useEffect(() => {
+    updateButtons();
+    listRef.current?.querySelector('.tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [notes, activeId, updateButtons]);
+
+  const scrollBy = (dx: number) => listRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+
+  return (
+    <div className="tabbar">
+      <button className="tab-scroll" disabled={!canLeft} onClick={() => scrollBy(-160)} title="左へスクロール">
+        ‹
+      </button>
+      <div className="tab-list" ref={listRef} onScroll={updateButtons} role="tablist">
+        {notes.map((n, i) => (
+          <div
+            key={n.id}
+            role="tab"
+            aria-selected={n.id === activeId}
+            className={[
+              'tab',
+              n.id === activeId ? 'active' : '',
+              dragFrom === i ? 'dragging' : '',
+              dropAt === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? 'drop-after' : 'drop-before') : '',
+            ].join(' ')}
+            draggable
+            onClick={() => onSelect(n.id)}
+            onMouseDown={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onClose(n.id);
+              }
+            }}
+            onDragStart={(e) => {
+              setDragFrom(i);
+              e.dataTransfer.setData('text/plain', n.id);
+              e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              setDropAt(i);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragFrom !== null && dragFrom !== i) onMove(dragFrom, i);
+              setDragFrom(null);
+              setDropAt(null);
+            }}
+            onDragEnd={() => {
+              setDragFrom(null);
+              setDropAt(null);
+            }}
+            title={n.title}
+          >
+            <span className="tab-title">{n.title}</span>
+            <button
+              className="tab-close"
+              title="閉じる (Ctrl+W)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(n.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+      <button className="tab-scroll" disabled={!canRight} onClick={() => scrollBy(160)} title="右へスクロール">
+        ›
+      </button>
+      <button className="tab-new" onClick={onNew} title="新しいメモ (Ctrl+T)">
+        +
+      </button>
+    </div>
+  );
+}

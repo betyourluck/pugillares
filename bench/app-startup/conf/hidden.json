@@ -1,0 +1,4 @@
+{
+  "identifier": "dev.pugillares.bench.hidden",
+  "app": { "windows": [ { "label": "main", "title": "pugillares", "width": 1100, "height": 720, "minWidth": 480, "minHeight": 320, "dragDropEnabled": false, "visible": false } ] }
+}

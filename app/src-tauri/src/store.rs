@@ -1,0 +1,512 @@
+//! メモの置き場 (data_contract NoteStore — spec 01 D13)。
+//!
+//! `{dir}/<id>.json` に 1 メモ 1 ファイル。書き込みは同じフォルダの一時ファイルに書いてから rename で置き換える。
+//! 時刻は引数 `now_ms` で受け取り、壁時計を自分では読まない (テストが壁時計に頼らないため)。
+//! プロセスは 1 つだけ動く前提 (single-instance) なので、起動時に全部読んでメモリに持ち、書くたびにファイルへ写す。
+
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::error::CommandError;
+use crate::note::{self, Language, NOTE_FILE_VERSION, Note};
+
+const BROKEN_SUFFIX: &str = ".json.broken";
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OpenReport {
+    /// 読めずに `<id>.json.broken` へ脇に置いたファイル
+    pub broken: Vec<PathBuf>,
+    /// 前回の書き込みの途中で残った一時ファイルを消した数
+    pub removed_tmp: usize,
+}
+
+pub struct NoteStore {
+    dir: PathBuf,
+    notes: HashMap<String, Note>,
+}
+
+impl NoteStore {
+    /// フォルダを (無ければ作って) 読む。期限切れはここでは消さない — 呼ぶ側が続けて `sweep` する。
+    pub fn open(dir: impl Into<PathBuf>) -> Result<(Self, OpenReport), CommandError> {
+        let dir = dir.into();
+        std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("メモのフォルダを作れません", &e))?;
+        let mut notes = HashMap::new();
+        let mut report = OpenReport::default();
+        let entries = std::fs::read_dir(&dir).map_err(|e| CommandError::io("メモのフォルダを読めません", &e))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
+            if name.starts_with('.') && name.contains(".tmp.") {
+                if std::fs::remove_file(&path).is_ok() {
+                    report.removed_tmp += 1;
+                }
+                continue;
+            }
+            let Some(stem) = name.strip_suffix(".json") else { continue };
+            if !note::is_valid_id(stem) {
+                continue; // 知らないファイルには触らない
+            }
+            match read_note(&path) {
+                Ok(n) if n.id == stem && n.v == NOTE_FILE_VERSION => {
+                    notes.insert(n.id.clone(), n);
+                }
+                // 新しい版のアプリが書いたファイルは、壊れていると見なさずに残す (古い版で開いても消さない)
+                Ok(n) if n.v > NOTE_FILE_VERSION => {}
+                _ => {
+                    let to = dir.join(format!("{stem}{BROKEN_SUFFIX}"));
+                    if std::fs::rename(&path, &to).is_ok() {
+                        report.broken.push(to);
+                    }
+                }
+            }
+        }
+        Ok((Self { dir, notes }, report))
+    }
+
+    #[cfg(test)]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// 期限内のメモを order 順に
+    pub fn list(&self, now_ms: i64) -> Vec<Note> {
+        let mut v: Vec<Note> = self.notes.values().filter(|n| !n.is_expired(now_ms)).cloned().collect();
+        v.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.created_at_ms.cmp(&b.created_at_ms)));
+        v
+    }
+
+    /// いちばん近い期限 (期限切れが残っていればそれも含む)
+    pub fn next_expiry_ms(&self) -> Option<i64> {
+        self.notes.values().map(Note::expires_at_ms).min()
+    }
+
+    /// 期限切れを消して、その id を返す。脇に置いた壊れたファイルも、最長の保持期間を過ぎたら消す。
+    /// ファイルを消せなかったメモはメモリに残し、次の sweep でもう一度消す (list には出ない)。
+    pub fn sweep(&mut self, now_ms: i64) -> Vec<String> {
+        let expired: Vec<String> =
+            self.notes.values().filter(|n| n.is_expired(now_ms)).map(|n| n.id.clone()).collect();
+        let mut done = Vec::new();
+        for id in expired {
+            match remove_if_exists(&self.note_path(&id)) {
+                Ok(()) => {
+                    self.notes.remove(&id);
+                    done.push(id);
+                }
+                Err(_) => done.push(id),
+            }
+        }
+        self.sweep_broken(now_ms);
+        done.sort();
+        done
+    }
+
+    pub fn create(&mut self, now_ms: i64, language: Option<Language>, duration_ms: Option<i64>) -> Result<Note, CommandError> {
+        let duration_ms = duration_ms.unwrap_or(note::DEFAULT_DURATION_MS);
+        check_duration(duration_ms)?;
+        let order = self.notes.values().map(|n| n.order + 1).max().unwrap_or(0);
+        let n = Note {
+            v: NOTE_FILE_VERSION,
+            id: note::new_id(),
+            title: note::title_from_content(""),
+            content: String::new(),
+            language: language.unwrap_or_default(),
+            created_at_ms: now_ms,
+            duration_ms,
+            order,
+        };
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    /// 本文を置き換える。タイトルは本文から作り直す。返すのは新しいタイトル
+    pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<String, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        n.title = note::title_from_content(&content);
+        n.content = content;
+        let title = n.title.clone();
+        self.put(n)?;
+        Ok(title)
+    }
+
+    /// 保持期間を変える。起点は作成時刻のまま (spec 01 D2)。新しい期限がもう過ぎていれば、次の sweep で消える
+    pub fn set_duration(&mut self, now_ms: i64, id: &str, duration_ms: i64) -> Result<Note, CommandError> {
+        check_duration(duration_ms)?;
+        let mut n = self.live(now_ms, id)?.clone();
+        n.duration_ms = duration_ms;
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    pub fn set_language(&mut self, now_ms: i64, id: &str, language: Language) -> Result<Note, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        n.language = language;
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    pub fn delete(&mut self, id: &str) -> Result<(), CommandError> {
+        check_id(id)?;
+        if !self.notes.contains_key(id) {
+            return Err(CommandError::not_found(id));
+        }
+        remove_if_exists(&self.note_path(id)).map_err(|e| CommandError::io("メモを消せません", &e))?;
+        self.notes.remove(id);
+        Ok(())
+    }
+
+    /// 直前に閉じたメモを戻す (spec 01 棚卸し #6)。作成時刻は元のまま。並びは元の位置 (はみ出せば末尾) に差し込む
+    pub fn restore(&mut self, now_ms: i64, mut n: Note) -> Result<Note, CommandError> {
+        check_id(&n.id)?;
+        check_duration(n.duration_ms)?;
+        if self.notes.contains_key(&n.id) {
+            return Err(CommandError::invalid("同じ id のメモが既にあります"));
+        }
+        if n.is_expired(now_ms) {
+            return Err(CommandError::expired());
+        }
+        n.v = NOTE_FILE_VERSION;
+        n.title = note::title_from_content(&n.content);
+        let mut ids: Vec<String> = self.list(now_ms).into_iter().map(|x| x.id).collect();
+        let at = (n.order as usize).min(ids.len());
+        ids.insert(at, n.id.clone());
+        n.order = at as u32;
+        self.put(n.clone())?;
+        self.apply_order(&ids)?;
+        Ok(self.notes[&n.id].clone())
+    }
+
+    /// 並びを置き換える。ids は期限内のメモ全部をちょうど 1 回ずつ含む必要がある
+    pub fn reorder(&mut self, now_ms: i64, ids: &[String]) -> Result<(), CommandError> {
+        let mut current: Vec<String> = self.list(now_ms).into_iter().map(|n| n.id).collect();
+        let mut given = ids.to_vec();
+        current.sort();
+        given.sort();
+        if current != given {
+            return Err(CommandError::invalid("並べ替えの一覧が今のメモと合いません"));
+        }
+        self.apply_order(ids)
+    }
+
+    /// 全消去。脇に置いた壊れたファイルも消す
+    pub fn delete_all(&mut self) -> Result<(), CommandError> {
+        let ids: Vec<String> = self.notes.keys().cloned().collect();
+        for id in ids {
+            remove_if_exists(&self.note_path(&id)).map_err(|e| CommandError::io("メモを消せません", &e))?;
+            self.notes.remove(&id);
+        }
+        for path in self.broken_files() {
+            let _ = remove_if_exists(&path);
+        }
+        Ok(())
+    }
+
+    // --- 内側 ---
+
+    fn note_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.json"))
+    }
+
+    fn live(&self, now_ms: i64, id: &str) -> Result<&Note, CommandError> {
+        check_id(id)?;
+        let n = self.notes.get(id).ok_or_else(|| CommandError::not_found(id))?;
+        if n.is_expired(now_ms) {
+            return Err(CommandError::expired());
+        }
+        Ok(n)
+    }
+
+    /// ファイルに書いてからメモリを置き換える (書けなかったらメモリも変えない)
+    fn put(&mut self, n: Note) -> Result<(), CommandError> {
+        let bytes = serde_json::to_vec_pretty(&n)
+            .map_err(|e| CommandError::new(crate::error::ErrorCode::Io, format!("メモを書き出せません: {e}")))?;
+        write_atomic(&self.note_path(&n.id), &bytes).map_err(|e| CommandError::io("メモを保存できません", &e))?;
+        self.notes.insert(n.id.clone(), n);
+        Ok(())
+    }
+
+    /// order を ids の並びに揃える。変わったものだけ書く
+    fn apply_order(&mut self, ids: &[String]) -> Result<(), CommandError> {
+        for (i, id) in ids.iter().enumerate() {
+            let Some(n) = self.notes.get(id) else { continue };
+            if n.order != i as u32 {
+                let mut m = n.clone();
+                m.order = i as u32;
+                self.put(m)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn broken_files(&self) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(BROKEN_SUFFIX)))
+            .collect()
+    }
+
+    fn sweep_broken(&self, now_ms: i64) {
+        for path in self.broken_files() {
+            let modified_ms = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64);
+            if let Some(m) = modified_ms
+                && now_ms.saturating_sub(m) >= note::MAX_DURATION_MS
+            {
+                let _ = remove_if_exists(&path);
+            }
+        }
+    }
+}
+
+fn check_id(id: &str) -> Result<(), CommandError> {
+    if note::is_valid_id(id) { Ok(()) } else { Err(CommandError::invalid("メモの id の形が違います")) }
+}
+
+fn check_duration(ms: i64) -> Result<(), CommandError> {
+    if note::is_valid_duration(ms) { Ok(()) } else { Err(CommandError::invalid(format!("保持期間 {ms} ms は選べません"))) }
+}
+
+fn read_note(path: &Path) -> Result<Note, ()> {
+    let text = std::fs::read_to_string(path).map_err(|_| ())?;
+    serde_json::from_str(&text).map_err(|_| ())
+}
+
+fn remove_if_exists(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// 同じフォルダの一時ファイルへ書いてから rename する。途中で落ちても前の版か新しい版のどちらかが残る。
+/// fsync はしない (書き捨てのメモなので、電源断で直前の数百 ms を失うのは受け入れる — spec 01 P1 設計)
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| std::io::Error::new(ErrorKind::InvalidInput, "保存先のフォルダがありません"))?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("note");
+    let tmp = dir.join(format!(".{name}.tmp.{}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// 壁時計 (Unix 時刻 ms)。テストでは使わない
+pub fn system_now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_millis() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use crate::note::{DEFAULT_DURATION_MS, MAX_DURATION_MS};
+
+    const HOUR: i64 = 3_600_000;
+    const T0: i64 = 1_800_000_000_000; // 固定の時刻。壁時計は読まない
+
+    fn fresh() -> (tempfile::TempDir, NoteStore) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, report) = NoteStore::open(tmp.path().join("notes")).unwrap();
+        assert_eq!(report, OpenReport::default());
+        (tmp, store)
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> =
+            std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn create_writes_one_file_and_survives_reopen() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, None).unwrap();
+        assert_eq!(n.duration_ms, DEFAULT_DURATION_MS);
+        assert_eq!(n.language, Language::Markdown);
+        assert_eq!(n.content, "");
+        assert_eq!(files(s.dir()), vec![format!("{}.json", n.id)]);
+
+        let title = s.update_content(T0 + 1, &n.id, "# 買い物\n牛乳".into()).unwrap();
+        assert_eq!(title, "買い物");
+
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        let listed = again.list(T0 + 2);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].content, "# 買い物\n牛乳");
+        assert_eq!(listed[0].title, "買い物");
+        assert_eq!(listed[0].created_at_ms, T0);
+    }
+
+    #[test]
+    fn editing_does_not_extend_expiry() {
+        // spec 01 D2: 起点は作成時刻。編集し続けても延びない
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, Some(HOUR)).unwrap();
+        s.update_content(T0 + HOUR - 1, &n.id, "まだ書ける".into()).unwrap();
+        assert_eq!(s.next_expiry_ms(), Some(T0 + HOUR));
+        let err = s.update_content(T0 + HOUR, &n.id, "もう遅い".into()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Expired);
+    }
+
+    #[test]
+    fn sweep_removes_every_expired_note_not_just_one() {
+        // 前身の穴: 開いているタブしか見ていなかった。ここでは全メモを見る
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let b = s.create(T0, None, Some(HOUR)).unwrap();
+        let keep = s.create(T0, None, Some(6 * HOUR)).unwrap();
+        assert!(s.sweep(T0 + HOUR - 1).is_empty());
+
+        let mut gone = s.sweep(T0 + HOUR);
+        gone.sort();
+        let mut want = vec![a.id.clone(), b.id.clone()];
+        want.sort();
+        assert_eq!(gone, want);
+        assert_eq!(files(s.dir()), vec![format!("{}.json", keep.id)]);
+        assert_eq!(s.list(T0 + HOUR).len(), 1);
+        assert_eq!(s.next_expiry_ms(), Some(T0 + 6 * HOUR));
+    }
+
+    #[test]
+    fn list_hides_expired_even_before_sweep() {
+        let (_tmp, mut s) = fresh();
+        s.create(T0, None, Some(HOUR)).unwrap();
+        assert_eq!(s.list(T0 + HOUR).len(), 0);
+    }
+
+    #[test]
+    fn changing_duration_recomputes_from_creation() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, Some(6 * HOUR)).unwrap();
+        let m = s.set_duration(T0 + 2 * HOUR, &n.id, HOUR).unwrap();
+        assert_eq!(m.created_at_ms, T0);
+        assert_eq!(m.expires_at_ms(), T0 + HOUR); // もう過ぎている → 次の sweep で消える
+        assert_eq!(s.sweep(T0 + 2 * HOUR), vec![n.id]);
+    }
+
+    #[test]
+    fn rejects_durations_outside_the_choices_and_bad_ids() {
+        let (_tmp, mut s) = fresh();
+        assert_eq!(s.create(T0, None, Some(5)).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(s.update_content(T0, "../x", String::new()).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            s.update_content(T0, "0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6", String::new()).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+        assert!(files(s.dir()).is_empty());
+    }
+
+    #[test]
+    fn reorder_requires_exact_set_and_rewrites_order() {
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        let b = s.create(T0, None, None).unwrap();
+        let c = s.create(T0, None, None).unwrap();
+        assert_eq!(s.reorder(T0, &[a.id.clone(), b.id.clone()]).unwrap_err().code, ErrorCode::InvalidArgument);
+        s.reorder(T0, &[c.id.clone(), a.id.clone(), b.id.clone()]).unwrap();
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        let ids: Vec<String> = again.list(T0).into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, vec![c.id, a.id, b.id]);
+    }
+
+    #[test]
+    fn restore_puts_note_back_at_its_place_with_original_creation_time() {
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        let b = s.create(T0, None, None).unwrap();
+        let c = s.create(T0, None, None).unwrap();
+        s.update_content(T0, &b.id, "戻したい".into()).unwrap();
+        let closed = s.list(T0).into_iter().find(|n| n.id == b.id).unwrap();
+        s.delete(&b.id).unwrap();
+
+        let back = s.restore(T0 + 10, closed.clone()).unwrap();
+        assert_eq!(back.created_at_ms, T0);
+        assert_eq!(back.content, "戻したい");
+        let ids: Vec<String> = s.list(T0 + 10).into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, vec![a.id, b.id.clone(), c.id]);
+
+        // 2 回は戻せない
+        assert_eq!(s.restore(T0 + 10, closed.clone()).unwrap_err().code, ErrorCode::InvalidArgument);
+        // 期限を過ぎていたら戻さない
+        s.delete(&b.id).unwrap();
+        assert_eq!(s.restore(T0 + DEFAULT_DURATION_MS, closed).unwrap_err().code, ErrorCode::Expired);
+    }
+
+    #[test]
+    fn restore_recomputes_title_instead_of_trusting_caller() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, None).unwrap();
+        s.delete(&n.id).unwrap();
+        let mut forged = n.clone();
+        forged.content = "本当の 1 行目".into();
+        forged.title = "嘘のタイトル".into();
+        assert_eq!(s.restore(T0, forged).unwrap().title, "本当の 1 行目");
+    }
+
+    #[test]
+    fn broken_file_is_set_aside_not_deleted_and_cleaned_after_max_retention() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("notes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6";
+        std::fs::write(dir.join(format!("{id}.json")), b"{ not json").unwrap();
+        std::fs::write(dir.join(".abc.json.tmp.123"), b"half").unwrap();
+        std::fs::write(dir.join("readme.txt"), b"not ours").unwrap();
+
+        let (mut s, report) = NoteStore::open(dir.clone()).unwrap();
+        assert_eq!(report.broken, vec![dir.join(format!("{id}{BROKEN_SUFFIX}"))]);
+        assert_eq!(report.removed_tmp, 1);
+        assert_eq!(files(&dir), vec![format!("{id}{BROKEN_SUFFIX}"), "readme.txt".to_string()]);
+
+        // 脇に置いたファイルは最長の保持期間までは残す (更新時刻はいまの壁時計なので、それを起点に測る)
+        let now = system_now_ms();
+        s.sweep(now + MAX_DURATION_MS - HOUR);
+        assert_eq!(files(&dir).len(), 2);
+        s.sweep(now + MAX_DURATION_MS + HOUR);
+        assert_eq!(files(&dir), vec!["readme.txt".to_string()]);
+    }
+
+    #[test]
+    fn newer_file_version_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("notes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6";
+        let future = format!(
+            r#"{{"v":2,"id":"{id}","title":"t","content":"c","language":"markdown","created_at_ms":{T0},"duration_ms":3600000,"order":0}}"#
+        );
+        std::fs::write(dir.join(format!("{id}.json")), future).unwrap();
+        let (s, report) = NoteStore::open(dir.clone()).unwrap();
+        assert!(report.broken.is_empty());
+        assert!(s.list(T0).is_empty());
+        assert_eq!(files(&dir), vec![format!("{id}.json")]);
+    }
+
+    #[test]
+    fn delete_all_removes_notes_and_broken_files() {
+        let (_tmp, mut s) = fresh();
+        s.create(T0, None, None).unwrap();
+        s.create(T0, None, None).unwrap();
+        std::fs::write(s.dir().join(format!("0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6{BROKEN_SUFFIX}")), b"x").unwrap();
+        s.delete_all().unwrap();
+        assert!(files(s.dir()).is_empty());
+        assert!(s.list(T0).is_empty());
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_file_and_leaves_no_tmp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("a.json");
+        write_atomic(&p, b"one").unwrap();
+        write_atomic(&p, b"two").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"two");
+        assert_eq!(files(tmp.path()), vec!["a.json".to_string()]);
+    }
+}

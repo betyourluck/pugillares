@@ -61,3 +61,14 @@
   窓の位置を覚えるのを足す）・D13（P1 設計 rev1 を採る。identifier は dev.pugillares.app）。data_contract v4 で accepted に。
   U7-a（桁のルーラー）は Neo が案を出さずに問いの形で書いていたので「案のとおり」では決まらないと読み、未決のまま残した。
 - 利用者が U7-a を決めた: 桁のルーラーは残す → spec 01 D14。data_contract v5（UiPrefs.pugi.ruler を確定）。P1 に未決は無くなった。
+- コミット 4fc4899（P1 設計）。続けて P1 を実装した（利用者の指示「コミットして実装へ」）。
+  - Rust: note・store・lib（コマンド・期限切れの見張り・single-instance・window-state）・bench。テスト 20 本は初回から緑だったので、
+    sweep を「1 件だけ消す」に壊して赤になることを確かめてから戻した。画面: host（CodeMirror の持ち主）・ruler・preview・ui。テスト 13 本、
+    プレビューのエスケープを外して赤になることを確かめた。
+  - 起動時間を「すぐ出す」「画面ができてから出す」の 2 形で測った（bench/app-startup）。最初の計測で隠す形の窓が約 55 ms で出たので
+    調べ、2 つの罠を見つけた: window-state プラグインが見えていたかまで復元していた（failures #3）/ MainWindowHandle が Tao の内部の窓を
+    拾っていた（failures #2 — P0 の t_window も同じ誤り。spec 01 の P0 の記述に印を付けた）。直した後: すぐ出す形 窓 86 ms・入力 919 ms、
+    隠す形 窓 838 ms・入力 1038 ms。U10（窓を出す時機）を未決に足した。
+  - computer-use はこの製品が起動メニューに無いので使えず、PrintWindow で画面をキャプチャして見た。エディタの地の色が oneDark の
+    #282c34 のままだったので、Prec.highest で前身の色に揃えた。文字入力・日本語入力・タブ操作は利用者に確かめてもらう。
+- 利用者が U10 を決めた: 窓は起動してすぐ出す（「すぐ出すのまま」）→ spec 01 D15。製品のコードは変えない。

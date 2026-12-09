@@ -1,0 +1,221 @@
+//! pugillares — 時間が来ると消える書き捨てのエディタ (spec 01)。
+//!
+//! メモは Rust 側の NoteStore に置き、期限切れを決めるのは Rust だけ (spec 01 D13)。画面はコマンドを呼ぶだけ。
+
+mod bench;
+mod error;
+mod note;
+mod store;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{Emitter, Manager, State};
+use tokio::sync::Notify;
+
+use crate::error::CommandError;
+use crate::note::{Language, Note};
+use crate::store::{NoteStore, system_now_ms};
+
+/// 見張りが眠る長さの上限。スリープからの復帰や時計の変更でずれても、この長さ以内に追いつく
+const WATCH_MAX_SLEEP: Duration = Duration::from_secs(60);
+/// 消せなかったメモが残っているときに、もう一度消しにいくまでの間
+const WATCH_RETRY: Duration = Duration::from_secs(1);
+/// 窓を隠したまま起動したとき、画面が出せと言わなくてもこの長さで必ず出す (Lorelei の SHOW_WINDOW_FALLBACK と同じ保険)
+const SHOW_WINDOW_FALLBACK: Duration = Duration::from_secs(3);
+/// 期限ちょうどに起きると壁時計の丸めで「まだ」と判定しうるので、少しだけ遅らせて起きる
+const WATCH_MARGIN_MS: i64 = 5;
+
+pub const EVENT_NOTES_EXPIRED: &str = "notes_expired";
+
+struct AppState {
+    store: Mutex<NoteStore>,
+    /// 期限が変わったら見張りを起こす (いちばん近い期限まで眠り直させる)
+    wake: Arc<Notify>,
+}
+
+impl AppState {
+    fn store(&self) -> MutexGuard<'_, NoteStore> {
+        // 毒されたロックでも中身 (メモの一覧) は書きかけにならない作りなので、そのまま使う
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct NotesExpired {
+    ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ContentSaved {
+    id: String,
+    title: String,
+}
+
+// --- コマンド (data_contract commands) ---
+
+#[tauri::command]
+fn list_notes(state: State<'_, AppState>) -> Vec<Note> {
+    state.store().list(system_now_ms())
+}
+
+#[tauri::command]
+fn create_note(state: State<'_, AppState>, language: Option<Language>, duration_ms: Option<i64>) -> Result<Note, CommandError> {
+    let n = state.store().create(system_now_ms(), language, duration_ms)?;
+    state.wake.notify_one();
+    Ok(n)
+}
+
+#[tauri::command]
+fn update_note_content(state: State<'_, AppState>, id: String, content: String) -> Result<ContentSaved, CommandError> {
+    let title = state.store().update_content(system_now_ms(), &id, content)?;
+    Ok(ContentSaved { id, title })
+}
+
+#[tauri::command]
+fn set_note_duration(state: State<'_, AppState>, id: String, duration_ms: i64) -> Result<Note, CommandError> {
+    let n = state.store().set_duration(system_now_ms(), &id, duration_ms)?;
+    state.wake.notify_one();
+    Ok(n)
+}
+
+#[tauri::command]
+fn set_note_language(state: State<'_, AppState>, id: String, language: Language) -> Result<Note, CommandError> {
+    state.store().set_language(system_now_ms(), &id, language)
+}
+
+#[tauri::command]
+fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+    state.store().delete(&id)
+}
+
+#[tauri::command]
+fn restore_note(state: State<'_, AppState>, note: Note) -> Result<Note, CommandError> {
+    let n = state.store().restore(system_now_ms(), note)?;
+    state.wake.notify_one();
+    Ok(n)
+}
+
+#[tauri::command]
+fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), CommandError> {
+    state.store().reorder(system_now_ms(), &ids)
+}
+
+#[tauri::command]
+fn delete_all_notes(state: State<'_, AppState>) -> Result<(), CommandError> {
+    state.store().delete_all()
+}
+
+// --- 期限切れの見張り ---
+
+/// 次に起きるまでの長さ。いちばん近い期限まで (少し遅らせて)、ただし長くても WATCH_MAX_SLEEP。
+/// 期限がもう過ぎている (消せずに残っている) なら WATCH_RETRY 後にもう一度
+fn watch_sleep(next_expiry_ms: Option<i64>, now_ms: i64) -> Duration {
+    match next_expiry_ms {
+        None => WATCH_MAX_SLEEP,
+        Some(t) if t <= now_ms => WATCH_RETRY,
+        Some(t) => {
+            let ms = (t - now_ms + WATCH_MARGIN_MS) as u64;
+            Duration::from_millis(ms).min(WATCH_MAX_SLEEP)
+        }
+    }
+}
+
+async fn watch_expiry(app: tauri::AppHandle, wake: Arc<Notify>) {
+    loop {
+        let (gone, next) = {
+            let state = app.state::<AppState>();
+            let mut store = state.store();
+            let gone = store.sweep(system_now_ms());
+            (gone, store.next_expiry_ms())
+        };
+        // 送れなくても握りつぶさない: 画面に届かなくても次の list_notes で消えているが、届かなかったことは残す
+        if !gone.is_empty()
+            && let Err(e) = app.emit(EVENT_NOTES_EXPIRED, NotesExpired { ids: gone })
+        {
+            eprintln!("pugillares: notes_expired を送れません: {e}");
+        }
+        let d = watch_sleep(next, system_now_ms());
+        tokio::select! {
+            _ = tokio::time::sleep(d) => {}
+            _ = wake.notified() => {}
+        }
+    }
+}
+
+// --- 組み立て ---
+
+/// generate_context! はここ 1 か所でだけ展開する (Lorelei #35: 複数回の展開は macOS でだけビルドが落ちる)
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
+pub fn run() {
+    bench::mark_main();
+    tauri::Builder::default()
+        // 1 つだけ動かす。2 つ目は既存の窓を前に出して終わる。最初に登録する (spec 01 D12)
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        // 位置と大きさだけを覚える。VISIBLE を含めると、保存時に見えていた窓を復元の時点で出してしまい、
+        // 「画面ができてから出す」が効かない (2026-12-10 計測で確かめた)
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+                .build(),
+        )
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?.join("notes");
+            let (mut store, report) = NoteStore::open(dir)?;
+            for p in &report.broken {
+                eprintln!("pugillares: 読めないメモを脇に置きました: {}", p.display());
+            }
+            // 起動時: 期限切れを消してから画面に渡す
+            store.sweep(system_now_ms());
+            let wake = Arc::new(Notify::new());
+            app.manage(AppState { store: Mutex::new(store), wake: wake.clone() });
+            tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), wake));
+            if let Some(w) = app.get_webview_window("main") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(SHOW_WINDOW_FALLBACK).await;
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                    }
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_notes,
+            create_note,
+            update_note_content,
+            set_note_duration,
+            set_note_language,
+            delete_note,
+            restore_note,
+            reorder_notes,
+            delete_all_notes,
+            bench::bench_ready,
+        ])
+        .run(context())
+        .expect("pugillares を起動できません");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watcher_sleeps_until_nearest_expiry_but_not_longer_than_cap() {
+        assert_eq!(watch_sleep(None, 0), WATCH_MAX_SLEEP);
+        assert_eq!(watch_sleep(Some(10_000), 0), Duration::from_millis(10_005));
+        assert_eq!(watch_sleep(Some(3_600_000), 0), WATCH_MAX_SLEEP);
+        assert_eq!(watch_sleep(Some(5), 5), WATCH_RETRY);
+        assert_eq!(watch_sleep(Some(0), 5), WATCH_RETRY);
+    }
+}

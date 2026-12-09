@@ -1,0 +1,422 @@
+// 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { EditorHost, type Stats } from './editor/host';
+import { api } from './lib/tauri';
+import { moveItem, renumber } from './lib/order';
+import { FONT_SIZES, clampFontSize, savePrefs, type Prefs } from './lib/prefs';
+import {
+  DEFAULT_DURATION_MS,
+  DURATIONS,
+  LANGUAGES,
+  errorText,
+  expiresAt,
+  isCommandError,
+  type Language,
+  type Note,
+} from './lib/types';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { Countdown } from './ui/Countdown';
+import { TabBar } from './ui/TabBar';
+
+const Preview = lazy(() => import('./preview/Preview'));
+
+const MESSAGE_MS = 3000;
+
+export function App({ initialPrefs }: { initialPrefs: Prefs }) {
+  const editorEl = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<EditorHost | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<Prefs>(initialPrefs);
+  const [stats, setStats] = useState<Stats>({ line: 1, col: 1, lines: 1, chars: 0 });
+  const [message, setMessage] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [previewText, setPreviewText] = useState('');
+  const closedRef = useRef<Note | null>(null);
+
+  // イベントの受け口から最新の値を読むため
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
+
+  const say = useCallback((text: string) => setMessage(text), []);
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => setMessage(null), MESSAGE_MS);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  // --- 設定 ---
+  useEffect(() => {
+    savePrefs(prefs);
+    document.documentElement.dataset.theme = prefs.theme;
+    hostRef.current?.setTheme(prefs.theme);
+  }, [prefs.theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    savePrefs(prefs);
+    hostRef.current?.setFontSize(prefs.fontSize);
+  }, [prefs.fontSize]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    savePrefs(prefs);
+    hostRef.current?.setRuler(prefs.ruler);
+  }, [prefs.ruler]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    savePrefs(prefs);
+    hostRef.current?.setTextListener(prefs.preview === 'split' ? setPreviewText : null);
+  }, [prefs.preview]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --- メモの操作 ---
+  const switchTo = useCallback((note: Note) => {
+    const host = hostRef.current;
+    if (!host) return;
+    host.open(note);
+    setActiveId(note.id);
+    host.focus();
+  }, []);
+
+  const newNote = useCallback(async () => {
+    const current = notesRef.current.find((n) => n.id === activeRef.current);
+    try {
+      const n = await api.createNote('markdown', current?.duration_ms ?? DEFAULT_DURATION_MS);
+      setNotes((ns) => [...ns, n]);
+      switchTo(n);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }, [say, switchTo]);
+
+  /** 一覧から外す (閉じた・期限切れ)。開いていたメモが外れたら末尾のメモへ、無くなったら新しく作る (前身と同じ) */
+  const removeLocal = useCallback(
+    (ids: string[]) => {
+      const host = hostRef.current;
+      for (const id of ids) host?.forget(id);
+      const remaining = notesRef.current.filter((n) => !ids.includes(n.id));
+      setNotes(remaining);
+      notesRef.current = remaining;
+      if (activeRef.current && ids.includes(activeRef.current)) {
+        activeRef.current = null;
+        const last = remaining[remaining.length - 1];
+        if (last) switchTo(last);
+        else void newNote();
+      }
+    },
+    [newNote, switchTo],
+  );
+
+  const closeNote = useCallback(
+    async (id: string) => {
+      const meta = notesRef.current.find((n) => n.id === id);
+      if (!meta) return;
+      const content = hostRef.current?.textOf(id) ?? meta.content;
+      try {
+        await api.deleteNote(id);
+      } catch (e) {
+        say(errorText(e));
+        return;
+      }
+      // 直前に閉じた 1 枚だけ、アプリを閉じるまでメモリに持つ (Ctrl+Shift+T で戻す — 棚卸し #6)
+      closedRef.current = { ...meta, content };
+      removeLocal([id]);
+    },
+    [removeLocal, say],
+  );
+
+  const restoreClosed = useCallback(async () => {
+    const closed = closedRef.current;
+    if (!closed) return;
+    closedRef.current = null;
+    try {
+      const n = await api.restoreNote(closed);
+      const list = notesRef.current.slice();
+      list.splice(Math.min(n.order, list.length), 0, n);
+      setNotes(renumber(list));
+      switchTo(n);
+    } catch (e) {
+      say(isCommandError(e) && e.code === 'expired' ? '保持期間を過ぎていたので戻せません' : errorText(e));
+    }
+  }, [say, switchTo]);
+
+  const moveTab = useCallback(
+    async (from: number, to: number) => {
+      const next = renumber(moveItem(notesRef.current, from, to));
+      setNotes(next);
+      try {
+        await api.reorderNotes(next.map((n) => n.id));
+      } catch (e) {
+        say(errorText(e));
+        setNotes(await api.listNotes());
+      }
+    },
+    [say],
+  );
+
+  const replaceNote = (n: Note) => setNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, ...n, content: x.content } : x)));
+
+  const setDuration = async (ms: number) => {
+    if (!activeId) return;
+    try {
+      replaceNote(await api.setNoteDuration(activeId, ms));
+    } catch (e) {
+      say(errorText(e));
+    }
+  };
+
+  const setLanguage = async (lang: Language) => {
+    if (!activeId) return;
+    try {
+      replaceNote(await api.setNoteLanguage(activeId, lang));
+      hostRef.current?.setLanguage(activeId, lang);
+    } catch (e) {
+      say(errorText(e));
+    }
+  };
+
+  const copyAll = async () => {
+    const text = activeId ? hostRef.current?.textOf(activeId) : undefined;
+    if (text === undefined) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      say('全文をコピーしました');
+    } catch (e) {
+      say(`コピーできません: ${errorText(e)}`);
+    }
+  };
+
+  const clearAll = async () => {
+    setConfirmClear(false);
+    try {
+      await api.deleteAllNotes();
+    } catch (e) {
+      say(errorText(e));
+      return;
+    }
+    hostRef.current?.forgetAll();
+    closedRef.current = null;
+    notesRef.current = [];
+    activeRef.current = null;
+    setNotes([]);
+    setActiveId(null);
+    await newNote();
+  };
+
+  // --- 起動: エディタを作り、一覧を読み、最初のメモを開く ---
+  useEffect(() => {
+    let cancelled = false;
+    const host = new EditorHost(
+      editorEl.current!,
+      { theme: initialPrefs.theme, fontSize: initialPrefs.fontSize, ruler: initialPrefs.ruler },
+      {
+        onSaved: (id, title) => setNotes((ns) => ns.map((n) => (n.id === id && n.title !== title ? { ...n, title } : n))),
+        onSaveError: (_id, e) => {
+          // 期限切れはまもなく notes_expired で消えるので黙る。それ以外は見せる
+          if (!(isCommandError(e) && e.code === 'expired')) say(`保存できません: ${errorText(e)}`);
+        },
+        onStats: setStats,
+        onZoom: (step) =>
+          setPrefs((p) => {
+            const i = FONT_SIZES.findIndex((s) => s >= p.fontSize);
+            const at = Math.max(0, Math.min(FONT_SIZES.length - 1, (i < 0 ? FONT_SIZES.length - 1 : i) + step));
+            return { ...p, fontSize: clampFontSize(FONT_SIZES[at]) };
+          }),
+      },
+      (id, content) => api.updateNoteContent(id, content),
+    );
+    hostRef.current = host;
+    if (initialPrefs.preview === 'split') host.setTextListener(setPreviewText);
+
+    (async () => {
+      let list = await api.listNotes();
+      if (cancelled) return;
+      if (list.length === 0) list = [await api.createNote('markdown', DEFAULT_DURATION_MS)];
+      if (cancelled) return;
+      setNotes(list);
+      notesRef.current = list;
+      const first = list[0];
+      host.open(first);
+      setActiveId(first.id);
+      host.focus();
+      // 窓を隠したまま起動する形では、ここで初めて窓が出る。出てから「入力できる」を知らせる
+      await api.showWindow().catch(() => {});
+      if (cancelled) return;
+      // 入力できるようになった時点の知らせ (PUGI_BENCH_OUT があるときだけ Rust が書く — spec 01 D9)
+      requestAnimationFrame(() => requestAnimationFrame(() => !cancelled && void api.benchReady()));
+    })().catch((e) => say(errorText(e)));
+
+    return () => {
+      cancelled = true;
+      host.destroy();
+      hostRef.current = null;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --- Rust からの期限切れ ---
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    api
+      .onNotesExpired((ids) => {
+        const known = ids.filter((id) => notesRef.current.some((n) => n.id === id));
+        if (known.length) removeLocal(known);
+      })
+      .then((u) => (cancelled ? u() : (unlisten = u)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [removeLocal]);
+
+  // --- 書きかけを逃さない: 窓を閉じる・隠れる・離れるとき ---
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    api
+      .onCloseRequested(async () => {
+        await hostRef.current?.flushAll();
+      })
+      .then((u) => (cancelled ? u() : (unlisten = u)))
+      .catch(() => {});
+    const flush = () => void hostRef.current?.flushAll();
+    const onVisibility = () => document.visibilityState === 'hidden' && flush();
+    window.addEventListener('blur', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      window.removeEventListener('blur', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // --- キー (前身と同じ: Ctrl+T 新規・Ctrl+W 閉じる・Ctrl+S 何もしない。足したのは Ctrl+Shift+T) ---
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod && e.key !== 'F5') return;
+      const k = e.key.toLowerCase();
+      if (mod && k === 't' && e.shiftKey) {
+        e.preventDefault();
+        void restoreClosed();
+      } else if (mod && k === 't') {
+        e.preventDefault();
+        void newNote();
+      } else if (mod && k === 'w') {
+        e.preventDefault();
+        if (activeRef.current) void closeNote(activeRef.current);
+      } else if (mod && k === 's') {
+        e.preventDefault();
+      } else if (!import.meta.env.DEV && ((mod && (k === 'r' || k === 'p')) || e.key === 'F5')) {
+        // WebView の再読み込みと印刷を止める (印刷は落とした — spec 01 D12)
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }, [closeNote, newNote, restoreClosed]);
+
+  const active = notes.find((n) => n.id === activeId);
+  const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
+
+  return (
+    <div className="app">
+      <TabBar
+        notes={notes}
+        activeId={activeId}
+        onSelect={(id) => {
+          const n = notesRef.current.find((x) => x.id === id);
+          if (n) switchTo(n);
+        }}
+        onClose={(id) => void closeNote(id)}
+        onMove={(from, to) => void moveTab(from, to)}
+        onNew={() => void newNote()}
+      />
+      <div className="toolbar">
+        <label className="field" title="保持期間 (作成時刻から数える)">
+          <span>保持</span>
+          <select value={active?.duration_ms ?? DEFAULT_DURATION_MS} onChange={(e) => void setDuration(Number(e.target.value))}>
+            {DURATIONS.map((d) => (
+              <option key={d.ms} value={d.ms}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {active && <Countdown expiresAt={expiresAt(active)} />}
+        <label className="field" title="言語の色分け">
+          <span>言語</span>
+          <select value={active?.language ?? 'markdown'} onChange={(e) => void setLanguage(e.target.value as Language)}>
+            {LANGUAGES.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" title="文字サイズ (Ctrl+ホイールでも変わる)">
+          <span>文字</span>
+          <select value={prefs.fontSize} onChange={(e) => setPrefs((p) => ({ ...p, fontSize: clampFontSize(Number(e.target.value)) }))}>
+            {(FONT_SIZES.includes(prefs.fontSize as (typeof FONT_SIZES)[number]) ? FONT_SIZES : [...FONT_SIZES, prefs.fontSize].sort((a, b) => a - b)).map(
+              (s) => (
+                <option key={s} value={s}>
+                  {s}px
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <span className="spacer" />
+        <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
+          コピー
+        </button>
+        <button
+          className={`btn ${prefs.preview === 'split' ? 'active' : ''}`}
+          onClick={() => setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }))}
+          title="Markdown のプレビュー"
+        >
+          プレビュー
+        </button>
+        <button
+          className={`btn ${prefs.ruler ? 'active' : ''}`}
+          onClick={() => setPrefs((p) => ({ ...p, ruler: !p.ruler }))}
+          title="桁のルーラー"
+        >
+          ルーラー
+        </button>
+        <button className="btn" onClick={() => setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))} title="ダーク / ライト">
+          {prefs.theme === 'dark' ? 'ライト' : 'ダーク'}
+        </button>
+        <button className="btn btn-danger" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
+          全消去
+        </button>
+      </div>
+      <main className={`workspace ${prefs.preview === 'split' ? 'split' : ''}`}>
+        <div className="editor" ref={editorEl} />
+        {prefs.preview === 'split' && (
+          <Suspense fallback={<div className="preview" />}>
+            <Preview text={previewText} />
+          </Suspense>
+        )}
+      </main>
+      <footer className="statusbar">
+        <span>
+          行 {stats.line}, 桁 {stats.col}
+        </span>
+        <span>{stats.lines} 行</span>
+        <span>{stats.chars} 文字</span>
+        <span>{languageLabel}</span>
+        <span className="spacer" />
+        {message && <span className="message">{message}</span>}
+      </footer>
+      {confirmClear && (
+        <ConfirmDialog
+          title="すべてのメモを消す"
+          body="すべてのメモを消します。この操作は取り消せません。"
+          confirmLabel="全部消す"
+          onConfirm={() => void clearAll()}
+          onCancel={() => setConfirmClear(false)}
+        />
+      )}
+    </div>
+  );
+}

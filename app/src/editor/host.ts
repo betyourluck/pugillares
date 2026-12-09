@@ -1,0 +1,324 @@
+// CodeMirror 6 の持ち主。React の外に置く — 本文を React の state に入れず、1 打鍵ごとに描き直さないため (spec 01 P1 設計)。
+//
+// - EditorView は 1 つ。メモごとの EditorState を持ち、タブの切り替えで差し替える (元に戻す履歴が残る — 棚卸し #20)
+// - 保存は打鍵が止まって 300 ms 後にまとめて呼ぶ。切り替え・窓を閉じる・窓が隠れるときは flush (棚卸し #21)
+// - 言語の色分けは後から読み、読めたら差し込む
+import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import {
+  EditorView,
+  crosshairCursor,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { oneDark } from '@codemirror/theme-one-dark';
+import type { Language, Note } from '../lib/types';
+import type { Theme } from '../lib/prefs';
+import { loadLanguage } from './languages';
+import { LINE_PAD_LEFT, rulerExtension } from './ruler';
+
+export const SAVE_DELAY_MS = 300;
+const TEXT_LISTENER_DELAY_MS = 150;
+const FONT_FAMILY = "'Fira Code', 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace";
+
+export interface Stats {
+  line: number;
+  col: number;
+  lines: number;
+  chars: number;
+}
+
+export interface EditorSettings {
+  theme: Theme;
+  fontSize: number;
+  ruler: boolean;
+}
+
+export interface HostCallbacks {
+  onSaved(id: string, title: string): void;
+  onSaveError(id: string, error: unknown): void;
+  onStats(stats: Stats): void;
+  /** Ctrl+ホイール。+1 で大きく、-1 で小さく */
+  onZoom(step: 1 | -1): void;
+}
+
+export type SaveFn = (id: string, content: string) => Promise<{ title: string }>;
+
+const baseTheme = EditorView.theme({
+  '&': { height: '100%' },
+  '.cm-scroller': { fontFamily: FONT_FAMILY, overflow: 'auto' },
+  '.cm-content': { padding: '12px 0 16px' },
+  '.cm-line': { padding: `0 2px 0 ${LINE_PAD_LEFT}px` },
+  '&.cm-focused': { outline: 'none' },
+});
+
+const darkSurface = EditorView.theme(
+  {
+    '&': { backgroundColor: 'var(--bg-primary)' },
+    '.cm-gutters': { backgroundColor: 'var(--bg-primary)', borderRight: '1px solid var(--border-subtle)' },
+    '.cm-panels': { backgroundColor: 'var(--bg-secondary)' },
+  },
+  { dark: true },
+);
+
+const lightSurface = EditorView.theme({
+  '&': { backgroundColor: 'var(--bg-secondary)', color: 'var(--text-main)' },
+  '.cm-gutters': { backgroundColor: 'var(--bg-secondary)', borderRight: '1px solid var(--border-subtle)', color: 'var(--text-dim)' },
+  '.cm-activeLine': { backgroundColor: 'var(--accent-soft)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--accent-soft)' },
+});
+
+function themeExtension(theme: Theme): Extension {
+  // 地の色は画面の他の部分 (前身と同じ色) に揃える。oneDark の地の色より強くする
+  return theme === 'dark'
+    ? [oneDark, Prec.highest(darkSurface)]
+    : [syntaxHighlighting(defaultHighlightStyle, { fallback: true }), Prec.highest(lightSurface)];
+}
+
+function fontExtension(px: number): Extension {
+  return EditorView.theme({
+    '&': { fontSize: `${px}px` },
+    '.cm-scroller': { lineHeight: '1.57' },
+  });
+}
+
+function statsOf(state: EditorState): Stats {
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
+  return { line: line.number, col: head - line.from + 1, lines: state.doc.lines, chars: state.doc.length };
+}
+
+export class EditorHost {
+  private readonly view: EditorView;
+  private readonly states = new Map<string, EditorState>();
+  private readonly languages = new Map<string, Language>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private queue: Promise<void> = Promise.resolve();
+  private activeId: string | null = null;
+  private settings: EditorSettings;
+  private textListener: ((text: string) => void) | null = null;
+  private textTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly themeC = new Compartment();
+  private readonly fontC = new Compartment();
+  private readonly rulerC = new Compartment();
+  private readonly langC = new Compartment();
+
+  constructor(
+    private readonly parent: HTMLElement,
+    settings: EditorSettings,
+    private readonly cb: HostCallbacks,
+    private readonly save: SaveFn,
+  ) {
+    this.settings = { ...settings };
+    this.view = new EditorView({ parent, state: this.createState('') });
+    parent.addEventListener('wheel', this.onWheel, { passive: false });
+  }
+
+  destroy(): void {
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    if (this.textTimer) clearTimeout(this.textTimer);
+    this.parent.removeEventListener('wheel', this.onWheel);
+    this.view.destroy();
+  }
+
+  focus(): void {
+    this.view.focus();
+  }
+
+  get active(): string | null {
+    return this.activeId;
+  }
+
+  /** メモを開く (初めてなら本文から状態を作る)。開いていたメモの状態は取っておく */
+  open(note: Note): void {
+    if (this.activeId === note.id) return;
+    if (this.activeId) {
+      this.states.set(this.activeId, this.view.state);
+      this.flush(this.activeId);
+    }
+    let state = this.states.get(note.id);
+    if (!state) {
+      state = this.createState(note.content);
+      this.states.set(note.id, state);
+      this.languages.set(note.id, note.language);
+      void this.applyLanguage(note.id, note.language);
+    }
+    this.activeId = note.id;
+    this.view.setState(state);
+    // 取っておいた状態は古い設定のままなので、今の設定に揃える
+    this.view.dispatch({
+      effects: [
+        this.themeC.reconfigure(themeExtension(this.settings.theme)),
+        this.fontC.reconfigure(fontExtension(this.settings.fontSize)),
+        this.rulerC.reconfigure(this.settings.ruler ? rulerExtension() : []),
+      ],
+    });
+    this.cb.onStats(statsOf(this.view.state));
+    this.emitText(true);
+  }
+
+  /** いまの本文 (開いていなければ取っておいた状態から) */
+  textOf(id: string): string | undefined {
+    if (id === this.activeId) return this.view.state.doc.toString();
+    return this.states.get(id)?.doc.toString();
+  }
+
+  setLanguage(id: string, lang: Language): void {
+    this.languages.set(id, lang);
+    void this.applyLanguage(id, lang);
+  }
+
+  setTheme(theme: Theme): void {
+    this.settings.theme = theme;
+    this.view.dispatch({ effects: this.themeC.reconfigure(themeExtension(theme)) });
+  }
+
+  setFontSize(px: number): void {
+    this.settings.fontSize = px;
+    this.view.dispatch({ effects: this.fontC.reconfigure(fontExtension(px)) });
+  }
+
+  setRuler(on: boolean): void {
+    this.settings.ruler = on;
+    this.view.dispatch({ effects: this.rulerC.reconfigure(on ? rulerExtension() : []) });
+  }
+
+  /** プレビュー用に本文を受け取る (少し間引く)。null で止める */
+  setTextListener(fn: ((text: string) => void) | null): void {
+    this.textListener = fn;
+    this.emitText(true);
+  }
+
+  /** メモを忘れる (閉じた・期限切れ・全消去)。書きかけの保存も捨てる */
+  forget(id: string): void {
+    const t = this.timers.get(id);
+    if (t) clearTimeout(t);
+    this.timers.delete(id);
+    this.states.delete(id);
+    this.languages.delete(id);
+    if (this.activeId === id) this.activeId = null;
+  }
+
+  forgetAll(): void {
+    for (const id of [...this.states.keys()]) this.forget(id);
+    this.activeId = null;
+  }
+
+  /** 書きかけの保存をすぐ呼ぶ */
+  flush(id: string): Promise<void> {
+    const t = this.timers.get(id);
+    if (!t) return this.queue;
+    clearTimeout(t);
+    this.timers.delete(id);
+    const text = this.textOf(id);
+    if (text === undefined) return this.queue;
+    // 保存は 1 本の列に並べる (同じメモの古い本文が新しい本文を追い越さないため)
+    this.queue = this.queue.then(() =>
+      this.save(id, text).then(
+        (r) => this.cb.onSaved(id, r.title),
+        (e) => this.cb.onSaveError(id, e),
+      ),
+    );
+    return this.queue;
+  }
+
+  flushAll(): Promise<void> {
+    for (const id of [...this.timers.keys()]) void this.flush(id);
+    return this.queue;
+  }
+
+  // --- 内側 ---
+
+  private createState(doc: string): EditorState {
+    return EditorState.create({
+      doc,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        history(),
+        foldGutter(),
+        drawSelection(),
+        dropCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        indentOnInput(),
+        bracketMatching(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        // 補完 (@codemirror/autocomplete) は入れない — IME の確定で補完が走る罠 (Kataribe #102)
+        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
+        EditorView.lineWrapping,
+        baseTheme,
+        this.themeC.of(themeExtension(this.settings.theme)),
+        this.fontC.of(fontExtension(this.settings.fontSize)),
+        this.rulerC.of(this.settings.ruler ? rulerExtension() : []),
+        this.langC.of([]),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged && this.activeId) {
+            this.schedule(this.activeId);
+            this.emitText(false);
+          }
+          if (u.docChanged || u.selectionSet) this.cb.onStats(statsOf(u.state));
+        }),
+      ],
+    });
+  }
+
+  private schedule(id: string): void {
+    const t = this.timers.get(id);
+    if (t) clearTimeout(t);
+    this.timers.set(
+      id,
+      setTimeout(() => void this.flush(id), SAVE_DELAY_MS),
+    );
+  }
+
+  private async applyLanguage(id: string, lang: Language): Promise<void> {
+    const ext = await loadLanguage(lang);
+    if (this.languages.get(id) !== lang) return; // 読んでいる間に変わった・閉じた
+    const effects = this.langC.reconfigure(ext);
+    if (id === this.activeId) {
+      this.view.dispatch({ effects });
+    } else {
+      const s = this.states.get(id);
+      if (s) this.states.set(id, s.update({ effects }).state);
+    }
+  }
+
+  private emitText(now: boolean): void {
+    const fn = this.textListener;
+    if (!fn) return;
+    if (this.textTimer) clearTimeout(this.textTimer);
+    const run = () => {
+      this.textTimer = null;
+      if (this.activeId) fn(this.view.state.doc.toString());
+    };
+    if (now) run();
+    else this.textTimer = setTimeout(run, TEXT_LISTENER_DELAY_MS);
+  }
+
+  private readonly onWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey || e.deltaY === 0) return;
+    e.preventDefault();
+    this.cb.onZoom(e.deltaY < 0 ? 1 : -1);
+  };
+}

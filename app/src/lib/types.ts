@@ -1,0 +1,69 @@
+// 名詞の形の正本は data_contract.yaml (Note・Language・RetentionPolicy・CommandError)。ここはその写し。
+
+export type Language =
+  | 'markdown'
+  | 'javascript'
+  | 'typescript'
+  | 'python'
+  | 'rust'
+  | 'html'
+  | 'css'
+  | 'json'
+  | 'sql'
+  | 'plaintext';
+
+export interface Note {
+  v: number;
+  id: string;
+  /** Rust が content から作る。画面は書かない */
+  title: string;
+  /** 一覧を受け取った時点の本文。編集中の本文は EditorHost が持つ */
+  content: string;
+  language: Language;
+  created_at_ms: number;
+  duration_ms: number;
+  order: number;
+}
+
+export const LANGUAGES: readonly { value: Language; label: string }[] = [
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'typescript', label: 'TypeScript' },
+  { value: 'python', label: 'Python' },
+  { value: 'rust', label: 'Rust' },
+  { value: 'html', label: 'HTML' },
+  { value: 'css', label: 'CSS' },
+  { value: 'json', label: 'JSON' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'plaintext', label: 'Plain Text' },
+];
+
+export const DURATIONS: readonly { ms: number; label: string }[] = [
+  { ms: 3_600_000, label: '1時間' },
+  { ms: 21_600_000, label: '6時間' },
+  { ms: 43_200_000, label: '12時間' },
+  { ms: 86_400_000, label: '24時間' },
+  { ms: 259_200_000, label: '3日間' },
+  { ms: 604_800_000, label: '7日間' },
+];
+
+export const DEFAULT_DURATION_MS = 86_400_000;
+
+export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms'>): number {
+  return n.created_at_ms + n.duration_ms;
+}
+
+export interface CommandError {
+  code: 'not_found' | 'expired' | 'invalid_argument' | 'io';
+  message: string;
+}
+
+export function isCommandError(e: unknown): e is CommandError {
+  return typeof e === 'object' && e !== null && 'code' in e && 'message' in e;
+}
+
+export function errorText(e: unknown): string {
+  if (isCommandError(e)) return e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

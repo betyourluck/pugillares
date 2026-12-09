@@ -1,0 +1,146 @@
+//! 揮発メモ 1 枚の名詞。形の正本は data_contract.yaml の Note・Language・RetentionPolicy。
+
+use serde::{Deserialize, Serialize};
+
+/// ファイルの形の版 (data_contract Note.v)
+pub const NOTE_FILE_VERSION: u32 = 1;
+
+/// 保持期間の選択肢 (RetentionPolicy.choices_ms)。前身と同じ 1h / 6h / 12h / 24h / 3d / 7d
+pub const DURATION_CHOICES_MS: [i64; 6] = [3_600_000, 21_600_000, 43_200_000, 86_400_000, 259_200_000, 604_800_000];
+pub const DEFAULT_DURATION_MS: i64 = 86_400_000;
+/// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
+pub const MAX_DURATION_MS: i64 = 604_800_000;
+
+pub const UNTITLED: &str = "無題のメモ";
+const TITLE_MAX_CHARS: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Markdown,
+    Javascript,
+    Typescript,
+    Python,
+    Rust,
+    Html,
+    Css,
+    Json,
+    Sql,
+    Plaintext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub v: u32,
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub language: Language,
+    pub created_at_ms: i64,
+    pub duration_ms: i64,
+    pub order: u32,
+}
+
+impl Note {
+    pub fn expires_at_ms(&self) -> i64 {
+        self.created_at_ms.saturating_add(self.duration_ms)
+    }
+
+    pub fn is_expired(&self, now_ms: i64) -> bool {
+        self.expires_at_ms() <= now_ms
+    }
+}
+
+pub fn is_valid_duration(ms: i64) -> bool {
+    DURATION_CHOICES_MS.contains(&ms)
+}
+
+/// id は UUID v4 の小文字・ハイフンあり。ファイル名に使うので、それ以外の形は受け付けない
+/// (画面や MCP から来た id でフォルダの外を指させない)
+pub fn is_valid_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_digit() || (b'a'..=b'f').contains(&c),
+        })
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// 前身と同じ作り方: 1 行目から先頭の `#` `-` `*` と空白を除き、前後の空白を落として 20 字。空なら「無題のメモ」。
+/// 前身は UTF-16 の単位で 20 だったが、ここは文字 (Unicode のスカラー値) で 20 にする。
+pub fn title_from_content(content: &str) -> String {
+    let first = content.split('\n').next().unwrap_or("");
+    let stripped = first.trim_start_matches(|c: char| c == '#' || c == '-' || c == '*' || c.is_whitespace());
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() {
+        return UNTITLED.to_string();
+    }
+    trimmed.chars().take(TITLE_MAX_CHARS).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_strips_markdown_marks_and_takes_20_chars() {
+        assert_eq!(title_from_content("# 見出し\n本文"), "見出し");
+        assert_eq!(title_from_content("- * 箇条"), "箇条");
+        assert_eq!(title_from_content("  ## \t タブ混じり  "), "タブ混じり");
+        assert_eq!(title_from_content("あいうえおかきくけこさしすせそたちつてとなにぬねの"), "あいうえおかきくけこさしすせそたちつてと");
+    }
+
+    #[test]
+    fn title_handles_crlf_and_empty() {
+        assert_eq!(title_from_content("一行目\r\n二行目"), "一行目");
+        assert_eq!(title_from_content(""), UNTITLED);
+        assert_eq!(title_from_content("###\n本文"), UNTITLED);
+        assert_eq!(title_from_content("\n二行目だけ"), UNTITLED);
+    }
+
+    #[test]
+    fn title_keeps_inner_marks() {
+        // 先頭だけを落とす。途中の # や - は残す (前身の正規表現 ^[#\-\*\s]+ と同じ)
+        assert_eq!(title_from_content("C# と F-sharp"), "C# と F-sharp");
+    }
+
+    #[test]
+    fn id_validation_rejects_paths() {
+        assert!(is_valid_id(&new_id()));
+        assert!(is_valid_id("0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6"));
+        assert!(!is_valid_id("0F8E2C1A-1B2C-4D3E-8F90-A1B2C3D4E5F6"));
+        assert!(!is_valid_id("../../etc/passwd"));
+        assert!(!is_valid_id("..\\..\\a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c"));
+        assert!(!is_valid_id(""));
+    }
+
+    #[test]
+    fn expiry_is_created_plus_duration() {
+        let n = Note {
+            v: 1,
+            id: new_id(),
+            title: UNTITLED.into(),
+            content: String::new(),
+            language: Language::Markdown,
+            created_at_ms: 1_000,
+            duration_ms: 3_600_000,
+            order: 0,
+        };
+        assert_eq!(n.expires_at_ms(), 3_601_000);
+        assert!(!n.is_expired(3_600_999));
+        assert!(n.is_expired(3_601_000));
+    }
+
+    #[test]
+    fn language_serializes_as_contract_values() {
+        let s = serde_json::to_string(&Language::Typescript).unwrap();
+        assert_eq!(s, "\"typescript\"");
+        let l: Language = serde_json::from_str("\"plaintext\"").unwrap();
+        assert_eq!(l, Language::Plaintext);
+    }
+}

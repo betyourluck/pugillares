@@ -3,7 +3,7 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 5
+  version: 6
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -12,6 +12,7 @@ meta:
     - "v3 (2026-12-10, spec 01 P1 設計 rev1): Note の形・NoteStore・コマンド・イベント・UiPrefs・BenchHook を案として書いた。U6・U7 が決まるまで draft。前身の sweep の観測を訂正 (見ていたのは開いているタブだけ)"
     - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
     - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
+    - "v6 (2026-12-10, spec 01 P1 実装): commands に bench_ready を足した。BenchHook の行の形を実装に合わせた (メモリは書かない・PUGI_BENCH_RUN / PUGI_BENCH_EXIT)。restore_note の並びの規則を書いた"
 
 # 前身の観測。trashnote.html を読んで確かめたもの (2026-12-10)。pugillares の契約ではない。
 # 前身のデータは引き継がない (spec 01 D11)。観測として残す。
@@ -96,9 +97,10 @@ commands:
   set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
   set_note_language: { args: { id: string, language: Language }, returns: Note }
   delete_note: { args: { id: string }, returns: null }
-  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。created_at_ms は元のまま。期限を過ぎていたら expired を返す" }
+  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
   reorder_notes: { args: { ids: "string[]" }, returns: null }
-  delete_all_notes: { args: {}, returns: null }
+  delete_all_notes: { args: {}, returns: null, doc: "脇に置いた壊れたファイル (NoteStore.broken) も消す" }
+  bench_ready: { args: {}, returns: null, doc: "BenchHook。画面が入力できるようになった時点で 1 回呼ぶ。環境変数が無ければ何もしない" }
 
 CommandError:
   status: accepted
@@ -123,4 +125,9 @@ UiPrefs:
 BenchHook:
   status: accepted   # spec 01 D12
   doc: "起動時間の知らせ (spec 01 D9)。環境変数 PUGI_BENCH_OUT があるときだけ、画面が入力できるようになった時点で 1 行の JSON を追記する。無いときは何もしない"
-  line: "bench/p0-startup の ready.jsonl と同じ形 (variant は 'app')"
+  env:
+    PUGI_BENCH_OUT: "追記する先のファイル"
+    PUGI_BENCH_RUN: "行に入れる回の名前 (台本が付ける)"
+    PUGI_BENCH_EXIT: "'1' なら書いた後に終わる"
+  line: "{ variant: 'app', run, pid, main_unix_ms, ready_unix_ms } — bench/p0-startup の ready.jsonl からメモリの 2 つ (mem_tree_bytes・proc_count) を除いた形"
+  measure: "bench/app-startup/build.ps1 と measure.ps1 (計測用の identifier dev.pugillares.bench.<形> でビルドし、利用者のメモに触らない)"

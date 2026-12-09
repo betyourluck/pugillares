@@ -47,7 +47,9 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `failures.md` | 踏んだ罠（症状 → 真因 → 処方 → 一般化） | 同じ形の問題に当たったとき |
 | `history.md` | 作業ログ（追記専用） | 経緯を知りたいとき |
 | `trashnote.html` | 前身。挙動の参照元（spec 01「前身の挙動」に要点） | 前身の挙動を確かめるとき |
+| `app/` | 製品。画面（`src/`）と Rust（`src-tauri/`） | 実装するとき |
 | `bench/p0-startup/` | spec 01 P0 の計測用アプリ（6 種類）と台本（`build-all.ps1`・`measure.ps1`）・結果（`results/`） | 計測をやり直すとき |
+| `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
 
 ### spec の一覧
 
@@ -60,7 +62,8 @@ Windows のメモ帳はバグが多く機能が少ない。
 
 ## 現状（2026-12-10）
 
-- 製品のコードはまだ無い（あるのは計測用の `bench/p0-startup/` だけ）。
+- **P1（揮発メモの本体）を実装した**（`app/`）。Rust のテスト 20 本・画面のテスト 13 本が緑。起動時間は入力できるまで中央値 919 ms
+  （D9 の目安 1.1 秒以内）。Done の残りは、利用者が Windows の実機で使って確かめることと、Mac のランナー（リポジトリ待ち）。
 - spec 01 rev1: 保持期間の起点は作成時刻（D2）/ メモ帳の置き換えは兼ねない（D3）/ Windows と Mac（D4）/
   Mac は実機が無く GitHub Actions の macOS ランナーで確かめる — ビルド・自動テスト・起動時間まで（D5）/
   Tauri 2 + 画面 + Rust（D6）/ エディタ部品は CodeMirror 6（D7）/ 画面は React（D8）/ 起動時間の目安 1.1 秒（D9）/ 見た目と速さの釣り合い（D10）。
@@ -69,8 +72,18 @@ Windows のメモ帳はバグが多く機能が少ない。
 - P0 は Windows で Done。
 - P1 の設計 rev1 を利用者が採った（spec 01 D11〜D13。spec 01 P1・data_contract v3。前身の機能 22 項目の棚卸し、置き場は Rust 側の 1 メモ 1 ファイル、
   期限切れの判定は Rust だけ）。他の Tauri アプリの台帳で踏んだ罠を設計に織り込んだ。
-- 次 = P1 の実装（`app/`）。P1 に未決は無い（U7-a の桁のルーラーは D14 で残す）。Mac の計測は GitHub のリポジトリができてから。
+- P0 の自分のアプリの `t_window`（約 56 ms）は内部の窓の時刻で誤りだった（failures #2）。本物の窓は約 86 ms。
+- 次 = 利用者が P1 を使って確かめる（spec 01「P1 の結果」の「確かめていないこと」）。窓は起動してすぐ出す（spec 01 D15）。Mac の計測は GitHub のリポジトリができてから。
 
 ## コマンド
 
-まだ無い。
+`app/` で:
+
+- `npm install` — 初回
+- `npm test` — 画面のテスト（vitest）。`npm run typecheck` — 型
+- `cargo test` / `cargo clippy --all-targets` — `app/src-tauri/` で。Rust のテスト
+- `npx tauri dev` — 開発用に起動（Vite は 1421 番）。**本物のメモ（identifier `dev.pugillares.app`）を使う**
+- `npx tauri build --no-bundle` — `app/src-tauri/target/release/pugillares.exe`
+- 起動時間: `pwsh -File bench/app-startup/build.ps1` → `pwsh -File bench/app-startup/measure.ps1`
+
+Tauri の CLI は `npx tauri`（v2）を使う。グローバルの `cargo tauri` は v1 なので使わない。
