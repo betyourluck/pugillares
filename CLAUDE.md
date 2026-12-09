@@ -22,7 +22,9 @@ Windows のメモ帳はバグが多く機能が少ない。
 ## アーキテクチャ
 
 - **Tauri 2 + React（画面）+ Rust（バックエンド）**（spec 01 D6・D8）。エディタ部品は CodeMirror 6（D7）。
-- **未確定**: メモの置き場（Rust 側か — spec 01 案 A2）と MCP の形（GUI の中の HTTP か — 案 A3）。
+- メモは Rust 側（`app_data_dir/notes/` に 1 メモ 1 ファイル）。期限切れを決めるのは Rust だけ。identifier は
+  `dev.pugillares.app` で変えない（spec 01 D13、形は data_contract の NoteStore）。
+- **未確定**: MCP の形（GUI の中の HTTP か — spec 01 案 A3）。
   決まったらここに足し、細部は spec と data_contract に置く。
 
 ## 掟
@@ -65,7 +67,9 @@ Windows のメモ帳はバグが多く機能が少ない。
 - P0（Windows）: 温まった起動で入力できるまで約 0.95〜0.99 秒。その大半は Tauri + WebView2 そのもので、エディタ部品と枠組みでは
   見分けられる差が出なかった。差が出たのはメモリと大きさ（Monaco +49 MB・+2.76 MB、CodeMirror 6 +23 MB・+0.18 MB）。
 - P0 は Windows で Done。
-- 次 = P1（揮発メモの本体）の設計。U6・U7 もそこで決める。Mac の計測は GitHub のリポジトリができてから。
+- P1 の設計 rev1 を利用者が採った（spec 01 D11〜D13。spec 01 P1・data_contract v3。前身の機能 22 項目の棚卸し、置き場は Rust 側の 1 メモ 1 ファイル、
+  期限切れの判定は Rust だけ）。他の Tauri アプリの台帳で踏んだ罠を設計に織り込んだ。
+- 次 = P1 の実装（`app/`）。P1 に未決は無い（U7-a の桁のルーラーは D14 で残す）。Mac の計測は GitHub のリポジトリができてから。
 
 ## コマンド
 

@@ -1,17 +1,20 @@
 # pugillares data contract — 名詞と契約の正本。コードより先にここを変える。
 # 撤去・改名したら、その名前で全台帳 (CLAUDE.md / specs / data_contract.yaml / doc comment) を grep して回収する。
-# status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。
+# status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 2
+  version: 5
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
     - "v1 (2026-12-10, spec 01 rev1 — D2): RetentionPolicy.basis を created に固定し、Note.updated_at を外した (保持期間の起点に使わなくなったため)"
     - "v2 (2026-12-10, spec 01 D7): エディタ部品が CodeMirror 6 に決まったので Note.language の注記を改めた。型は変えない"
+    - "v3 (2026-12-10, spec 01 P1 設計 rev1): Note の形・NoteStore・コマンド・イベント・UiPrefs・BenchHook を案として書いた。U6・U7 が決まるまで draft。前身の sweep の観測を訂正 (見ていたのは開いているタブだけ)"
+    - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
+    - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
 
 # 前身の観測。trashnote.html を読んで確かめたもの (2026-12-10)。pugillares の契約ではない。
-# 前身のデータを引き継ぐかは未決 (spec 01 U6)。
+# 前身のデータは引き継がない (spec 01 D11)。観測として残す。
 predecessor_trashnote:
   storage:
     kind: IndexedDB
@@ -36,27 +39,88 @@ predecessor_trashnote:
   retention:
     basis: created_at   # 最終編集からではない。編集し続けても作成から duration_ms で消える
     choices_ms: [3600000, 21600000, 43200000, 86400000, 259200000, 604800000]  # 1h / 6h / 12h / 24h / 3d / 7d
-    sweep: "起動時に期限切れを消す + 1 秒ごとの表示更新で、開いているタブが期限切れなら閉じる"
+    sweep: "起動時に期限切れを消す + 1 秒ごとの表示更新。ただし見るのは開いているタブだけで、裏のタブは切り替えるか起動し直すまで残る"
   save_trigger: "本文が変わるたびに 1 タブ丸ごと書く (間引きなし)"
 
 # --- pugillares の名詞 ---
 
+# 以下は spec 01 P1 設計 rev1 (D13 で利用者が採った)。
+
 Note:
-  status: draft   # spec 01 U6・U7 が決まるまで形を固定しない
-  doc: "揮発メモ 1 枚。前身の tab に相当する"
+  status: accepted   # spec 01 D13
+  doc: "揮発メモ 1 枚。前身の tab に相当する。NoteStore に 1 ファイルずつ置く"
   fields:
-    id: "string — 形は未定"
-    title: "string — 前身と同じく本文 1 行目から作るか未定"
+    v: "integer — ファイルの形の版。いまは 1"
+    id: "string — UUID v4 (小文字・ハイフンあり)。ファイル名にも使う"
+    title: "string — Rust が content から作る (前身と同じ: 1 行目から先頭の # - * と空白を除いて 20 字、空なら '無題のメモ')。画面と MCP は書かない"
     content: string
-    language: "string — 色分けの言語。CodeMirror 6 の言語パッケージに対応させる (spec 01 D7)。持つ言語は U7 で決める"
-    created_at: "時刻 — 保持期間の起点 (spec 01 D2)。単位と表現は未定"
-    retention: RetentionPolicy
-    order: integer
+    language: "Language"
+    created_at_ms: "integer — Unix 時刻 ms (UTC)。保持期間の起点 (spec 01 D2)。作った後は変えない"
+    duration_ms: "integer — RetentionPolicy.choices_ms のどれか"
+    order: "integer — タブの並び。0 から"
+  derived:
+    expires_at_ms: "created_at_ms + duration_ms。保存しない"
+
+Language:
+  status: accepted   # spec 01 D12 (前身と同じ 10 種)
+  values: [markdown, javascript, typescript, python, rust, html, css, json, sql, plaintext]   # 前身と同じ 10 種
+  default: markdown
+  doc: "CodeMirror 6 の言語パッケージに対応させる (spec 01 D7)。パッケージはそのメモを開いたときに読む"
 
 RetentionPolicy:
-  status: draft   # duration の選択肢が未決
+  status: accepted   # spec 01 D12 (前身と同じ 6 択)
   doc: "メモがいつ消えるか"
   fields:
     basis: "created — 固定 (spec 01 D2)。編集しても期限は延びない。延ばすのは duration の変更と、アーカイブ (spec 02)"
     expires_at: "created_at + duration。duration を変えたら計算し直す (前身と同じ)"
-    duration: "前身と同じ 6 択を出発点にする。増減は未決"
+    choices_ms: [3600000, 21600000, 43200000, 86400000, 259200000, 604800000]   # 前身と同じ 1h / 6h / 12h / 24h / 3d / 7d
+    default_ms: 86400000
+  sweep: "判定するのは Rust だけ。起動時に全メモを見て消してから画面に渡す。起動中はいちばん近い期限まで (長くても 60 秒) 眠って起き、壁時計で判定して消し、notes_expired を出す"
+
+NoteStore:
+  status: accepted   # spec 01 D13
+  doc: "メモの置き場 (spec 01 D13 — 案 A2 を採った)"
+  identifier: "dev.pugillares.app (spec 01 D13)。変えない — 変えると app_data_dir が別の場所になりメモが消える"
+  location: "{app_data_dir}/notes/"
+  file: "<id>.json — Note を 1 つ (UTF-8 の JSON)"
+  write: "同じフォルダの .<id>.json.tmp.<乱数> に書いてから rename で置き換える。fsync はしない"
+  broken: "読めなかったファイルは <id>.json.broken に名前を変えて脇に置き、更新時刻から 7 日たったら消す"
+  delete: "ファイルを消す。SSD では物理的に残りうる"
+
+# 画面 → Rust のコマンド (Tauri の invoke)。失敗は CommandError を返す。
+commands:
+  status: accepted   # spec 01 D13
+  list_notes: { args: {}, returns: "Note[] — 期限内だけ、order 順" }
+  create_note: { args: { language: "Language?", duration_ms: "integer?" }, returns: Note, doc: "末尾に足す。content は空" }
+  update_note_content: { args: { id: string, content: string }, returns: "{ id, title }", doc: "画面は打鍵が止まって 300 ms 後にまとめて呼ぶ" }
+  set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
+  set_note_language: { args: { id: string, language: Language }, returns: Note }
+  delete_note: { args: { id: string }, returns: null }
+  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。created_at_ms は元のまま。期限を過ぎていたら expired を返す" }
+  reorder_notes: { args: { ids: "string[]" }, returns: null }
+  delete_all_notes: { args: {}, returns: null }
+
+CommandError:
+  status: accepted
+  fields:
+    code: "not_found | expired | invalid_argument | io"
+    message: "string — 利用者に見せてよい文"
+
+# Rust → 画面のイベント
+events:
+  status: accepted
+  notes_expired: { payload: "{ ids: string[] }", doc: "見張りが期限切れを消したとき" }
+
+UiPrefs:
+  status: accepted   # spec 01 D13・D14
+  doc: "画面の設定。画面の localStorage に置く (起動直後に同期で読める。MCP から見る必要がない)"
+  keys:
+    pugi.theme: "dark | light"
+    pugi.font_size: "11〜32 の整数の文字列"
+    pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
+    pugi.preview: "off | split"
+
+BenchHook:
+  status: accepted   # spec 01 D12
+  doc: "起動時間の知らせ (spec 01 D9)。環境変数 PUGI_BENCH_OUT があるときだけ、画面が入力できるようになった時点で 1 行の JSON を追記する。無いときは何もしない"
+  line: "bench/p0-startup の ready.jsonl と同じ形 (variant は 'app')"
