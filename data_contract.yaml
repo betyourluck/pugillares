@@ -1,0 +1,60 @@
+# pugillares data contract — 名詞と契約の正本。コードより先にここを変える。
+# 撤去・改名したら、その名前で全台帳 (CLAUDE.md / specs / data_contract.yaml / doc comment) を grep して回収する。
+# status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。
+
+meta:
+  version: 0
+  updated: 2026-12-10
+  changes:
+    - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
+
+# 前身の観測。trashnote.html を読んで確かめたもの (2026-12-10)。pugillares の契約ではない。
+# 前身のデータを引き継ぐかは未決 (spec 01 U6)。
+predecessor_trashnote:
+  storage:
+    kind: IndexedDB
+    db_name: ThoughtTrashDB
+    db_version: 2
+    store: tabs
+    key_path: id
+  settings_in_localstorage:
+    - trashnote_theme       # "dark" | "light"
+    - trashnote_fontsize    # 数値の文字列
+    - trashnote_ruler       # "true" | "false"
+    - trashnote_cached_tabs # 全消去のときに removeItem するだけ。setItem する箇所は無い (grep で確認) — 古い版の名残と見られる
+  tab:
+    id: "string — 'tab_' + 作成時刻 ms + '_' + 乱数 4 字"
+    title: "string — 本文 1 行目から先頭の # - * と空白を除いて 20 字。空なら '無題のメモ'"
+    content: string
+    language: "string — Monaco の言語 ID。選べるのは markdown / javascript / typescript / python / rust / html / css / json / sql / plaintext"
+    created_at: "number — ms"
+    duration_ms: "number — 保持期間。既定 86400000 (24 時間)"
+    expires_at: "number — created_at + duration_ms。読み込み時に計算し直す"
+    order: "number — タブの並び"
+  retention:
+    basis: created_at   # 最終編集からではない。編集し続けても作成から duration_ms で消える
+    choices_ms: [3600000, 21600000, 43200000, 86400000, 259200000, 604800000]  # 1h / 6h / 12h / 24h / 3d / 7d
+    sweep: "起動時に期限切れを消す + 1 秒ごとの表示更新で、開いているタブが期限切れなら閉じる"
+  save_trigger: "本文が変わるたびに 1 タブ丸ごと書く (間引きなし)"
+
+# --- pugillares の名詞 ---
+
+Note:
+  status: draft   # spec 01 U1・U2・U6 が決まるまで形を固定しない
+  doc: "揮発メモ 1 枚。前身の tab に相当する"
+  fields:
+    id: "string — 形は未定"
+    title: "string — 前身と同じく本文 1 行目から作るか未定"
+    content: string
+    language: "string — エディタ部品の言語 ID (部品は spec 01 U4)"
+    created_at: "時刻 — 単位と表現は未定"
+    updated_at: "時刻 — U1 で「最終編集から」を選んだときに保持期間の起点になる"
+    retention: RetentionPolicy
+    order: integer
+
+RetentionPolicy:
+  status: draft   # spec 01 U1
+  doc: "メモがいつ消えるか"
+  fields:
+    basis: "created | last_edited — spec 01 U1"
+    duration: "前身と同じ 6 択を出発点にする。増減は未決"

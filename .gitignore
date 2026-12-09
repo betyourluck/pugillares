@@ -1,0 +1,9 @@
+# Rust / Tauri
+target/
+
+# Node
+node_modules/
+dist/
+
+# Claude Code のローカル設定
+.claude/settings.local.json
