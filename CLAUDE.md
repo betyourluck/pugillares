@@ -1,6 +1,7 @@
 # CLAUDE — pugillares
 
-時間が来ると消える書き捨てのエディタ。前身は `trashnote.html`（ブラウザ 1 ファイルの TrashNote）。
+時間が来ると消える書き捨てのエディタ（編集用のスクラッチパッド。メモ帳の置き換えではない — spec 01 D3）。
+Windows と Mac（spec 01 D4）。前身は `trashnote.html`（ブラウザ 1 ファイルの TrashNote）。
 そこへ 3 つを足す: 残したいものはアーカイブとしてファイルにする / MCP サーバとして AI から操作できる /
 AI から JSON Schema を渡されると入力フォームになる。
 
@@ -45,15 +46,17 @@ Windows のメモ帳はバグが多く機能が少ない。
 
 | spec | 中身 | 状態 |
 |---|---|---|
-| 01 `specs/01_volatile_editor_core.md` | 揮発メモの本体（前身と同じことができる）と、エディタ部品の起動時間の計測 | rev0 Draft |
+| 01 `specs/01_volatile_editor_core.md` | 揮発メモの本体（前身と同じことができる）と、エディタ部品の起動時間の計測 | rev1 Draft |
 | 02（未起票） | アーカイブ: 揮発メモをファイルに書き出す | 予定 |
 | 03（未起票） | MCP サーバ: AI からメモを読み書きする | 予定 |
 | 04（未起票） | JSON Schema から入力フォームを作り、入力を AI に返す | 予定 |
 
 ## 現状（2026-12-10）
 
-- git を初期化し、台帳（このファイル・data_contract.yaml・failures.md・history.md・specs/01）を起こした。コードはまだ無い。
-- 次 = spec 01 の未決 U1〜U3 を利用者が決める / P0（エディタ部品の起動時間の計測）。
+- 台帳を起こした（d99c10a）。コードはまだ無い。
+- spec 01 rev1: 保持期間の起点は作成時刻（D2）/ メモ帳の置き換えは兼ねない（D3）/ Windows と Mac（D4）/
+  Mac は実機が無く GitHub Actions の macOS ランナーで確かめる — ビルド・自動テスト・起動時間まで（D5）。
+- 次 = P0（エディタ部品の起動時間の計測。Windows の実機から）。Mac の計測は GitHub のリポジトリができてから。
 
 ## コマンド
 

@@ -14,3 +14,12 @@
   JSON Schema は一部だけ、エディタ部品は起動時間を測ってから選ぶ）を利用者に示した。**どれも未裁定。**
 - `git init -b main`。台帳 4 点（CLAUDE.md・data_contract.yaml v0・failures.md・history.md）と `specs/01_volatile_editor_core.md` rev0 を起こした。
   `.gitignore` を足した。まだコミットしていない。
+- 初回コミット d99c10a（台帳 4 点・spec 01 rev0・.gitignore・trashnote.html）。
+- 利用者が spec 01 の U1〜U3 を決めた → rev1 の D2〜D4。
+  - U1 保持期間の起点は作成時刻（前身と同じ）。利用者の言葉「より保存したいときはアーカイブにするか期限を伸ばせばいい」。
+  - U2 メモ帳の置き換えは兼ねない。「エディタというより編集用のスクラッチパッドのほうが欲しいものとしては近い」。rev0 の P2 を撤回。
+  - U3 Windows と Mac。Mac の計測をどこでするかを U8 として足した。
+- data_contract.yaml v1: RetentionPolicy.basis を created に固定、Note.updated_at を外した。
+- 利用者は Mac を持っていない → U8 を D5 にした: Mac は GitHub Actions の macOS ランナーで、ビルド・自動テスト・起動時間まで確かめる。
+  ランナーの値は参考で、U4・U5 は Windows の実機の値で決める。Mac の見た目とキー操作は誰も使って確かめられない。
+  ランナーには GitHub のリポジトリが要る（まだ無い。作るかと公開範囲は利用者が決める）。

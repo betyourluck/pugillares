@@ -3,10 +3,11 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。
 
 meta:
-  version: 0
+  version: 1
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
+    - "v1 (2026-12-10, spec 01 rev1 — D2): RetentionPolicy.basis を created に固定し、Note.updated_at を外した (保持期間の起点に使わなくなったため)"
 
 # 前身の観測。trashnote.html を読んで確かめたもの (2026-12-10)。pugillares の契約ではない。
 # 前身のデータを引き継ぐかは未決 (spec 01 U6)。
@@ -40,21 +41,21 @@ predecessor_trashnote:
 # --- pugillares の名詞 ---
 
 Note:
-  status: draft   # spec 01 U1・U2・U6 が決まるまで形を固定しない
+  status: draft   # spec 01 U4・U6・U7 が決まるまで形を固定しない
   doc: "揮発メモ 1 枚。前身の tab に相当する"
   fields:
     id: "string — 形は未定"
     title: "string — 前身と同じく本文 1 行目から作るか未定"
     content: string
     language: "string — エディタ部品の言語 ID (部品は spec 01 U4)"
-    created_at: "時刻 — 単位と表現は未定"
-    updated_at: "時刻 — U1 で「最終編集から」を選んだときに保持期間の起点になる"
+    created_at: "時刻 — 保持期間の起点 (spec 01 D2)。単位と表現は未定"
     retention: RetentionPolicy
     order: integer
 
 RetentionPolicy:
-  status: draft   # spec 01 U1
+  status: draft   # duration の選択肢が未決
   doc: "メモがいつ消えるか"
   fields:
-    basis: "created | last_edited — spec 01 U1"
+    basis: "created — 固定 (spec 01 D2)。編集しても期限は延びない。延ばすのは duration の変更と、アーカイブ (spec 02)"
+    expires_at: "created_at + duration。duration を変えたら計算し直す (前身と同じ)"
     duration: "前身と同じ 6 択を出発点にする。増減は未決"
