@@ -112,6 +112,14 @@ function draw(canvas: HTMLCanvasElement, width: number, x0: number, cw: number) 
   ctx.restore();
 }
 
+/**
+ * 縦線を引く桁と x。本文の右端 (limit) より右の線は引かない — 引くと線が送りの対象になり、
+ * 文字が大きい・窓が狭いときに横の送りが出る (spec 01 D14)
+ */
+export function columnMarks(x0: number, cw: number, limit: number): { col: number; x: number }[] {
+  return MARK_COLUMNS.map((col) => ({ col, x: x0 + col * cw })).filter((m) => m.x + 1 <= limit);
+}
+
 /** 本文に 80 桁と 120 桁の縦線 */
 const columnLines = layer({
   above: false,
@@ -122,7 +130,9 @@ const columnLines = layer({
     const x0 = view.contentDOM.getBoundingClientRect().left - base.left + view.scrollDOM.scrollLeft + LINE_PAD_LEFT;
     const cw = view.defaultCharacterWidth;
     const h = Math.max(view.contentHeight, view.scrollDOM.clientHeight);
-    return MARK_COLUMNS.map((c) => new RectangleMarker(`cm-pg-col cm-pg-col-${c}`, x0 + c * cw, 0, 1, h));
+    // 本文は折り返すので横には送らない。見えている幅が右端
+    const limit = view.scrollDOM.clientWidth;
+    return columnMarks(x0, cw, limit).map((m) => new RectangleMarker(`cm-pg-col cm-pg-col-${m.col}`, m.x, 0, 1, h));
   },
 });
 
