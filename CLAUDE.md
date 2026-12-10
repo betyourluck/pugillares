@@ -5,7 +5,8 @@ Windows と Mac（spec 01 D4）。前身は `trashnote.html`（ブラウザ 1 �
 そこへ 3 つを足す: 残したいものはアーカイブとしてファイルにする / MCP サーバとして AI から操作できる /
 AI から JSON Schema を渡されると入力フォームになる。
 
-名前は古代ローマの蝋板（pugillares — 書いては平らに均して消す手帳）から。
+名前は古代ローマの蝋板（pugillares — 書いては平らに均して消す手帳）から。副題は「消える書き捨てエディタ」（spec 01 D18）。
+GitHub: `betyourluck/pugillares`（公開）。
 
 ## 北極星
 
