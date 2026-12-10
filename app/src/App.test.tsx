@@ -119,13 +119,6 @@ function typeInto(container: HTMLElement, text: string) {
 }
 
 describe('App', () => {
-  it('プレビューを開くと、開いているメモの Markdown を描く', async () => {
-    const { container } = start();
-    await screen.findByRole('tab', { name: /見出し/ });
-    fireEvent.click(screen.getByRole('button', { name: 'プレビュー' }));
-    await waitFor(() => expect(container.querySelector('.preview h1')?.textContent).toBe('見出し'), { timeout: 5000 });
-  });
-
   it('Ctrl+S は書きかけを保存してからアーカイブし、タブを外す。Ctrl+Shift+T で元の保持期間で戻る (spec 02 D8・D13)', async () => {
     const { container } = start();
     await screen.findByRole('tab', { name: /見出し/ });
@@ -331,6 +324,63 @@ describe('App', () => {
     for (const el of container.querySelectorAll('.tab, .tabbar button')) {
       expect(el.hasAttribute('data-tauri-drag-region')).toBe(false);
     }
+  });
+
+  it('プレビューの切り替えはタイトルバーにあり、押されているかを見せる (spec 01 D21)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const eye = screen.getByRole('button', { name: 'プレビュー' });
+    expect(eye.closest('.tabbar')).not.toBeNull();
+    expect(eye.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(eye);
+    expect(eye.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(container.querySelector('.preview h1')?.textContent).toBe('見出し'), { timeout: 5000 });
+    fireEvent.click(eye);
+    await waitFor(() => expect(container.querySelector('.preview')).toBeNull());
+  });
+
+  it('タイトルバーの検索で、エディタの検索の欄を開け閉めする (spec 01 D21)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const search = screen.getByRole('button', { name: '検索' });
+    expect(search.closest('.tabbar')).not.toBeNull();
+    fireEvent.click(search);
+    await waitFor(() => expect(container.querySelector('.cm-search')).not.toBeNull());
+    fireEvent.click(search);
+    await waitFor(() => expect(container.querySelector('.cm-search')).toBeNull());
+  });
+
+  it('テーマはいま表示している側が押されている。ライトを押すとライトになる (spec 01 D21)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const light = screen.getByRole('button', { name: 'ライト' });
+    const dark = screen.getByRole('button', { name: 'ダーク' });
+    expect(dark.getAttribute('aria-pressed')).toBe('true');
+    expect(light.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(light);
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+    expect(light.getAttribute('aria-pressed')).toBe('true');
+    expect(dark.getAttribute('aria-pressed')).toBe('false');
+    expect(localStorage.getItem('pugi.theme')).toBe('light');
+  });
+
+  it('文字サイズはスライダーで 1px ずつ変わり、数字を見せて覚える (spec 01 D21)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const slider = screen.getByRole('slider', { name: '文字サイズ' }) as HTMLInputElement;
+    expect(slider.min).toBe('11');
+    expect(slider.max).toBe('32');
+    expect(slider.value).toBe('14');
+    fireEvent.change(slider, { target: { value: '17' } });
+    expect(await screen.findByText('17px')).toBeTruthy();
+    await waitFor(() => expect(localStorage.getItem('pugi.font_size')).toBe('17'));
+  });
+
+  it('タブがあふれていないときは、左右の送りボタンを出さない (spec 01 D21)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    expect(screen.queryByTitle('左へスクロール')).toBeNull();
+    expect(screen.queryByTitle('右へスクロール')).toBeNull();
   });
 
 });

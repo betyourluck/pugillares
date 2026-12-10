@@ -33,6 +33,12 @@ export function clampFontSize(n: number): number {
   return Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(n)));
 }
 
+/** Ctrl+ホイールの 1 段。今より大きい (小さい) 次の段へ。スライダーで段の間にいても段を飛ばさない (spec 01 D21) */
+export function zoomStep(current: number, step: 1 | -1): number {
+  const next = step > 0 ? FONT_SIZES.find((s) => s > current) : [...FONT_SIZES].reverse().find((s) => s < current);
+  return clampFontSize(next ?? current);
+}
+
 /** 仕切りの位置を 0.2〜0.8 に寄せ、小数 2 桁に丸める。読めなければ半分 */
 export function clampSplit(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_PREFS.splitRatio;

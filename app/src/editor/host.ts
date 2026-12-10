@@ -18,6 +18,7 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
+  HighlightStyle,
   bracketMatching,
   defaultHighlightStyle,
   foldGutter,
@@ -25,8 +26,9 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { tags } from '@lezer/highlight';
 import type { Language, Note, Saved } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { loadLanguage } from './languages';
@@ -72,22 +74,31 @@ const darkSurface = EditorView.theme(
     '&': { backgroundColor: 'var(--bg-primary)' },
     '.cm-gutters': { backgroundColor: 'var(--bg-primary)', borderRight: '1px solid var(--border-subtle)' },
     '.cm-panels': { backgroundColor: 'var(--bg-secondary)' },
+    '.cm-activeLine': { backgroundColor: 'var(--line-active)' },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--line-active)' },
   },
   { dark: true },
 );
 
 const lightSurface = EditorView.theme({
-  '&': { backgroundColor: 'var(--bg-secondary)', color: 'var(--text-main)' },
-  '.cm-gutters': { backgroundColor: 'var(--bg-secondary)', borderRight: '1px solid var(--border-subtle)', color: 'var(--text-dim)' },
-  '.cm-activeLine': { backgroundColor: 'var(--accent-soft)' },
-  '.cm-activeLineGutter': { backgroundColor: 'var(--accent-soft)' },
+  '&': { backgroundColor: 'var(--bg-primary)', color: 'var(--text-main)' },
+  '.cm-gutters': { backgroundColor: 'var(--bg-primary)', borderRight: '1px solid var(--border-subtle)', color: 'var(--text-dim)' },
+  '.cm-activeLine': { backgroundColor: 'var(--line-active)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--line-active)', color: 'var(--text-muted)' },
+  '.cm-panels': { backgroundColor: 'var(--bg-secondary)', color: 'var(--text-main)' },
 });
 
+/** 見出しに下線を引かず、インラインのコードに地の色を敷く (spec 01 D21)。色は画面の変数から */
+const marks = HighlightStyle.define([
+  { tag: tags.heading, fontWeight: 'bold', textDecoration: 'none', color: 'var(--md-heading)' },
+  { tag: tags.monospace, backgroundColor: 'var(--code-bg)', borderRadius: '4px' },
+]);
+
 function themeExtension(theme: Theme): Extension {
-  // 地の色は画面の他の部分 (前身と同じ色) に揃える。oneDark の地の色より強くする
+  // 地の色は画面の他の部分に揃える。oneDark の地の色より強くする
   return theme === 'dark'
-    ? [oneDark, Prec.highest(darkSurface)]
-    : [syntaxHighlighting(defaultHighlightStyle, { fallback: true }), Prec.highest(lightSurface)];
+    ? [oneDark, Prec.highest(darkSurface), Prec.highest(syntaxHighlighting(marks))]
+    : [syntaxHighlighting(defaultHighlightStyle, { fallback: true }), Prec.highest(lightSurface), Prec.highest(syntaxHighlighting(marks))];
 }
 
 function fontExtension(px: number): Extension {
@@ -199,6 +210,16 @@ export class EditorHost {
   setRuler(on: boolean): void {
     this.settings.ruler = on;
     this.view.dispatch({ effects: this.rulerC.reconfigure(on ? rulerExtension() : []) });
+  }
+
+  /** 検索の欄を開け閉めする (タイトルバーの検索 — spec 01 D21。Ctrl+F と同じ欄) */
+  toggleSearch(): void {
+    if (searchPanelOpen(this.view.state)) {
+      closeSearchPanel(this.view);
+      this.view.focus();
+    } else {
+      openSearchPanel(this.view);
+    }
   }
 
   /** プレビュー用に本文を受け取る (少し間引く)。null で止める */

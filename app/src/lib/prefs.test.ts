@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampFontSize, clampSplit, loadPrefs, savePrefs } from './prefs';
+import { DEFAULT_PREFS, clampFontSize, clampSplit, loadPrefs, savePrefs, zoomStep } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -42,5 +42,13 @@ describe('prefs', () => {
     s.setItem('pugi.split_ratio', 'wide');
     expect(loadPrefs(s).splitRatio).toBe(0.5);
     expect(clampSplit(Number.NaN)).toBe(0.5);
+  });
+  it('Ctrl+ホイールは段の次の大きさへ。スライダーで段の間 (17px) にいても段を飛ばさない (spec 01 D21)', () => {
+    expect(zoomStep(14, 1)).toBe(16);
+    expect(zoomStep(14, -1)).toBe(13);
+    expect(zoomStep(17, 1)).toBe(18);
+    expect(zoomStep(17, -1)).toBe(16);
+    expect(zoomStep(32, 1)).toBe(32);
+    expect(zoomStep(11, -1)).toBe(11);
   });
 });

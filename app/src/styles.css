@@ -1,4 +1,4 @@
-/* 色は前身 TrashNote と同じ値 (利用者が使い慣れた見た目)。Web フォントは読まない (spec 01 D10) */
+/* 色はダークは前身 TrashNote の値、ライトはデザイナーの絵に寄せた無彩の灰 (spec 01 D21)。Web フォントは読まない (spec 01 D10) */
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg-primary: #121214;
@@ -27,20 +27,29 @@
   --ruler-text: #8e8e96;
   --ruler-80: #60a5fa;
   --ruler-120: #f59e0b;
+  /* タイトルバー・道具の帯・状態欄の地と、開いているタブ (spec 01 D21) */
+  --bg-titlebar: #161618;
+  --bg-toolbar: #161618;
+  --bg-statusbar: #161618;
+  --tab-active: #1f1f23;
+  --border-strong: #3f3f46;
+  --line-active: rgba(255, 255, 255, 0.04);
+  --md-heading: #f4f4f5;
+  --code-bg: #27272a;
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg-primary: #f8fafc;
+  --bg-primary: #fafafa;
   --bg-secondary: #ffffff;
-  --bg-tertiary: #f1f5f9;
-  --bg-hover: #e2e8f0;
-  --bg-active: #cbd5e1;
-  --border-color: #e2e8f0;
-  --border-subtle: #edf2f7;
-  --text-main: #0f172a;
-  --text-muted: #475569;
-  --text-dim: #94a3b8;
+  --bg-tertiary: #f4f4f5;
+  --bg-hover: #ececef;
+  --bg-active: #e4e4e7;
+  --border-color: #e4e4e7;
+  --border-subtle: #ededf0;
+  --text-main: #18181b;
+  --text-muted: #52525b;
+  --text-dim: #a1a1aa;
   --accent-primary: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-soft: rgba(37, 99, 235, 0.1);
@@ -48,15 +57,23 @@
   --danger-soft: rgba(220, 38, 38, 0.1);
   --warning-color: #d97706;
   --warning-soft: rgba(217, 119, 6, 0.1);
-  --ruler-bg: #f8fafc;
-  --ruler-border: #e2e8f0;
-  --ruler-minor: #e2e8f0;
-  --ruler-medium: #cbd5e1;
-  --ruler-major: #94a3b8;
-  --ruler-mark: #cbd5e1;
-  --ruler-text: #64748b;
+  --ruler-bg: #fafafa;
+  --ruler-border: #e4e4e7;
+  --ruler-minor: #e4e4e7;
+  --ruler-medium: #d4d4d8;
+  --ruler-major: #a1a1aa;
+  --ruler-mark: #d4d4d8;
+  --ruler-text: #71717a;
   --ruler-80: #2563eb;
   --ruler-120: #d97706;
+  --bg-titlebar: #ececee;
+  --bg-toolbar: #fafafa;
+  --bg-statusbar: #f4f4f5;
+  --tab-active: #ffffff;
+  --border-strong: #d4d4d8;
+  --line-active: rgba(0, 0, 0, 0.035);
+  --md-heading: #1e3a8a;
+  --code-bg: #f0f0f2;
 }
 
 * {
@@ -90,12 +107,12 @@ select {
   height: 100%;
 }
 
-/* --- タブ列 --- */
+/* --- タブ列 (タイトルバーを兼ねる — spec 01 D19・D21) --- */
 .tabbar {
   display: flex;
   align-items: stretch;
-  height: 36px;
-  background: var(--bg-secondary);
+  height: 38px;
+  background: var(--bg-titlebar);
   border-bottom: 1px solid var(--border-color);
   flex: none;
 }
@@ -105,10 +122,42 @@ select {
   padding-left: 76px;
 }
 
-/* タブが少ないときに残る、窓をつかむ所。タブ列が詰まると 0 まで縮む */
+/* タブの後ろの空いた所。窓をつかむ所で、タブ列が詰まると 0 まで縮む */
 .tabbar-drag {
-  flex: 0 1 48px;
+  flex: 1 1 48px;
   min-width: 0;
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px 0 4px;
+  flex: none;
+}
+
+.tb-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tb-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.tb-btn.pressed {
+  background: var(--bg-active);
+  color: var(--text-main);
 }
 
 .window-controls {
@@ -140,7 +189,8 @@ select {
 
 .tab-list {
   display: flex;
-  flex: 1;
+  /* タブの幅だけ取り、あふれたら縮んで横に送る。+ はタブのすぐ後ろに付く */
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -154,11 +204,11 @@ select {
 .tab {
   display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 200px;
-  min-width: 90px;
-  padding: 0 6px 0 12px;
-  border-right: 1px solid var(--border-subtle);
+  gap: 8px;
+  max-width: 240px;
+  min-width: 100px;
+  padding: 0 8px 0 14px;
+  border-right: 1px solid var(--border-color);
   color: var(--text-muted);
   cursor: pointer;
   user-select: none;
@@ -171,9 +221,20 @@ select {
 }
 
 .tab.active {
-  background: var(--bg-primary);
+  background: var(--tab-active);
   color: var(--text-main);
   box-shadow: inset 0 2px 0 var(--accent-primary);
+}
+
+/* 開いているタブは下の線を消して、道具の帯とつなげる */
+.tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--tab-active);
 }
 
 .tab.dragging {
@@ -198,13 +259,20 @@ select {
 .tab-close {
   border: none;
   background: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
-  line-height: 1;
   color: var(--text-dim);
   cursor: pointer;
   padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.tab:not(.active):not(:hover) .tab-close {
+  opacity: 0.6;
 }
 
 .tab-close:hover {
@@ -220,7 +288,10 @@ select {
   color: var(--text-muted);
   cursor: pointer;
   flex: none;
-  font-size: 16px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .tab-scroll:disabled {
@@ -230,9 +301,7 @@ select {
 }
 
 .tab-new {
-  border-left: 1px solid var(--border-color);
   width: 36px;
-  font-size: 18px;
 }
 
 .tab-scroll:not(:disabled):hover,
@@ -245,10 +314,10 @@ select {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 8px;
-  background: var(--bg-secondary);
+  gap: 6px;
+  height: 40px;
+  padding: 0 10px;
+  background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border-color);
   flex: none;
   white-space: nowrap;
@@ -258,16 +327,56 @@ select {
 .field {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   color: var(--text-dim);
+  margin-right: 2px;
 }
 
 .field select {
-  background: var(--bg-tertiary);
+  height: 26px;
+  background: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
-  padding: 2px 4px;
+  border-radius: 6px;
+  padding: 0 4px 0 8px;
   color: var(--text-main);
+}
+
+.field select:hover {
+  border-color: var(--border-strong);
+}
+
+/* 文字サイズのスライダー (spec 01 D21)。--pct は塗る長さ */
+.font-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 84px;
+  height: 4px;
+  margin: 0;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent-primary) var(--pct, 0%), var(--bg-active) var(--pct, 0%));
+  cursor: pointer;
+}
+
+.font-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.font-slider:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
+.font-value {
+  min-width: 34px;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
 }
 
 .spacer {
@@ -275,23 +384,44 @@ select {
 }
 
 .btn {
-  background: var(--bg-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  background: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
-  padding: 3px 10px;
+  border-radius: 6px;
+  padding: 0 10px;
   cursor: pointer;
+  color: var(--text-main);
+}
+
+/* 窓が狭いときは、道具の帯のボタンを絵だけにする (名前は title から読める — spec 01 D21) */
+@media (max-width: 1120px) {
+  .toolbar .btn .label {
+    display: none;
+  }
+  .toolbar .btn {
+    padding: 0 8px;
+  }
+}
+
+.btn svg {
   color: var(--text-muted);
+  flex: none;
 }
 
 .btn:hover {
   background: var(--bg-hover);
-  color: var(--text-main);
+  border-color: var(--border-strong);
 }
 
 .btn.active {
-  background: var(--accent-soft);
-  border-color: var(--accent-primary);
-  color: var(--accent-hover);
+  border-color: var(--border-strong);
+}
+
+.btn.active svg {
+  color: var(--accent-primary);
 }
 
 .btn-danger {
@@ -303,13 +433,66 @@ select {
   color: var(--danger-color);
 }
 
+/* 全消去は確認の窓があるので、ふだんは他と同じ色。乗せたときだけ赤 (spec 01 D21) */
+.btn-clear:hover,
+.btn-clear:hover svg {
+  color: var(--danger-color);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border-color);
+  margin: 0 4px;
+  flex: none;
+}
+
+/* テーマの 2 つ並び。いま表示している側が on (spec 01 D21) */
+.segmented {
+  display: inline-flex;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  flex: none;
+}
+
+.segmented button {
+  border: none;
+  border-radius: 5px;
+  background: none;
+  padding: 0 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.segmented button:hover {
+  color: var(--text-main);
+}
+
+.segmented button.on {
+  background: var(--bg-secondary);
+  color: var(--text-main);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+:root[data-theme='dark'] .segmented button.on {
+  background: var(--bg-active);
+}
+
 .countdown {
   font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
-  padding: 2px 8px;
-  border-radius: 4px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 6px;
   background: var(--bg-tertiary);
   color: var(--text-muted);
+  margin-right: 4px;
 }
 
 .countdown.warning {
@@ -365,7 +548,7 @@ body.resizing {
   flex: 1 1 0;
   min-width: 0;
   overflow: auto;
-  padding: 16px 24px;
+  padding: 20px 28px;
   background: var(--bg-secondary);
   line-height: 1.7;
   font-size: 14px;
@@ -421,15 +604,21 @@ body.resizing {
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 16px;
-  height: 24px;
-  padding: 0 10px;
-  background: var(--bg-secondary);
+  gap: 12px;
+  height: 26px;
+  padding: 0 12px;
+  background: var(--bg-statusbar);
   border-top: 1px solid var(--border-color);
   color: var(--text-dim);
   font-size: 12px;
   flex: none;
   white-space: nowrap;
+}
+
+/* 項目の間の「·」(spec 01 D21) */
+.stats > span + span::before {
+  content: '·';
+  margin: 0 8px;
 }
 
 .message {
@@ -569,13 +758,13 @@ body.resizing {
   color: var(--danger-color);
 }
 
-/* --- AI (MCP) が作ったタブの印 (spec 03 D1) --- */
+/* --- AI (MCP) が作ったタブの印 (spec 03 D1)。色は字の色 (spec 01 D21) --- */
 .tab-fresh {
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--accent-primary);
+  background: currentColor;
 }
 
 /* --- 状態欄の「● MCP」と設定の窓 (spec 03 D4) --- */

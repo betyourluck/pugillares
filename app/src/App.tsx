@@ -1,9 +1,10 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Archive, Copy, List, Ruler, Trash2 } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
-import { FONT_SIZES, clampFontSize, savePrefs, type Prefs } from './lib/prefs';
+import { MAX_FONT, MIN_FONT, clampFontSize, savePrefs, zoomStep, type Prefs, type Theme } from './lib/prefs';
 import {
   DEFAULT_DURATION_MS,
   DURATIONS,
@@ -308,11 +309,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         },
         onStats: setStats,
         onZoom: (step) =>
-          setPrefs((p) => {
-            const i = FONT_SIZES.findIndex((s) => s >= p.fontSize);
-            const at = Math.max(0, Math.min(FONT_SIZES.length - 1, (i < 0 ? FONT_SIZES.length - 1 : i) + step));
-            return { ...p, fontSize: clampFontSize(FONT_SIZES[at]) };
-          }),
+          setPrefs((p) => ({ ...p, fontSize: zoomStep(p.fontSize, step) })),
       },
       (id, content) => api.updateNoteContent(id, content),
     );
@@ -447,6 +444,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** 右のペイン (プレビュー・フォーム) が出ているか */
   const paneOpen = prefs.preview === 'split' || !!active?.form;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
+  const setTheme = (theme: Theme) => setPrefs((p) => (p.theme === theme ? p : { ...p, theme }));
+  /** スライダーの塗りの長さ (0〜100%) */
+  const fontPct = ((prefs.fontSize - MIN_FONT) / (MAX_FONT - MIN_FONT)) * 100;
 
   return (
     <div className="app">
@@ -461,6 +461,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onClose={(id) => void closeNote(id)}
         onMove={(from, to) => void moveTab(from, to)}
         onNew={() => void newNote()}
+        previewOn={prefs.preview === 'split'}
+        onTogglePreview={() => setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }))}
+        onSearch={() => hostRef.current?.toggleSearch()}
       />
       <div className="toolbar">
         <label className="field" title="保持期間 (作成時刻から数える)">
@@ -490,45 +493,53 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         </label>
         <label className="field" title="文字サイズ (Ctrl+ホイールでも変わる)">
           <span>文字</span>
-          <select value={prefs.fontSize} onChange={(e) => setPrefs((p) => ({ ...p, fontSize: clampFontSize(Number(e.target.value)) }))}>
-            {(FONT_SIZES.includes(prefs.fontSize as (typeof FONT_SIZES)[number]) ? FONT_SIZES : [...FONT_SIZES, prefs.fontSize].sort((a, b) => a - b)).map(
-              (s) => (
-                <option key={s} value={s}>
-                  {s}px
-                </option>
-              ),
-            )}
-          </select>
+          <input
+            type="range"
+            className="font-slider"
+            aria-label="文字サイズ"
+            min={MIN_FONT}
+            max={MAX_FONT}
+            step={1}
+            value={prefs.fontSize}
+            style={{ '--pct': `${fontPct}%` } as CSSProperties}
+            onChange={(e) => setPrefs((p) => ({ ...p, fontSize: clampFontSize(Number(e.target.value)) }))}
+          />
+          <span className="font-value">{prefs.fontSize}px</span>
         </label>
         <span className="spacer" />
         <button className="btn" onClick={() => void archiveActive()} title="タブをファイルにしまう (Ctrl+S)">
-          アーカイブ
+          <Archive size={14} aria-hidden="true" />
+          <span className="label">アーカイブ</span>
         </button>
         <button className="btn" onClick={() => setShowArchives(true)} title="アーカイブから戻す (Ctrl+O)">
-          アーカイブ一覧
+          <List size={14} aria-hidden="true" />
+          <span className="label">アーカイブ一覧</span>
         </button>
         <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
-          コピー
-        </button>
-        <button
-          className={`btn ${prefs.preview === 'split' ? 'active' : ''}`}
-          onClick={() => setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }))}
-          title="Markdown のプレビュー"
-        >
-          プレビュー
+          <Copy size={14} aria-hidden="true" />
+          <span className="label">コピー</span>
         </button>
         <button
           className={`btn ${prefs.ruler ? 'active' : ''}`}
           onClick={() => setPrefs((p) => ({ ...p, ruler: !p.ruler }))}
           title="桁のルーラー"
+          aria-pressed={prefs.ruler}
         >
-          ルーラー
+          <Ruler size={14} aria-hidden="true" />
+          <span className="label">ルーラー</span>
         </button>
-        <button className="btn" onClick={() => setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))} title="ダーク / ライト">
-          {prefs.theme === 'dark' ? 'ライト' : 'ダーク'}
-        </button>
-        <button className="btn btn-danger" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
-          全消去
+        <span className="toolbar-sep" aria-hidden="true" />
+        <div className="segmented" role="group" aria-label="テーマ">
+          <button className={prefs.theme === 'light' ? 'on' : ''} aria-pressed={prefs.theme === 'light'} onClick={() => setTheme('light')}>
+            ライト
+          </button>
+          <button className={prefs.theme === 'dark' ? 'on' : ''} aria-pressed={prefs.theme === 'dark'} onClick={() => setTheme('dark')}>
+            ダーク
+          </button>
+        </div>
+        <button className="btn btn-clear" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
+          <Trash2 size={14} aria-hidden="true" />
+          <span className="label">全消去</span>
         </button>
       </div>
       <main
@@ -561,19 +572,22 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         )}
       </main>
       <footer className="statusbar">
-        <span>
-          行 {stats.line}, 桁 {stats.col}
+        {/* 項目の間の「·」は CSS で描く (spec 01 D21) */}
+        <span className="stats">
+          <span>
+            行 {stats.line}, 桁 {stats.col}
+          </span>
+          <span>{stats.lines}行</span>
+          <span>{stats.chars}文字</span>
+          {languageLabel && <span>{languageLabel}</span>}
         </span>
-        <span>{stats.lines} 行</span>
-        <span>{stats.chars} 文字</span>
-        <span>{languageLabel}</span>
         <span className="spacer" />
-        {message && <span className={`message${message.error ? ' error' : ''}`}>{message.text}</span>}
         {mcp && (
           <button className={`mcp-badge ${mcp.state}`} onClick={() => setShowMcp(true)} title={mcpTitle(mcp)}>
             ● MCP
           </button>
         )}
+        {message && <span className={`message${message.error ? ' error' : ''}`}>{message.text}</span>}
       </footer>
       {showMcp && mcp && (
         <Suspense fallback={null}>
