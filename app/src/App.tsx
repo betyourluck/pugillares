@@ -20,6 +20,8 @@ import { Countdown } from './ui/Countdown';
 import { TabBar } from './ui/TabBar';
 
 const Preview = lazy(() => import('./preview/Preview'));
+// フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
+const FormPane = lazy(() => import('./form/FormPane'));
 // 一覧の窓は開くときに読む (spec 02 D12)
 const ArchiveList = lazy(() => import('./ui/ArchiveList'));
 const McpSettings = lazy(() => import('./ui/McpSettings'));
@@ -222,6 +224,16 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
+  /** フォームの完了・やめる (spec 04 D1 の 3)。失敗は状態欄に出し、フォームはそのまま (直してもう一度押せる) */
+  const answerForm = async (run: () => Promise<Note>, done: string) => {
+    try {
+      replaceNote(await run());
+      say(done);
+    } catch (e) {
+      say(`送れません: ${errorText(e)}`);
+    }
+  };
+
   /** 開いているメモをアーカイブにしまう (spec 02 D8)。書きかけを先に保存してから Rust に書かせ、書けたらタブから外す */
   const archiveActive = useCallback(async () => {
     const id = activeRef.current;
@@ -354,7 +366,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         notesRef.current = next;
         setNotes(next);
         setFresh((f) => new Set(f).add(note.id));
-        say(`AI がメモを作りました: ${note.title}`);
+        say(note.form ? `AI が入力を求めています: ${note.form.title}` : `AI がメモを作りました: ${note.title}`);
       })
       .then(keep)
       .catch(() => {});
@@ -455,7 +467,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         {active && <Countdown expiresAt={expiresAt(active)} />}
         <label className="field" title="言語の色分け">
           <span>言語</span>
-          <select value={active?.language ?? 'markdown'} onChange={(e) => void setLanguage(e.target.value as Language)}>
+          <select
+            value={active?.language ?? 'markdown'}
+            disabled={!!active?.form}
+            onChange={(e) => void setLanguage(e.target.value as Language)}
+          >
             {LANGUAGES.map((l) => (
               <option key={l.value} value={l.value}>
                 {l.label}
@@ -506,12 +522,26 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           全消去
         </button>
       </div>
-      <main className={`workspace ${prefs.preview === 'split' ? 'split' : ''}`}>
+      <main className={`workspace ${prefs.preview === 'split' || active?.form ? 'split' : ''}`}>
         <div className="editor" ref={editorEl} />
-        {prefs.preview === 'split' && (
+        {active?.form ? (
+          // フォームのタブは、プレビューの開け閉めに関わらず右がフォームになる (spec 04 D1)
+          <Suspense fallback={<div className="preview" />}>
+            <FormPane
+              key={active.id}
+              form={active.form}
+              onSubmit={(answer) =>
+                answerForm(() => api.submitForm(active.id, answer), '送信しました — AI に答えが渡ります')
+              }
+              onCancel={() => answerForm(() => api.cancelForm(active.id), 'やめました — AI には「断った」と伝わります')}
+            />
+          </Suspense>
+        ) : (
+          prefs.preview === 'split' && (
           <Suspense fallback={<div className="preview" />}>
             <Preview text={previewText} />
           </Suspense>
+          )
         )}
       </main>
       <footer className="statusbar">

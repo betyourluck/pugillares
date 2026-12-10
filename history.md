@@ -104,3 +104,15 @@
   実行ファイル +5.09 MB、起動時間は交互 3 回で差が見分けられない。実物の exe（計測用 identifier）に HTTP で create_note / list_notes を呼べた。
 - spec 03 P3（途中）: 利用者が dev 版を起動し登録した。Neo のセッションから 5 本のうち 4 本を呼んだ（読む・作る・断られる 2 件）。画面の見た目は利用者の確認待ち。
 - spec 03 P3: 利用者が画面で確かめた（タブが切り替わらない・点・状態欄の知らせ）。P1〜P3 着地。read_archive の成功の場合だけ実機で未確認。
+- spec 04（フォーム）を起票した（rev0）。利用者の像: AI が JSON Schema を送るとプレビュー側がフォームになり、完了で AI が定型の答えを受け取る。
+  先に動きの流れ（U1）を案で示した: フォームのタブが末尾に増える（切り替えない）・右がフォーム・完了で答えを保存・AI は get_form_result で最長 4 分待って受け取る
+  （HTTP の道具は 5 分で時間切れ — NIK spec 03 の調べ）。elicitation は画面が Claude Code 側になるので採らない。
+- spec 04 rev1: 利用者が動きの流れを案 A・分かれ目 (a)(b)(c) を推した案に決めた（D1）。部品の大きさを作業場で測った: @rjsf/core 245 KB、
+  ajv8 209 KB（new Function を使う — 製品の CSP script-src 'self' では動かない）、@cfworker/json-schema 22 KB（eval なし）。U2〜U6 に案を付けた。
+- spec 04 rev2: 利用者が U2〜U6 を案のとおりに決めた（D2 rjsf + cfworker・D3 検証は画面・D4 Note.form・D5 ask_form / get_form_result・D6 アーカイブ）。
+  data_contract v10 を先に書き、P0（rjsf に cfworker の検証をつなぐ）と P1（Rust・画面・アーカイブ）を実装した（`app/src/form/`）。
+  テスト Rust 52 本・画面 26 本。壊して確かめた変異 11 個がすべて赤。罠 2 つを failures #7（rjsf の入口が ajv を読む）・#8（Python から呼ぶ bash が WSL）に書いた。
+  本体の束 +1.56 KB・実行ファイル +0.18 MB、起動時間は spec 03 の版と交互 3 回で差が見分けられない。P2（実機で Neo とやり取り）は利用者の起動待ち。
+- spec 04 P2: 利用者が新しい版を起動し、Neo のセッションでつなぎ直した。Neo が ask_form でフォームを出し、利用者が完了し、Neo が答えを受け取った。
+  get_form_result の 240 秒の待ちは Claude Code に約 60 秒で打ち切られた（failures #9）。前もって決めてあった処方どおり既定を 50 秒にした（テストで赤 → 緑）。
+  spec 04 rev3・P0〜P2 着地。利用者の声: ボタンはアイコンにしたいがデザインは後回し。

@@ -14,6 +14,15 @@ interface Props {
   onNew(): void;
 }
 
+/** タブの説明。フォーム (spec 04) は今の状態を添える */
+function tabTitle(n: Note, fresh: boolean): string {
+  if (n.form) {
+    const state = { pending: '入力を待っています', submitted: '送信済み', cancelled: 'やめました' }[n.form.status];
+    return `${n.form.title}（AI のフォーム — ${state}）`;
+  }
+  return fresh ? `${n.title}（AI が作ったメモ）` : n.title;
+}
+
 export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNew }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);
@@ -97,9 +106,14 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
               setDragFrom(null);
               setDropAt(null);
             }}
-            title={fresh.has(n.id) ? `${n.title}（AI が作ったメモ）` : n.title}
+            title={tabTitle(n, fresh.has(n.id))}
           >
             {fresh.has(n.id) && <span className="tab-fresh" aria-label="AI が作ったメモ" />}
+            {n.form && (
+              <span className={`tab-form ${n.form.status}`} aria-label="フォーム">
+                ✎
+              </span>
+            )}
             <span className="tab-title">{n.title}</span>
             <button
               className="tab-close"

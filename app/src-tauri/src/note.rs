@@ -10,6 +10,10 @@ pub const DURATION_CHOICES_MS: [i64; 6] = [3_600_000, 21_600_000, 43_200_000, 86
 pub const DEFAULT_DURATION_MS: i64 = 86_400_000;
 /// MCP から書ける本文の上限 (data_contract McpTools.content_limit_bytes — spec 03 D1)
 pub const CONTENT_LIMIT_BYTES: usize = 1_048_576;
+/// フォームの限り (data_contract McpTools.form_limits — spec 04 D5)
+pub const FORM_SCHEMA_LIMIT_BYTES: usize = 262_144;
+pub const FORM_ANSWER_LIMIT_BYTES: usize = 1_048_576;
+pub const FORM_TITLE_MAX_CHARS: usize = 100;
 /// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
 pub const MAX_DURATION_MS: i64 = 604_800_000;
 
@@ -42,6 +46,29 @@ pub struct Note {
     pub created_at_ms: i64,
     pub duration_ms: i64,
     pub order: u32,
+    /// フォームのタブのときだけ (spec 04 D4)。無いファイル (spec 04 より前) は None として読む
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<FormState>,
+}
+
+/// data_contract FormState (spec 04)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormState {
+    pub title: String,
+    pub schema: serde_json::Value,
+    pub status: FormStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FormStatus {
+    Pending,
+    Submitted,
+    Cancelled,
 }
 
 impl Note {
@@ -83,6 +110,15 @@ pub fn title_from_content(content: &str) -> String {
         return UNTITLED.to_string();
     }
     trimmed.chars().take(TITLE_MAX_CHARS).collect()
+}
+
+/// タブに出すタイトル (メモと同じく 20 字まで)。空なら「無題のメモ」
+pub fn short_title(title: &str) -> String {
+    let t = title.trim();
+    if t.is_empty() {
+        return UNTITLED.to_string();
+    }
+    t.chars().take(TITLE_MAX_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -132,6 +168,7 @@ mod tests {
             created_at_ms: 1_000,
             duration_ms: 3_600_000,
             order: 0,
+            form: None,
         };
         assert_eq!(n.expires_at_ms(), 3_601_000);
         assert!(!n.is_expired(3_600_999));

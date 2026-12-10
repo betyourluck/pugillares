@@ -3,7 +3,7 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 9
+  version: 10
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -12,6 +12,7 @@ meta:
     - "v3 (2026-12-10, spec 01 P1 設計 rev1): Note の形・NoteStore・コマンド・イベント・UiPrefs・BenchHook を案として書いた。U6・U7 が決まるまで draft。前身の sweep の観測を訂正 (見ていたのは開いているタブだけ)"
     - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
     - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
+    - "v10 (2026-12-10, spec 04 D1〜D6): Note.form (FormState) を足した。commands に submit_form・cancel_form、McpTools に ask_form・get_form_result を足し、list_notes / read_note にフォームの項目を足した。Archive にフォームの規則を足した"
     - "v9 (2026-12-10, spec 03 D1〜D5): McpServer・McpSettings・McpTools・McpStatus を足した。commands に mcp_* を、events に note_added・mcp_status を足した"
     - "v8 (2026-12-10, spec 02 D8〜D13): アーカイブはタブをしまう操作に変わった。Note.archive と ArchiveRecord を外し、ArchiveEntry・list_archives・restore_archive を足した。archive_note は ArchiveResult を返し、メモを消す。update_note_content は { id, title } に戻した"
     - "v7 (2026-12-10, spec 02 D1〜D7): Note.archive・ArchiveRecord・Archive (置き場・名前・中身) を足した。commands に archive_note・open_archive_folder を足し、update_note_content は archive も返す"
@@ -62,8 +63,24 @@ Note:
     created_at_ms: "integer — Unix 時刻 ms (UTC)。保持期間の起点 (spec 01 D2)。作った後は変えない"
     duration_ms: "integer — RetentionPolicy.choices_ms のどれか"
     order: "integer — タブの並び。0 から"
+    form: "FormState? — フォームのタブ (spec 04 D4) のときだけ。無ければふつうのメモ。古い版のファイルには無い (無ければ null として読む)"
   derived:
     expires_at_ms: "created_at_ms + duration_ms。保存しない"
+
+FormState:
+  status: accepted   # spec 04 D1・D4
+  doc: "AI が ask_form で出したフォーム。フォームのタブの Note.content は schema を整形した JSON (language は json、エディタ側は読むだけ)。Note.title は title の先頭 20 字"
+  fields:
+    title: "string — AI が付けた題 (1〜100 字)"
+    schema: "object — JSON Schema。一番上は type: object。整形した JSON で 256 KB まで"
+    status: "pending | submitted | cancelled"
+    answer: "object? — submitted のときだけ。JSON で 1 MB まで"
+    answered_at_ms: "integer? — 完了・やめるを押した時刻"
+  rules:
+    - "Schema どおりかは画面が確かめる (@rjsf/core + @cfworker/json-schema — spec 04 D2・D3)。Rust は answer がオブジェクトで 1 MB 以内かだけを見る"
+    - "完了・やめるは pending のときだけ。送ったら変えられない"
+    - "フォームのタブの本文・言語は変えられない (update_note_content・set_note_language は invalid_argument)"
+    - "restore_note (Ctrl+Shift+T) で戻すと、form はそのまま戻る (title は form.title から作る)"
 
 Archive:
   status: accepted   # spec 02 D1・D4・D5・D8〜D13
@@ -77,6 +94,7 @@ Archive:
   listed: "dir の直下の、extension の 10 種のどれかで終わるファイル (大文字小文字は問わない)。. で始まるもの (書きかけの一時ファイル) は出さない。手で置いたファイルも出る (spec 02 D11)"
   restore: "一覧から選んだファイルを読み、戻した時刻を created_at にした新しいメモにする (spec 02 D9)。保持期間は画面が渡す (いま開いているタブの長さ — 新しいタブと同じ)。言語は拡張子から。先頭の BOM は落とす。UTF-8 でない・5 MB を超えるファイルは戻さない (invalid_argument)。メモを置き場に書けてからファイルを消す。ファイルを消せなければメモも消して元に戻し、エラーにする (spec 02 D10)"
   restore_limit_bytes: 5242880
+  form: "spec 04 D6。submitted のフォームは answer を整形した JSON、cancelled は schema を整形した JSON を、form.title の名前・拡張子 json でしまう。pending はしまわない (invalid_argument「完了するか、やめるを押してからしまえます」)。戻すとふつうの json のメモになる"
 
 ArchiveEntry:
   status: accepted   # spec 02 D11
@@ -136,6 +154,8 @@ commands:
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけなら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
+  submit_form: { args: { id: string, answer: object }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを submitted にし answer を書く。answer がオブジェクトでない・1 MB 超・pending でない・フォームでないなら invalid_argument" }
+  cancel_form: { args: { id: string }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを cancelled にする" }
   mcp_status: { args: {}, returns: McpStatus, doc: "spec 03 D4。状態欄の印と設定の窓が読む" }
   set_mcp_enabled: { args: { enabled: boolean }, returns: McpStatus, doc: "McpSettings に書いてから待ち受けを止める / 始める。McpSettings が読めなかったときは書かずに io" }
   set_mcp_port: { args: { port: integer }, returns: McpStatus, doc: "1024〜65535。書いてから待ち受け直す (前の待ち受けが閉じるのを待つ)" }
@@ -154,7 +174,7 @@ CommandError:
 events:
   status: accepted
   notes_expired: { payload: "{ ids: string[] }", doc: "見張りが期限切れを消したとき" }
-  note_added: { payload: "{ note: Note }", doc: "spec 03 D1。MCP の create_note が末尾にメモを足したとき。画面はタブを足すが、切り替えない・窓を前に出さない。そのタブを開くまで印を付ける (保存しない)" }
+  note_added: { payload: "{ note: Note }", doc: "spec 03 D1・spec 04 D1。MCP の create_note・ask_form が末尾にタブを足したとき (フォームなら note.form がある)。画面はタブを足すが、切り替えない・窓を前に出さない。そのタブを開くまで印を付ける (保存しない)" }
   mcp_status: { payload: McpStatus, doc: "待ち受けの状態が変わったとき" }
 
 McpServer:
@@ -185,12 +205,15 @@ McpTools:
   status: accepted   # spec 03 D1
   doc: "読むことと、新しいタブに書くことだけ。利用者のタブは書き換えない・閉じない。アーカイブは読むだけ"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code)"
-  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, chars }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
-  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
+  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
   create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)" }, returns: "{ id, title, expires_at_ms }", doc: "末尾にメモを足し note_added を出す。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }
   read_archive: { args: { name: string }, returns: "{ name, title, language, content }", annotations: read_only, doc: "Archive.restore と同じ検査 (フォルダの直下・知らない拡張子・UTF-8・5 MB)。ファイルは消さない" }
+  ask_form: { args: { title: string, schema: object, duration: "'1h' | … | '7d' (既定 24h)" }, returns: "{ form_id, expires_at_ms }", doc: "spec 04 D1・D5。末尾にフォームのタブを足し note_added を出す (切り替えない)。schema がオブジェクトでない・一番上が type: object でない・256 KB 超、title が空・100 字超は invalid_argument。form_id はメモの id" }
+  get_form_result: { args: { form_id: string, wait_seconds: "integer? 0〜240 (既定 50 — Claude Code は約 60 秒で呼び出しを打ち切る。spec 04 P2)" }, returns: "{ status: 'pending' | 'submitted' | 'cancelled' | 'gone', answer? }", annotations: read_only, doc: "spec 04 D1 の 4・D5。pending なら wait_seconds まで待ち、その間に完了・やめるが押されたら (250 ms ごとに見る) すぐ返す。閉じた・期限切れ・無い id は gone。フォームでないメモの id は invalid_argument" }
   content_limit_bytes: 1048576
+  form_limits: { schema_bytes: 262144, answer_bytes: 1048576, title_chars: 100, wait_seconds_max: 240 }
 
 UiPrefs:
   status: accepted   # spec 01 D13・D14

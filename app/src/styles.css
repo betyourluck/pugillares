@@ -608,3 +608,137 @@ select {
   margin: 0;
   color: var(--accent-hover);
 }
+
+/* --- フォームのタブ (spec 04 D1)。部品 (rjsf) の素の HTML に、アプリの色を当てる --- */
+.tab-form {
+  flex: none;
+  font-size: 11px;
+  color: var(--accent-primary);
+}
+.tab-form.submitted,
+.tab-form.cancelled {
+  color: var(--text-muted);
+}
+.form-pane {
+  line-height: 1.5;
+}
+.form-heading {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.form-status {
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-muted);
+}
+.form-status.submitted {
+  color: var(--accent-primary);
+}
+.form-pane fieldset {
+  margin: 0 0 8px;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.form-pane fieldset fieldset {
+  padding: 8px 0 0 12px;
+  border-left: 2px solid var(--border-color);
+}
+.form-pane legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.form-pane .form-group {
+  margin-bottom: 12px;
+}
+.form-pane .control-label {
+  display: block;
+  margin-bottom: 4px;
+}
+.form-pane .required {
+  color: var(--danger-color);
+  margin-left: 2px;
+}
+.form-pane .field-description,
+.form-pane .help-block {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.form-pane .form-control,
+.form-pane select,
+.form-pane textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-main);
+  font: inherit;
+}
+.form-pane .form-control:focus {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -1px;
+}
+.form-pane .checkbox label,
+.form-pane .radio label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+}
+.form-pane .error-detail {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.form-pane .text-danger {
+  color: var(--danger-color);
+  font-size: 12px;
+}
+.form-pane .has-error .form-control {
+  border-color: var(--danger-color);
+}
+.form-pane .array-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.form-pane .array-item > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.form-pane .btn-group {
+  display: flex;
+  gap: 2px;
+}
+/* rjsf のアイコンは glyphicon の字形を前提にしている。字形は読み込まず、記号で代える */
+.form-pane .glyphicon {
+  font-style: normal;
+}
+.form-pane .glyphicon-plus::before { content: '＋'; }
+.form-pane .glyphicon-remove::before { content: '×'; }
+.form-pane .glyphicon-arrow-up::before { content: '↑'; }
+.form-pane .glyphicon-arrow-down::before { content: '↓'; }
+.form-pane .glyphicon-copy::before { content: '⧉'; }
+.form-pane .hidden {
+  display: none;
+}
+.form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.btn-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

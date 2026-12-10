@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::archive::{self, ArchiveResult};
 use crate::error::CommandError;
-use crate::note::{self, Language, NOTE_FILE_VERSION, Note};
+use crate::note::{self, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note};
 
 const BROKEN_SUFFIX: &str = ".json.broken";
 
@@ -118,6 +118,69 @@ impl NoteStore {
         self.append(now_ms, language, duration_ms, content)
     }
 
+    /// フォームのタブを末尾に足す (spec 04 D1・D4 — MCP の ask_form)。本文は Schema を整形した JSON、言語は json
+    pub fn create_form(&mut self, now_ms: i64, title: &str, schema: serde_json::Value, duration_ms: i64) -> Result<Note, CommandError> {
+        check_duration(duration_ms)?;
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > note::FORM_TITLE_MAX_CHARS {
+            return Err(CommandError::invalid(format!("題は 1〜{} 字にしてください", note::FORM_TITLE_MAX_CHARS)));
+        }
+        if schema.get("type").and_then(|t| t.as_str()) != Some("object") {
+            return Err(CommandError::invalid("schema は一番上が type: \"object\" の JSON Schema にしてください"));
+        }
+        let content = serde_json::to_string_pretty(&schema).expect("JSON の値は文字にできる");
+        if content.len() > note::FORM_SCHEMA_LIMIT_BYTES {
+            return Err(CommandError::invalid(format!("schema が {} KB を超えています", note::FORM_SCHEMA_LIMIT_BYTES / 1024)));
+        }
+        let mut n = self.append(now_ms, Language::Json, duration_ms, content)?;
+        n.title = note::short_title(title);
+        n.form = Some(FormState { title: title.to_string(), schema, status: FormStatus::Pending, answer: None, answered_at_ms: None });
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    /// 完了 (spec 04 D1 の 3)。pending のフォームだけ。Schema どおりかは画面が確かめた (D3)。ここは形と大きさだけ
+    pub fn submit_form(&mut self, now_ms: i64, id: &str, answer: serde_json::Value) -> Result<Note, CommandError> {
+        if !answer.is_object() {
+            return Err(CommandError::invalid("答えは JSON のオブジェクトにしてください"));
+        }
+        let size = serde_json::to_vec(&answer).map(|v| v.len()).unwrap_or(usize::MAX);
+        if size > note::FORM_ANSWER_LIMIT_BYTES {
+            return Err(CommandError::invalid(format!("答えが {} MB を超えています", note::FORM_ANSWER_LIMIT_BYTES / 1024 / 1024)));
+        }
+        self.answer_form(now_ms, id, FormStatus::Submitted, Some(answer))
+    }
+
+    /// やめる (spec 04 D1 の 3)。pending のフォームだけ
+    pub fn cancel_form(&mut self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        self.answer_form(now_ms, id, FormStatus::Cancelled, None)
+    }
+
+    fn answer_form(&mut self, now_ms: i64, id: &str, status: FormStatus, answer: Option<serde_json::Value>) -> Result<Note, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        let form = n.form.as_mut().ok_or_else(|| CommandError::invalid("フォームのタブではありません"))?;
+        if form.status != FormStatus::Pending {
+            return Err(CommandError::invalid("このフォームはもう送ってあります"));
+        }
+        form.status = status;
+        form.answer = answer;
+        form.answered_at_ms = Some(now_ms);
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    /// AI が待つフォームの今 (spec 04 D5 — get_form_result)。閉じた・期限切れ・無い id は None (gone)。フォームでなければ断る
+    pub fn form_of(&self, now_ms: i64, id: &str) -> Result<Option<FormState>, CommandError> {
+        check_id(id)?;
+        match self.notes.get(id) {
+            Some(n) if !n.is_expired(now_ms) => match &n.form {
+                Some(f) => Ok(Some(f.clone())),
+                None => Err(CommandError::invalid("フォームのタブではありません (ask_form の form_id を渡してください)")),
+            },
+            _ => Ok(None),
+        }
+    }
+
     /// 期限内のメモを 1 枚 (spec 03 D1 — MCP の read_note)
     pub fn get(&self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
         self.live(now_ms, id).cloned()
@@ -126,6 +189,9 @@ impl NoteStore {
     /// 本文を置き換える。タイトルは本文から作り直す。返すのは置き換えた後のメモ
     pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
+        if n.form.is_some() {
+            return Err(CommandError::invalid("フォームのタブの本文は変えられません"));
+        }
         n.title = note::title_from_content(&content);
         n.content = content;
         self.put(n.clone())?;
@@ -138,7 +204,17 @@ impl NoteStore {
     where
         Tz::Offset: std::fmt::Display,
     {
-        let n = self.live(now_ms, id)?.clone();
+        let mut n = self.live(now_ms, id)?.clone();
+        // フォームのタブ (spec 04 D6): 完了なら答え、やめたなら Schema を JSON でしまう。待っているものはしまわない
+        if let Some(f) = &n.form {
+            let body = match f.status {
+                FormStatus::Pending => return Err(CommandError::invalid("完了するか、やめるを押してからしまえます")),
+                FormStatus::Submitted => f.answer.clone().unwrap_or_default(),
+                FormStatus::Cancelled => f.schema.clone(),
+            };
+            n.content = serde_json::to_string_pretty(&body).expect("JSON の値は文字にできる");
+            n.language = Language::Json;
+        }
         if n.content.trim().is_empty() {
             return Err(CommandError::invalid("空のメモはアーカイブしません"));
         }
@@ -179,6 +255,9 @@ impl NoteStore {
 
     pub fn set_language(&mut self, now_ms: i64, id: &str, language: Language) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
+        if n.form.is_some() {
+            return Err(CommandError::invalid("フォームのタブの言語は変えられません"));
+        }
         n.language = language;
         self.put(n.clone())?;
         Ok(n)
@@ -205,7 +284,10 @@ impl NoteStore {
             return Err(CommandError::expired());
         }
         n.v = NOTE_FILE_VERSION;
-        n.title = note::title_from_content(&n.content);
+        n.title = match &n.form {
+            Some(f) => note::short_title(&f.title),
+            None => note::title_from_content(&n.content),
+        };
         let mut ids: Vec<String> = self.list(now_ms).into_iter().map(|x| x.id).collect();
         let at = (n.order as usize).min(ids.len());
         ids.insert(at, n.id.clone());
@@ -255,6 +337,7 @@ impl NoteStore {
             created_at_ms: now_ms,
             duration_ms,
             order,
+            form: None,
         };
         self.put(n.clone())?;
         Ok(n)
@@ -687,5 +770,92 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "消されてはいけない");
         assert!(dir.join("sjis.txt").exists() && dir.join("ok.md").exists());
         assert!(s.list(T0).is_empty(), "メモは作らない");
+    }
+
+    // --- フォーム (spec 04 D4・D6) ---
+
+    fn form_schema() -> serde_json::Value {
+        serde_json::json!({ "type": "object", "properties": { "name": { "type": "string" } } })
+    }
+
+    #[test]
+    fn form_answers_survive_reopen_and_are_set_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = NoteStore::open(tmp.path()).unwrap();
+        let f = s.create_form(1_000, "  アンケート  ", form_schema(), 3_600_000).unwrap();
+        assert_eq!(f.title, "アンケート");
+        let e = s.update_content(1_001, &f.id, "書き換え".into()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "本文は変えられない");
+        assert!(s.set_language(1_001, &f.id, Language::Markdown).is_err(), "言語も変えられない");
+        assert!(s.submit_form(1_002, &f.id, serde_json::json!(["配列"])).is_err(), "答えはオブジェクト");
+
+        let done = s.submit_form(1_003, &f.id, serde_json::json!({ "name": "高橋" })).unwrap();
+        assert_eq!(done.form.as_ref().unwrap().answered_at_ms, Some(1_003));
+        assert!(s.submit_form(1_004, &f.id, serde_json::json!({})).is_err(), "送ったら変えられない");
+        assert!(s.cancel_form(1_004, &f.id).is_err());
+
+        let (s2, _) = NoteStore::open(tmp.path()).unwrap();
+        let back = s2.form_of(1_005, &f.id).unwrap().unwrap();
+        assert_eq!(back.status, FormStatus::Submitted, "開き直しても答えは残る (AI が後から取れる)");
+        assert_eq!(back.answer, Some(serde_json::json!({ "name": "高橋" })));
+        assert_eq!(s2.form_of(3_601_000, &f.id).unwrap(), None, "期限が過ぎたら gone");
+        let plain = {
+            let (mut s3, _) = NoteStore::open(tmp.path()).unwrap();
+            s3.create(1_006, None, None).unwrap()
+        };
+        let (s4, _) = NoteStore::open(tmp.path()).unwrap();
+        assert!(s4.form_of(1_007, &plain.id).is_err(), "フォームでないメモの id は断る");
+    }
+
+    #[test]
+    fn notes_written_before_forms_still_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = note::new_id();
+        let old = format!(
+            r#"{{"v":1,"id":"{id}","title":"古い","content":"古い","language":"markdown","created_at_ms":1000,"duration_ms":3600000,"order":0}}"#
+        );
+        std::fs::write(tmp.path().join(format!("{id}.json")), old).unwrap();
+        let (s, report) = NoteStore::open(tmp.path()).unwrap();
+        assert!(report.broken.is_empty());
+        assert_eq!(s.list(1_001)[0].form, None);
+    }
+
+    #[test]
+    fn form_tabs_archive_the_answer_or_the_schema_but_not_while_pending() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("archive");
+        let (mut s, _) = NoteStore::open(tmp.path().join("notes")).unwrap();
+        let utc = chrono::Utc;
+        let waiting = s.create_form(1_000, "待ち", form_schema(), 3_600_000).unwrap();
+        let e = s.archive(1_001, &waiting.id, &dir, &utc).unwrap_err();
+        assert!(e.message.contains("完了するか"), "{}", e.message);
+        assert!(s.get(1_001, &waiting.id).is_ok(), "しまわなかったタブは残る");
+
+        s.submit_form(1_002, &waiting.id, serde_json::json!({ "name": "高橋" })).unwrap();
+        let r = s.archive(1_003, &waiting.id, &dir, &utc).unwrap();
+        assert!(r.name.ends_with("_待ち.json"), "{}", r.name);
+        let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&r.path).unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({ "name": "高橋" }), "完了は答えをしまう");
+
+        let gave_up = s.create_form(1_004, "やめた", form_schema(), 3_600_000).unwrap();
+        s.cancel_form(1_005, &gave_up.id).unwrap();
+        let r = s.archive(1_006, &gave_up.id, &dir, &utc).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&r.path).unwrap()).unwrap();
+        assert_eq!(body, form_schema(), "やめたものは Schema をしまう");
+
+        let back = s.restore_archive(1_007, &dir, &r.name, 3_600_000).unwrap();
+        assert_eq!(back.form, None, "戻すとふつうの json のメモ");
+        assert_eq!(back.language, Language::Json);
+    }
+
+    #[test]
+    fn restoring_a_closed_form_keeps_the_form_and_its_title() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = NoteStore::open(tmp.path()).unwrap();
+        let f = s.create_form(1_000, "閉じて戻すフォーム", form_schema(), 3_600_000).unwrap();
+        s.delete(&f.id).unwrap();
+        let back = s.restore(1_001, f.clone()).unwrap();
+        assert_eq!(back.title, "閉じて戻すフォーム", "本文 ({{) からタイトルを作らない");
+        assert_eq!(back.form, f.form);
     }
 }

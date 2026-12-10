@@ -155,7 +155,8 @@ export class EditorHost {
     }
     let state = this.states.get(note.id);
     if (!state) {
-      state = this.createState(note.content);
+      // フォームのタブ (spec 04 D1) は Schema を見せるだけで、書き換えさせない
+      state = this.createState(note.content, !!note.form);
       this.states.set(note.id, state);
       this.languages.set(note.id, note.language);
       void this.applyLanguage(note.id, note.language);
@@ -246,10 +247,11 @@ export class EditorHost {
 
   // --- 内側 ---
 
-  private createState(doc: string): EditorState {
+  private createState(doc: string, readOnly = false): EditorState {
     return EditorState.create({
       doc,
       extensions: [
+        EditorState.readOnly.of(readOnly),
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),

@@ -1,9 +1,10 @@
-//! 道具 5 つ (data_contract McpTools — spec 03 D1)。読むことと、新しいタブに書くことだけ。利用者のタブは書き換えない・閉じない。
+//! 道具 7 つ (data_contract McpTools — spec 03 D1・spec 04 D5)。読むことと、新しいタブ (メモ・フォーム) に書くことだけ。利用者のタブは書き換えない・閉じない。
 //!
 //! - 道具の失敗は `isError` の結果に `"<code>: <message>"` を載せる (JSON-RPC のエラーにしない — AI が読んで次を決める)。
 //! - rmcp は要求ごとに値を作り直すことがある (プロトコル 2026-07-28)。置き場と知らせ先は外の `Arc` で受け取る。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::OnAdded;
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
-use crate::note::{self, Language};
+use crate::note::{self, FormState, FormStatus, Language};
 use crate::notes::Notes;
 use crate::store::{self, system_now_ms};
 
@@ -24,7 +25,22 @@ const INSTRUCTIONS: &str = "pugillares (時間が来ると消える書き捨て�
 メモはタブ 1 枚で、作成から保持期間 (1h / 6h / 12h / 24h / 3d / 7d) が過ぎると消えます。\
 list_notes でタブの一覧、read_note で本文を読みます。利用者が打っている途中の文字 (300 ms 以内) はまだ届いていないことがあります。\
 create_note は末尾に新しいタブを足します。利用者のタブは切り替わらず、既存のメモを書き換える・閉じる道具はありません。\
-アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。";
+アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。\
+利用者に決まった形の入力 (定型の項目・アンケート) を頼むときは ask_form に JSON Schema を渡します。フォームのタブが増え、\
+利用者が書いて「完了」を押すと、get_form_result が答えの JSON を返します (呼ぶと既定で 50 秒まで完了を待ってから返ります。\
+まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (タブは切り替わりません)。";
+
+/// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
+const WAIT_MAX_SECONDS: u64 = 240;
+/// 既定の待ち。Claude Code は道具の呼び出しを約 60 秒で打ち切った (spec 04 P2・failures #9)。それより十分短く
+const WAIT_DEFAULT_SECONDS: u64 = 50;
+/// get_form_result が待つ長さ。省いたら既定、上限を超えたら上限
+pub(crate) fn wait_for(wait_seconds: Option<u64>) -> Duration {
+    Duration::from_secs(wait_seconds.unwrap_or(WAIT_DEFAULT_SECONDS).min(WAIT_MAX_SECONDS))
+}
+
+/// 待っている間に状態を見る間隔
+const WAIT_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 enum DurationArg {
@@ -75,6 +91,26 @@ struct CreateArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct AskFormArgs {
+    /// フォームの題 (タブに出る。1〜100 字)
+    title: String,
+    /// JSON Schema (一番上は type: "object")。title・description・required・enum・format・入れ子・配列・oneOf・$ref を欄に描く
+    schema: serde_json::Value,
+    /// 保持期間。省くと 24h。過ぎるとフォームのタブは消え、答えも取れなくなる
+    #[serde(default)]
+    duration: Option<DurationArg>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct FormResultArgs {
+    /// ask_form の form_id
+    form_id: String,
+    /// まだ完了していないとき、最長何秒待つか (0〜240。省くと 50。Claude Code は約 60 秒で呼び出しを打ち切るので、長くするのはそれより長く待てる相手のときだけ)。待っている間に完了・やめるが押されたらすぐ返る
+    #[serde(default)]
+    wait_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ArchiveQuery {
     /// タイトルの部分一致で絞る (大文字小文字を問わない)。省くと全部
     #[serde(default)]
@@ -95,6 +131,28 @@ struct NoteItem {
     created_at_ms: i64,
     expires_at_ms: i64,
     chars: usize,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form_status: Option<FormStatus>,
+}
+
+#[derive(Serialize)]
+struct FormResult {
+    /// pending | submitted | cancelled | gone
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer: Option<serde_json::Value>,
+}
+
+fn form_result(form: Option<FormState>) -> FormResult {
+    match form {
+        None => FormResult { status: "gone", answer: None },
+        Some(f) => match f.status {
+            FormStatus::Pending => FormResult { status: "pending", answer: None },
+            FormStatus::Submitted => FormResult { status: "submitted", answer: f.answer },
+            FormStatus::Cancelled => FormResult { status: "cancelled", answer: None },
+        },
+    }
 }
 
 #[derive(Serialize)]
@@ -105,6 +163,8 @@ struct NoteBody {
     created_at_ms: i64,
     expires_at_ms: i64,
     content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form: Option<FormState>,
 }
 
 #[derive(Serialize)]
@@ -173,6 +233,8 @@ impl PugiTools {
             .map(|n| NoteItem {
                 expires_at_ms: n.expires_at_ms(),
                 chars: n.content.chars().count(),
+                kind: if n.form.is_some() { "form" } else { "note" },
+                form_status: n.form.as_ref().map(|f| f.status),
                 id: n.id,
                 title: n.title,
                 language: n.language,
@@ -193,6 +255,7 @@ impl PugiTools {
                 language: n.language,
                 created_at_ms: n.created_at_ms,
                 content: n.content,
+                form: n.form,
             }),
             Err(e) => failure(&e),
         }
@@ -213,6 +276,48 @@ impl PugiTools {
                 ok_json(&Created { expires_at_ms: n.expires_at_ms(), id: n.id, title: n.title })
             }
             Err(e) => failure(&e),
+        }
+    }
+
+    #[tool(
+        description = "利用者に入力フォームを出す。JSON Schema (一番上は type: object) から欄を作ったフォームのタブが末尾に増える \
+                       (利用者が開いているタブは切り替わらない)。利用者が書いて「完了」を押した答えは get_form_result(form_id) で受け取る。\
+                       form_id と期限 expires_at_ms を返す。",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn ask_form(&self, Parameters(args): Parameters<AskFormArgs>) -> Result<CallToolResult, ErrorData> {
+        let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
+        let made = self.notes.store().create_form(system_now_ms(), &args.title, args.schema, duration_ms);
+        match made {
+            Ok(n) => {
+                self.notes.wake.notify_one();
+                (self.on_added)(&n);
+                ok_json(&serde_json::json!({ "form_id": n.id, "expires_at_ms": n.expires_at_ms() }))
+            }
+            Err(e) => failure(&e),
+        }
+    }
+
+    #[tool(
+        description = "ask_form で出したフォームの答えを受け取る。status は pending (まだ) / submitted (完了 — answer に答えの JSON) / \
+                       cancelled (利用者がやめた) / gone (閉じた・期限が過ぎた)。pending の間は wait_seconds (既定 50・最長 240) まで待ち、\
+                       その間に完了・やめるが押されればすぐ返る。pending が返ったら、もう一度呼ぶ。",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_form_result(&self, Parameters(args): Parameters<FormResultArgs>) -> Result<CallToolResult, ErrorData> {
+        let wait = wait_for(args.wait_seconds);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let form = match self.notes.store().form_of(system_now_ms(), &args.form_id) {
+                Ok(f) => f,
+                Err(e) => return failure(&e),
+            };
+            let pending = matches!(&form, Some(f) if f.status == FormStatus::Pending);
+            let now = tokio::time::Instant::now();
+            if !pending || now >= deadline {
+                return ok_json(&form_result(form));
+            }
+            tokio::time::sleep(WAIT_POLL.min(deadline - now)).await;
         }
     }
 

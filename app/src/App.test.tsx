@@ -54,6 +54,8 @@ const { api } = vi.hoisted(() => ({
     mcpConnectLine: vi.fn(),
     onNoteAdded: vi.fn(),
     onMcpStatus: vi.fn(async () => () => {}),
+    submitForm: vi.fn(),
+    cancelForm: vi.fn(),
   },
 }));
 
@@ -226,4 +228,52 @@ describe('App', () => {
     expect(api.archiveNote).not.toHaveBeenCalled();
     expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
+
+  it('AI のフォームは切り替えずに足し、開くと右がフォーム・左は Schema を読むだけ。完了で答えを Rust に渡す (spec 04 D1)', async () => {
+    const schema = { type: 'object', required: ['name'], properties: { name: { type: 'string', title: '名前' } } };
+    const form: Note = {
+      ...note,
+      id: '4f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6',
+      title: '出張の申請',
+      content: JSON.stringify(schema, null, 2),
+      language: 'json',
+      order: 2,
+      form: { title: '出張の申請', schema, status: 'pending' },
+    };
+    api.submitForm.mockImplementation(async (_id: string, answer: Record<string, unknown>) => ({
+      ...form,
+      form: { ...form.form!, status: 'submitted', answer, answered_at_ms: Date.now() },
+    }));
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    noteAdded!(form);
+
+    const tab = await screen.findByRole('tab', { name: /出張の申請/ });
+    expect(tab.getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByText('AI が入力を求めています: 出張の申請')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '完了' })).toBeNull();
+
+    fireEvent.click(tab);
+    const done = await screen.findByRole('button', { name: '完了' });
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    expect(view.state.readOnly).toBe(true);
+    expect(view.state.doc.toString()).toContain('"required"');
+    expect((screen.getByTitle('言語の色分け').querySelector('select') as HTMLSelectElement).disabled).toBe(true);
+
+    fireEvent.click(done);
+    expect(await screen.findByText('入力してください')).toBeTruthy();
+    expect(api.submitForm).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/名前/), { target: { value: '高橋' } });
+    fireEvent.click(done);
+    await waitFor(() => expect(api.submitForm).toHaveBeenCalledWith(form.id, { name: '高橋' }));
+    expect(await screen.findByText(/送信済み/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '完了' })).toBeNull();
+
+    // ふつうのメモに戻ると、エディタは書けて、右のフォームは消える
+    fireEvent.click(screen.getByRole('tab', { name: /見出し/ }));
+    await waitFor(() => expect(screen.queryByText(/送信済み/)).toBeNull());
+    expect(EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!.state.readOnly).toBe(false);
+  });
+
 });

@@ -116,17 +116,17 @@ async fn guard_checks_path_token_host_origin_and_size_before_tools() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn five_tools_and_only_create_note_writes() {
+async fn seven_tools_and_only_the_two_creators_write() {
     let h = harness();
     let (server, token) = h.server().await;
     let c = client(server.port(), &token).await;
     let tools = c.list_all_tools().await.unwrap();
     let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["create_note", "list_archives", "list_notes", "read_archive", "read_note"]);
+    assert_eq!(names, ["ask_form", "create_note", "get_form_result", "list_archives", "list_notes", "read_archive", "read_note"]);
     for t in &tools {
         let read_only = t.annotations.as_ref().and_then(|a| a.read_only_hint);
-        assert_eq!(read_only, Some(t.name != "create_note"), "{}", t.name);
+        assert_eq!(read_only, Some(t.name != "create_note" && t.name != "ask_form"), "{}", t.name);
     }
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
@@ -325,3 +325,106 @@ async fn broken_settings_block_listening_and_are_not_overwritten() {
     assert!(host.connect_line().is_err());
     assert_eq!(std::fs::read_to_string(dir.path().join("mcp.json")).unwrap(), r#"{ "enabled": true, "port": "secret-ish" }"#);
 }
+
+// --- フォーム (spec 04) ---
+
+fn trip_schema() -> Value {
+    json!({ "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "title": "名前" } } })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ask_form_adds_a_read_only_form_tab_and_get_form_result_waits_for_the_answer() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let asked = ok(&call(&c, "ask_form", json!({ "title": "出張の申請 (12 月の大阪)", "schema": trip_schema(), "duration": "1h" })).await);
+    let id = asked["form_id"].as_str().unwrap().to_owned();
+    let added = h.added.lock().unwrap().clone();
+    assert_eq!(added.len(), 1, "画面へ知らせる (note_added)");
+    let tab = &added[0];
+    assert_eq!(tab.title, "出張の申請 (12 月の大阪)", "タブの題は AI の題 (20 字まで)");
+    assert_eq!(tab.language, Language::Json);
+    assert_eq!(serde_json::from_str::<Value>(&tab.content).unwrap(), trip_schema(), "本文は Schema の JSON");
+    assert_eq!(tab.form.as_ref().unwrap().status, crate::note::FormStatus::Pending);
+    assert_eq!(asked["expires_at_ms"], tab.expires_at_ms());
+
+    let list = ok(&call(&c, "list_notes", json!({})).await);
+    assert_eq!(list["notes"][0]["kind"], "form");
+    assert_eq!(list["notes"][0]["form_status"], "pending");
+
+    let r = ok(&call(&c, "get_form_result", json!({ "form_id": id, "wait_seconds": 0 })).await);
+    assert_eq!(r, json!({ "status": "pending" }), "0 秒なら待たずに返す");
+
+    // 待っている間に利用者が完了を押すと、すぐ返る
+    let started = std::time::Instant::now();
+    let waiter = {
+        let c2 = client(server.port(), &token).await;
+        let id = id.clone();
+        tokio::spawn(async move { ok(&call(&c2, "get_form_result", json!({ "form_id": id, "wait_seconds": 30 })).await) })
+    };
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!waiter.is_finished(), "完了を押すまでは返らない");
+    h.notes.store().submit_form(system_now_ms(), &id, json!({ "name": "高橋" })).unwrap();
+    let r = timeout(WAIT, waiter).await.unwrap().unwrap();
+    assert_eq!(r, json!({ "status": "submitted", "answer": { "name": "高橋" } }));
+    assert!(started.elapsed() < Duration::from_secs(5), "30 秒待たずに返る");
+
+    let r = ok(&call(&c, "get_form_result", json!({ "form_id": id })).await);
+    assert_eq!(r["status"], "submitted", "受け取った後も期限までは何度でも取れる");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_form_result_reports_cancelled_gone_and_refuses_bad_ids() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+    let a = ok(&call(&c, "ask_form", json!({ "title": "A", "schema": trip_schema() })).await)["form_id"].as_str().unwrap().to_owned();
+    let b = ok(&call(&c, "ask_form", json!({ "title": "B", "schema": trip_schema() })).await)["form_id"].as_str().unwrap().to_owned();
+
+    h.notes.store().cancel_form(system_now_ms(), &a).unwrap();
+    assert_eq!(ok(&call(&c, "get_form_result", json!({ "form_id": a })).await), json!({ "status": "cancelled" }));
+    h.notes.store().delete(&b).unwrap();
+    assert_eq!(ok(&call(&c, "get_form_result", json!({ "form_id": b })).await), json!({ "status": "gone" }), "閉じたら gone");
+    let unknown = "00000000-0000-4000-8000-000000000000";
+    assert_eq!(ok(&call(&c, "get_form_result", json!({ "form_id": unknown })).await)["status"], "gone");
+
+    let plain = ok(&call(&c, "create_note", json!({ "content": "メモ" })).await)["id"].as_str().unwrap().to_owned();
+    let e = err(&call(&c, "get_form_result", json!({ "form_id": plain })).await);
+    assert!(e.starts_with("invalid_argument: "), "フォームでないメモ: {e}");
+    let e = err(&call(&c, "get_form_result", json!({ "form_id": "../x" })).await);
+    assert!(e.starts_with("invalid_argument: "), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ask_form_refuses_schemas_it_cannot_show() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+    for (title, schema) in [
+        ("配列", json!({ "type": "array" })),
+        ("型なし", json!({ "properties": {} })),
+        ("文字", json!("object")),
+        ("", trip_schema()),
+        (&*"長".repeat(101), trip_schema()),
+    ] {
+        let e = err(&call(&c, "ask_form", json!({ "title": title, "schema": schema })).await);
+        assert!(e.starts_with("invalid_argument: "), "{title}: {e}");
+    }
+    let huge = json!({ "type": "object", "description": "x".repeat(crate::note::FORM_SCHEMA_LIMIT_BYTES) });
+    let e = err(&call(&c, "ask_form", json!({ "title": "大きい", "schema": huge })).await);
+    assert!(e.starts_with("invalid_argument: "), "{e}");
+    assert!(h.added.lock().unwrap().is_empty(), "断ったときはタブを足さない");
+}
+
+/// 2026-12-10 の実機 (spec 04 P2): Claude Code は MCP の道具の呼び出しを約 60 秒で打ち切った (240 秒の待ちは
+/// 「The operation timed out.」)。既定の待ちは 60 秒より十分短くする。長く待てる相手は wait_seconds で 240 まで渡せる
+#[test]
+fn default_form_wait_fits_inside_the_client_timeout() {
+    use super::tools::wait_for;
+    assert!(wait_for(None) <= Duration::from_secs(50), "既定 {:?}", wait_for(None));
+    assert_eq!(wait_for(Some(240)), Duration::from_secs(240));
+    assert_eq!(wait_for(Some(10_000)), Duration::from_secs(240));
+    assert_eq!(wait_for(Some(0)), Duration::ZERO);
+}
+

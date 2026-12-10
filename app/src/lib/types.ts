@@ -23,6 +23,17 @@ export interface Note {
   created_at_ms: number;
   duration_ms: number;
   order: number;
+  /** フォームのタブのときだけ (spec 04 D4)。エディタ側は読むだけ、右がフォームになる */
+  form?: FormState | null;
+}
+
+/** data_contract FormState (spec 04) */
+export interface FormState {
+  title: string;
+  schema: Record<string, unknown>;
+  status: 'pending' | 'submitted' | 'cancelled';
+  answer?: Record<string, unknown> | null;
+  answered_at_ms?: number | null;
 }
 
 /** update_note_content の返り値 */

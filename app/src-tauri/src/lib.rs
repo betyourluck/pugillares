@@ -146,6 +146,16 @@ fn open_archive_folder(state: State<'_, AppState>) -> Result<String, CommandErro
 }
 
 #[tauri::command]
+fn submit_form(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> Result<Note, CommandError> {
+    state.notes.store().submit_form(system_now_ms(), &id, answer)
+}
+
+#[tauri::command]
+fn cancel_form(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
+    state.notes.store().cancel_form(system_now_ms(), &id)
+}
+
+#[tauri::command]
 async fn mcp_status(state: State<'_, AppState>) -> Result<McpStatus, CommandError> {
     Ok(state.mcp.lock().await.status())
 }
@@ -288,6 +298,8 @@ pub fn run() {
             list_archives,
             restore_archive,
             open_archive_folder,
+            submit_form,
+            cancel_form,
             mcp_status,
             set_mcp_enabled,
             set_mcp_port,

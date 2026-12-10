@@ -23,6 +23,9 @@ export const api = {
   restoreArchive: (name: string, durationMs: number) => invoke<Note>('restore_archive', { name, durationMs }),
   /** アーカイブのフォルダを OS のファイルマネージャで開く。返すのはフォルダのパス */
   openArchiveFolder: () => invoke<string>('open_archive_folder'),
+  /** フォームの完了 (spec 04 D1 の 3)。Schema どおりかは画面が先に確かめる (D3) */
+  submitForm: (id: string, answer: Record<string, unknown>) => invoke<Note>('submit_form', { id, answer }),
+  cancelForm: (id: string) => invoke<Note>('cancel_form', { id }),
   mcpStatus: () => invoke<McpStatus>('mcp_status'),
   setMcpEnabled: (enabled: boolean) => invoke<McpStatus>('set_mcp_enabled', { enabled }),
   setMcpPort: (port: number) => invoke<McpStatus>('set_mcp_port', { port }),
@@ -34,7 +37,7 @@ export const api = {
   showWindow: () => getCurrentWindow().show(),
   onNotesExpired: (cb: (ids: string[]) => void): Promise<UnlistenFn> =>
     listen<{ ids: string[] }>('notes_expired', (e) => cb(e.payload.ids)),
-  /** MCP の create_note がメモを足した (spec 03 D1)。タブは足すが切り替えない */
+  /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。タブは足すが切り替えない */
   onNoteAdded: (cb: (note: Note) => void): Promise<UnlistenFn> => listen<{ note: Note }>('note_added', (e) => cb(e.payload.note)),
   onMcpStatus: (cb: (s: McpStatus) => void): Promise<UnlistenFn> => listen<McpStatus>('mcp_status', (e) => cb(e.payload)),
   /** 閉じる前に呼ぶ。preventDefault しないので、終わったら窓は閉じる (capabilities の window:allow-destroy が要る) */
