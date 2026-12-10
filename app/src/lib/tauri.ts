@@ -35,6 +35,13 @@ export const api = {
   benchReady: () => invoke<void>('bench_ready'),
   /** 窓を出す。窓を隠したまま起動する形 (visible: false) のとき、画面ができてから呼ぶ。出ていれば何もしない */
   showWindow: () => getCurrentWindow().show(),
+  /** 画面側のタイトルバーの窓のボタン (spec 01 D19)。閉じるは onCloseRequested を通る (書きかけを保存してから閉じる) */
+  minimizeWindow: () => getCurrentWindow().minimize(),
+  toggleMaximizeWindow: () => getCurrentWindow().toggleMaximize(),
+  closeWindow: () => getCurrentWindow().close(),
+  isMaximized: () => getCurrentWindow().isMaximized(),
+  /** 窓の大きさが変わった (最大化・元に戻すを含む)。ボタンの絵を合わせるのに使う */
+  onResized: (cb: () => void): Promise<UnlistenFn> => getCurrentWindow().onResized(() => cb()),
   onNotesExpired: (cb: (ids: string[]) => void): Promise<UnlistenFn> =>
     listen<{ ids: string[] }>('notes_expired', (e) => cb(e.payload.ids)),
   /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。タブは足すが切り替えない */

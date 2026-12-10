@@ -132,3 +132,11 @@
 - GitHub に載せ直した（README だけの最初のコミットの上に 11 コミットを並べ直し、spec 02 のユーザー名入りのパスを履歴から消した）。コミットの番号はすべて変わった。台帳に書いた古い番号には新しい番号を添えた。
 - 前身の trashnote.html をリポジトリから外した（利用者の問い「消していいかな」に Neo が推した）。挙動の要点は spec 01、保存の形は data_contract に写してあり、
   前身のメモは引き継がない（spec 01 D11）ので読む場面が無い。本体は git の履歴（7fb14c1）に残る。CLAUDE.md・spec 01・data_contract の参照を直した。
+- 2026-12-11 タイトルバー: 利用者「Fuseforks などのようにウインドウタイトルバーは WebForm で作りたい。そのほうが改造がらくなので」。
+  Fuseforks の TitleBar.vue（decorations:false・data-tauri-drag-region・窓の権限）と Kataribe #90（close → destroy の権限）を読んだ。
+  問い 2 つ（タブ列と一体 / 独立した 1 段、Mac は OS のボタンを残す / 画面で描く）に利用者はどちらも推した案を採った（spec 01 D19）。
+  テストを先に赤にして実装し、起動時間を交互に 5 回測った（差は見分けられない。機械が重い夜で外れ 2 回）。
+- 利用者「ボタンやバーの操作は問題ありませんが OS の Window バーがまだ出ています」。計測用の版は出ず本物の版だけ出た。
+  Mac 用の設定が重なる説は外れ。Cargo.toml の window-state を見て、`.window-state.json` の `"decorated": true` を見つけた（failures #10）。
+  覚えるものから DECORATIONS を外し、本物の release 版を Neo が一度起動して撮り、バーが消えたのを確かめた（閉じるは窓を閉じる道筋で）。
+- 利用者が実機で OS のバーが消えたのを確かめた（「OS のバーが消えたよ、コミットして」）。

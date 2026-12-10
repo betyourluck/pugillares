@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_window_state::StateFlags;
 use tokio::sync::Notify;
 
 use crate::archive::{ArchiveEntry, ArchiveResult};
@@ -224,6 +225,14 @@ fn context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+/// 窓について覚えて次の起動で戻すもの。
+/// - VISIBLE を含めると、保存時に見えていた窓を復元の時点で出してしまい、「画面ができてから出す」が効かない (2026-12-10 計測で確かめた)
+/// - DECORATIONS を含めると、OS の枠の有無まで前回の値で上書きし、tauri.conf.json の `decorations: false` が効かない
+///   (spec 01 D19。枠ありの版で閉じた窓が、枠なしの版でも枠ありで戻った — failures #10)
+fn window_state_flags() -> StateFlags {
+    StateFlags::all() - StateFlags::VISIBLE - StateFlags::DECORATIONS
+}
+
 pub fn run() {
     bench::mark_main();
     tauri::Builder::default()
@@ -235,13 +244,7 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        // 位置と大きさだけを覚える。VISIBLE を含めると、保存時に見えていた窓を復元の時点で出してしまい、
-        // 「画面ができてから出す」が効かない (2026-12-10 計測で確かめた)
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
-                .build(),
-        )
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?.join("notes");
             let (mut store, report) = NoteStore::open(dir)?;
@@ -314,6 +317,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_state_does_not_restore_os_decorations_or_visibility() {
+        // 枠の有無は tauri.conf.json が決める (spec 01 D19)。覚えると、前に枠ありで閉じた窓が枠ありで戻る (failures #10)
+        let flags = window_state_flags();
+        assert!(!flags.contains(StateFlags::DECORATIONS));
+        assert!(!flags.contains(StateFlags::VISIBLE));
+        assert!(flags.contains(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED));
+    }
 
     #[test]
     fn watcher_sleeps_until_nearest_expiry_but_not_longer_than_cap() {

@@ -1,7 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窓。window:allow-destroy は画面の onCloseRequested で閉じる前に保存するため (Kataribe #90: 無いと閉じるボタンが黙って効かない)",
-  "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy", "core:window:allow-show"]
+  "description": "主窓。window:allow-destroy は画面の onCloseRequested で閉じる前に保存するため (Kataribe #90: 無いと閉じるボタンが黙って効かない)。minimize・toggle-maximize・close・start-dragging は画面側のタイトルバー (spec 01 D19。decorations: false)",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-destroy",
+    "core:window:allow-show",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
+  ]
 }

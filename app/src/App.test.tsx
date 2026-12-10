@@ -56,6 +56,11 @@ const { api } = vi.hoisted(() => ({
     onMcpStatus: vi.fn(async () => () => {}),
     submitForm: vi.fn(),
     cancelForm: vi.fn(),
+    minimizeWindow: vi.fn(async () => {}),
+    toggleMaximizeWindow: vi.fn(async () => {}),
+    closeWindow: vi.fn(async () => {}),
+    isMaximized: vi.fn(async () => false),
+    onResized: vi.fn(async () => () => {}),
   },
 }));
 
@@ -314,6 +319,18 @@ describe('App', () => {
     start();
     await screen.findByRole('tab', { name: /見出し/ });
     expect(screen.queryByRole('separator', { name: /幅/ })).toBeNull();
+  });
+
+
+  it('タブ列の空いた所は窓をつかむ所 (data-tauri-drag-region)。タブとボタンはつかむ所にしない (spec 01 D19)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const bar = container.querySelector('.tabbar')!;
+    expect(bar.hasAttribute('data-tauri-drag-region')).toBe(true);
+    expect(container.querySelector('.tab-list')!.hasAttribute('data-tauri-drag-region')).toBe(true);
+    for (const el of container.querySelectorAll('.tab, .tabbar button')) {
+      expect(el.hasAttribute('data-tauri-drag-region')).toBe(false);
+    }
   });
 
 });

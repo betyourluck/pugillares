@@ -1,7 +1,11 @@
 // タブ列: 切り替え・閉じる・ドラッグで並べ替え・ホイールで横送り・左右の送りボタン (棚卸し #4)
 // HTML5 のドラッグを使うので tauri.conf.json の dragDropEnabled は false (Kataribe #88)
+// タブ列はタイトルバーを兼ねる (spec 01 D19): 空いた所 (data-tauri-drag-region) で窓を動かし、ダブルクリックで最大化。
+// Tauri は押した要素そのものに属性があるときだけ動かすので、タブとボタンには付けない
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Note } from '../lib/types';
+import { platform } from '../lib/platform';
+import { WindowControls } from './WindowControls';
 
 interface Props {
   notes: Note[];
@@ -62,11 +66,11 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
   const scrollBy = (dx: number) => listRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
 
   return (
-    <div className="tabbar">
+    <div className={`tabbar platform-${platform}`} data-tauri-drag-region>
       <button className="tab-scroll" disabled={!canLeft} onClick={() => scrollBy(-160)} title="左へスクロール">
         ‹
       </button>
-      <div className="tab-list" ref={listRef} onScroll={updateButtons} role="tablist">
+      <div className="tab-list" ref={listRef} onScroll={updateButtons} role="tablist" data-tauri-drag-region>
         {notes.map((n, i) => (
           <div
             key={n.id}
@@ -134,6 +138,8 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
       <button className="tab-new" onClick={onNew} title="新しいメモ (Ctrl+T)">
         +
       </button>
+      <div className="tabbar-drag" data-tauri-drag-region />
+      <WindowControls platform={platform} />
     </div>
   );
 }

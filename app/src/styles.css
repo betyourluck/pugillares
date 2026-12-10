@@ -100,6 +100,44 @@ select {
   flex: none;
 }
 
+.tabbar.platform-mac {
+  /* OS の赤・黄・緑 (titleBarStyle: Overlay) の右から描く (spec 01 D19) */
+  padding-left: 76px;
+}
+
+/* タブが少ないときに残る、窓をつかむ所。タブ列が詰まると 0 まで縮む */
+.tabbar-drag {
+  flex: 0 1 48px;
+  min-width: 0;
+}
+
+.window-controls {
+  display: flex;
+  flex: none;
+}
+
+.wc-btn {
+  width: 46px;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: default;
+}
+
+.wc-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.wc-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
 .tab-list {
   display: flex;
   flex: 1;
