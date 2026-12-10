@@ -102,3 +102,5 @@
   data_contract v9 を先に書き、P1・P2 をまとめて実装した（`src/mcp/`・`src/notes.rs`・`ui/McpSettings.tsx`）。NIK の作り（rmcp 3.6 + hyper）に倣った。
   テスト Rust 45 本・画面 20 本。壊して確かめて、画面のテスト 1 本が弱かったのを直した（failures #6）。shutdown の待ちを外してもテストは落ちない（競合が起きない）ことは spec に書いた。
   実行ファイル +5.09 MB、起動時間は交互 3 回で差が見分けられない。実物の exe（計測用 identifier）に HTTP で create_note / list_notes を呼べた。
+- spec 03 P3（途中）: 利用者が dev 版を起動し登録した。Neo のセッションから 5 本のうち 4 本を呼んだ（読む・作る・断られる 2 件）。画面の見た目は利用者の確認待ち。
+- spec 03 P3: 利用者が画面で確かめた（タブが切り替わらない・点・状態欄の知らせ）。P1〜P3 着地。read_archive の成功の場合だけ実機で未確認。
