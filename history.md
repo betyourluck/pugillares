@@ -61,7 +61,7 @@
   窓の位置を覚えるのを足す）・D13（P1 設計 rev1 を採る。identifier は dev.pugillares.app）。data_contract v4 で accepted に。
   U7-a（桁のルーラー）は Neo が案を出さずに問いの形で書いていたので「案のとおり」では決まらないと読み、未決のまま残した。
 - 利用者が U7-a を決めた: 桁のルーラーは残す → spec 01 D14。data_contract v5（UiPrefs.pugi.ruler を確定）。P1 に未決は無くなった。
-- コミット 4fc4899（P1 設計）。続けて P1 を実装した（利用者の指示「コミットして実装へ」）。
+- コミット 4fc4899（P1 設計。GitHub に載せ直した後は f05c95c）。続けて P1 を実装した（利用者の指示「コミットして実装へ」）。
   - Rust: note・store・lib（コマンド・期限切れの見張り・single-instance・window-state）・bench。テスト 20 本は初回から緑だったので、
     sweep を「1 件だけ消す」に壊して赤になることを確かめてから戻した。画面: host（CodeMirror の持ち主）・ruler・preview・ui。テスト 13 本、
     プレビューのエスケープを外して赤になることを確かめた。
@@ -93,7 +93,7 @@
   ArchiveEntry・ArchiveResult・list_archives・restore_archive を足した）。P1 を作り直した: アーカイブでタブが消える・一覧の窓から戻すと
   ファイルが消える・Ctrl+O・Ctrl+Shift+T の取り消し。Neo が足した決まり（空のメモはしまわない・UTF-8 でない / 5 MB 超は戻さない）は spec に書いた。
   テスト Rust 32 本・画面 18 本、要所 3 か所を壊して赤を見た。起動時間 974 ms。
-- コミット 0dcb8fd（spec 02 P1）。spec 03（MCP）を起票した（rev0）。接地: Lorelei spec 03（GUI の中の Streamable HTTP・検査 3 つ・設定の窓）、
+- コミット 0dcb8fd（spec 02 P1。GitHub に載せ直した後は 397134b）。spec 03（MCP）を起票した（rev0）。接地: Lorelei spec 03（GUI の中の Streamable HTTP・検査 3 つ・設定の窓）、
   NIK spec 03（rmcp 3.6 を hyper に載せる・isError で返す・トークンの扱い）、NIK failures #19（登録の 1 行を設定ファイルに貼って全部消えた）。
   spec 02 の反省（D8）から、先に「動きの流れ」（U1）を案で示し、細部 U2〜U5 は後に回した。
 - spec 03 rev1: 利用者が動きの流れを案 A に決めた（D1 — AI は読む・新しいタブに書く。利用者のタブは書き換えない。アーカイブは読むだけ）。
@@ -129,3 +129,4 @@
 - 名前: 利用者がラテン語の名の印象の薄さを気にし、rambling note などを考えた。Neo は「消える」が伝わらず note がメモ帳に寄るので勧めず、
   うたかた・水書き・このまま + 副題を示した。利用者は「このままで副題」に決めた（spec 01 D18）。GitHub に公開リポジトリ betyourluck/pugillares ができた。
   公開の前に履歴を調べ、spec 02 に利用者の機械のユーザー名入りのパスを書いていたのを見つけて消した。
+- GitHub に載せ直した（README だけの最初のコミットの上に 11 コミットを並べ直し、spec 02 のユーザー名入りのパスを履歴から消した）。コミットの番号はすべて変わった。台帳に書いた古い番号には新しい番号を添えた。
