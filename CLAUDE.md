@@ -1,7 +1,7 @@
 # CLAUDE — pugillares
 
 時間が来ると消える書き捨てのエディタ（編集用のスクラッチパッド。メモ帳の置き換えではない — spec 01 D3）。
-Windows と Mac（spec 01 D4）。前身は `trashnote.html`（ブラウザ 1 ファイルの TrashNote）。
+Windows と Mac（spec 01 D4）。前身は `trashnote.html`（ブラウザ 1 ファイルの TrashNote。2026-12-10 にリポジトリから外した — `git show 7fb14c1:trashnote.html` で読める）。
 そこへ 3 つを足す: 残したいものはアーカイブとしてファイルにする / MCP サーバとして AI から操作できる /
 AI から JSON Schema を渡されると入力フォームになる。
 
@@ -47,7 +47,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `data_contract.yaml` | 名詞・型・コマンド・保存の形の正本 | 型やコマンドに触るとき |
 | `failures.md` | 踏んだ罠（症状 → 真因 → 処方 → 一般化） | 同じ形の問題に当たったとき |
 | `history.md` | 作業ログ（追記専用） | 経緯を知りたいとき |
-| `trashnote.html` | 前身。挙動の参照元（spec 01「前身の挙動」に要点） | 前身の挙動を確かめるとき |
+| （外した）`trashnote.html` | 前身。挙動の要点は spec 01「前身の挙動」と棚卸し、保存の形は data_contract `predecessor_trashnote`。本体は `git show 7fb14c1:trashnote.html` | 要点で足りないとき |
 | `app/` | 製品。画面（`src/`）と Rust（`src-tauri/`） | 実装するとき |
 | `bench/p0-startup/` | spec 01 P0 の計測用アプリ（6 種類）と台本（`build-all.ps1`・`measure.ps1`）・結果（`results/`） | 計測をやり直すとき |
 | `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
