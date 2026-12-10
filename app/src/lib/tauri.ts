@@ -3,19 +3,26 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { Language, Note } from './types';
+import type { ArchiveEntry, ArchiveResult, Language, Note, Saved } from './types';
 
 export const api = {
   listNotes: () => invoke<Note[]>('list_notes'),
   createNote: (language?: Language, durationMs?: number) => invoke<Note>('create_note', { language, durationMs }),
   updateNoteContent: (id: string, content: string) =>
-    invoke<{ id: string; title: string }>('update_note_content', { id, content }),
+    invoke<Saved & { id: string }>('update_note_content', { id, content }),
   setNoteDuration: (id: string, durationMs: number) => invoke<Note>('set_note_duration', { id, durationMs }),
   setNoteLanguage: (id: string, language: Language) => invoke<Note>('set_note_language', { id, language }),
   deleteNote: (id: string) => invoke<void>('delete_note', { id }),
   restoreNote: (note: Note) => invoke<Note>('restore_note', { note }),
   reorderNotes: (ids: string[]) => invoke<void>('reorder_notes', { ids }),
   deleteAllNotes: () => invoke<void>('delete_all_notes'),
+  /** メモをアーカイブにしまう (spec 02 D8)。ファイルに書けたらメモは消える。呼ぶ前に書きかけを保存しておく */
+  archiveNote: (id: string) => invoke<ArchiveResult>('archive_note', { id }),
+  listArchives: () => invoke<ArchiveEntry[]>('list_archives'),
+  /** アーカイブを期限付きのメモに戻す。ファイルは消える (spec 02 D9・D10) */
+  restoreArchive: (name: string, durationMs: number) => invoke<Note>('restore_archive', { name, durationMs }),
+  /** アーカイブのフォルダを OS のファイルマネージャで開く。返すのはフォルダのパス */
+  openArchiveFolder: () => invoke<string>('open_archive_folder'),
   benchReady: () => invoke<void>('bench_ready'),
   /** 窓を出す。窓を隠したまま起動する形 (visible: false) のとき、画面ができてから呼ぶ。出ていれば何もしない */
   showWindow: () => getCurrentWindow().show(),

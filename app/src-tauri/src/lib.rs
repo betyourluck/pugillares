@@ -2,11 +2,13 @@
 //!
 //! メモは Rust 側の NoteStore に置き、期限切れを決めるのは Rust だけ (spec 01 D13)。画面はコマンドを呼ぶだけ。
 
+mod archive;
 mod bench;
 mod error;
 mod note;
 mod store;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,6 +16,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::Notify;
 
+use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
 use crate::note::{Language, Note};
 use crate::store::{NoteStore, system_now_ms};
@@ -33,12 +36,20 @@ struct AppState {
     store: Mutex<NoteStore>,
     /// 期限が変わったら見張りを起こす (いちばん近い期限まで眠り直させる)
     wake: Arc<Notify>,
+    /// アーカイブのフォルダ (spec 02 D1)。ドキュメントのフォルダが分からない環境では None
+    archive_dir: Option<PathBuf>,
 }
 
 impl AppState {
     fn store(&self) -> MutexGuard<'_, NoteStore> {
         // 毒されたロックでも中身 (メモの一覧) は書きかけにならない作りなので、そのまま使う
         self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn archive_dir(&self) -> Result<PathBuf, CommandError> {
+        self.archive_dir
+            .clone()
+            .ok_or_else(|| CommandError::new(error::ErrorCode::Io, "アーカイブのフォルダ (ドキュメント) が見つかりません"))
     }
 }
 
@@ -69,8 +80,8 @@ fn create_note(state: State<'_, AppState>, language: Option<Language>, duration_
 
 #[tauri::command]
 fn update_note_content(state: State<'_, AppState>, id: String, content: String) -> Result<ContentSaved, CommandError> {
-    let title = state.store().update_content(system_now_ms(), &id, content)?;
-    Ok(ContentSaved { id, title })
+    let n = state.store().update_content(system_now_ms(), &id, content)?;
+    Ok(ContentSaved { id, title: n.title })
 }
 
 #[tauri::command]
@@ -105,6 +116,36 @@ fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), Com
 #[tauri::command]
 fn delete_all_notes(state: State<'_, AppState>) -> Result<(), CommandError> {
     state.store().delete_all()
+}
+
+#[tauri::command]
+fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult, CommandError> {
+    let dir = state.archive_dir()?;
+    let r = state.store().archive(system_now_ms(), &id, &dir, &chrono::Local)?;
+    state.wake.notify_one();
+    Ok(r)
+}
+
+#[tauri::command]
+fn list_archives(state: State<'_, AppState>) -> Result<Vec<ArchiveEntry>, CommandError> {
+    let dir = state.archive_dir()?;
+    archive::list(&dir).map_err(|e| CommandError::io("アーカイブの一覧を読めません", &e))
+}
+
+#[tauri::command]
+fn restore_archive(state: State<'_, AppState>, name: String, duration_ms: i64) -> Result<Note, CommandError> {
+    let dir = state.archive_dir()?;
+    let n = state.store().restore_archive(system_now_ms(), &dir, &name, duration_ms)?;
+    state.wake.notify_one();
+    Ok(n)
+}
+
+#[tauri::command]
+fn open_archive_folder(state: State<'_, AppState>) -> Result<String, CommandError> {
+    let dir = state.archive_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("アーカイブのフォルダを作れません", &e))?;
+    archive::open_in_file_manager(&dir).map_err(|e| CommandError::io("フォルダを開けません", &e))?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 // --- 期限切れの見張り ---
@@ -178,7 +219,9 @@ pub fn run() {
             // 起動時: 期限切れを消してから画面に渡す
             store.sweep(system_now_ms());
             let wake = Arc::new(Notify::new());
-            app.manage(AppState { store: Mutex::new(store), wake: wake.clone() });
+            // ドキュメントのフォルダの場所を引くだけ (作るのはアーカイブの時 — spec 02 D1)
+            let archive_dir = app.path().document_dir().ok().map(|d| d.join(archive::ARCHIVE_DIR_NAME));
+            app.manage(AppState { store: Mutex::new(store), wake: wake.clone(), archive_dir });
             tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), wake));
             if let Some(w) = app.get_webview_window("main") {
                 tauri::async_runtime::spawn(async move {
@@ -200,6 +243,10 @@ pub fn run() {
             restore_note,
             reorder_notes,
             delete_all_notes,
+            archive_note,
+            list_archives,
+            restore_archive,
+            open_archive_folder,
             bench::bench_ready,
         ])
         .run(context())

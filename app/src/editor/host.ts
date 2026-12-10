@@ -27,7 +27,7 @@ import {
 } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
-import type { Language, Note } from '../lib/types';
+import type { Language, Note, Saved } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { loadLanguage } from './languages';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
@@ -50,14 +50,14 @@ export interface EditorSettings {
 }
 
 export interface HostCallbacks {
-  onSaved(id: string, title: string): void;
+  onSaved(id: string, saved: Saved): void;
   onSaveError(id: string, error: unknown): void;
   onStats(stats: Stats): void;
   /** Ctrl+ホイール。+1 で大きく、-1 で小さく */
   onZoom(step: 1 | -1): void;
 }
 
-export type SaveFn = (id: string, content: string) => Promise<{ title: string }>;
+export type SaveFn = (id: string, content: string) => Promise<Saved>;
 
 const baseTheme = EditorView.theme({
   '&': { height: '100%' },
@@ -232,7 +232,7 @@ export class EditorHost {
     // 保存は 1 本の列に並べる (同じメモの古い本文が新しい本文を追い越さないため)
     this.queue = this.queue.then(() =>
       this.save(id, text).then(
-        (r) => this.cb.onSaved(id, r.title),
+        (r) => this.cb.onSaved(id, r),
         (e) => this.cb.onSaveError(id, e),
       ),
     );

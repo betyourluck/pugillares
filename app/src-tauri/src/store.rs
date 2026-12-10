@@ -9,6 +9,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::archive::{self, ArchiveResult};
 use crate::error::CommandError;
 use crate::note::{self, Language, NOTE_FILE_VERSION, Note};
 
@@ -103,31 +104,58 @@ impl NoteStore {
     }
 
     pub fn create(&mut self, now_ms: i64, language: Option<Language>, duration_ms: Option<i64>) -> Result<Note, CommandError> {
-        let duration_ms = duration_ms.unwrap_or(note::DEFAULT_DURATION_MS);
-        check_duration(duration_ms)?;
-        let order = self.notes.values().map(|n| n.order + 1).max().unwrap_or(0);
-        let n = Note {
-            v: NOTE_FILE_VERSION,
-            id: note::new_id(),
-            title: note::title_from_content(""),
-            content: String::new(),
-            language: language.unwrap_or_default(),
-            created_at_ms: now_ms,
-            duration_ms,
-            order,
-        };
+        self.append(now_ms, language.unwrap_or_default(), duration_ms.unwrap_or(note::DEFAULT_DURATION_MS), String::new())
+    }
+
+    /// 本文を置き換える。タイトルは本文から作り直す。返すのは置き換えた後のメモ
+    pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<Note, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        n.title = note::title_from_content(&content);
+        n.content = content;
         self.put(n.clone())?;
         Ok(n)
     }
 
-    /// 本文を置き換える。タイトルは本文から作り直す。返すのは新しいタイトル
-    pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<String, CommandError> {
-        let mut n = self.live(now_ms, id)?.clone();
-        n.title = note::title_from_content(&content);
-        n.content = content;
-        let title = n.title.clone();
-        self.put(n)?;
-        Ok(title)
+    /// メモをアーカイブにしまう (spec 02 D8)。本文をフォルダ `dir` にファイルとして書き、書けたらメモを消す (タブから消える)。
+    /// 名前の作成日時は `tz` の時刻 (D4)。本文が空白だけなら断る
+    pub fn archive<Tz: chrono::TimeZone>(&mut self, now_ms: i64, id: &str, dir: &Path, tz: &Tz) -> Result<ArchiveResult, CommandError>
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        let n = self.live(now_ms, id)?.clone();
+        if n.content.trim().is_empty() {
+            return Err(CommandError::invalid("空のメモはアーカイブしません"));
+        }
+        std::fs::create_dir_all(dir).map_err(|e| CommandError::io("アーカイブのフォルダを作れません", &e))?;
+        let base = archive::base_name(n.created_at_ms, tz, &n.title);
+        let path = archive::free_path(dir, &base, archive::extension(n.language))
+            .map_err(|e| CommandError::io("アーカイブの名前を決められません", &e))?;
+        archive::write_durable(&path, n.content.as_bytes()).map_err(|e| CommandError::io("アーカイブを書けません", &e))?;
+        // ファイルは書けた。メモを消せなくても本文は失われない (両方に残るだけ) ので、エラーはそのまま返す
+        self.delete(id)?;
+        Ok(ArchiveResult {
+            name: path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    /// アーカイブの `name` を期限付きのメモに戻す (spec 02 D9・D10)。作成時刻は今、保持期間は `duration_ms`、言語は拡張子から。
+    /// メモを書けてからファイルを消す。ファイルを消せなければ、作ったメモも消して元に戻す
+    pub fn restore_archive(&mut self, now_ms: i64, dir: &Path, name: &str, duration_ms: i64) -> Result<Note, CommandError> {
+        check_duration(duration_ms)?;
+        let (path, language) =
+            archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(format!("戻せないファイル名です: {name}")))?;
+        let content = archive::read_for_restore(&path).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => CommandError::new(crate::error::ErrorCode::NotFound, format!("アーカイブが見つかりません ({name})")),
+            ErrorKind::InvalidData => CommandError::invalid(e.to_string()),
+            _ => CommandError::io("アーカイブを読めません", &e),
+        })?;
+        let n = self.append(now_ms, language, duration_ms, content)?;
+        if let Err(e) = std::fs::remove_file(&path) {
+            let _ = self.delete(&n.id);
+            return Err(CommandError::io("アーカイブのファイルを消せないので、戻すのを止めました", &e));
+        }
+        Ok(n)
     }
 
     /// 保持期間を変える。起点は作成時刻のまま (spec 01 D2)。新しい期限がもう過ぎていれば、次の sweep で消える
@@ -203,6 +231,24 @@ impl NoteStore {
     }
 
     // --- 内側 ---
+
+    /// 末尾に新しいメモを足す (create と restore_archive)
+    fn append(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String) -> Result<Note, CommandError> {
+        check_duration(duration_ms)?;
+        let order = self.notes.values().map(|n| n.order + 1).max().unwrap_or(0);
+        let n = Note {
+            v: NOTE_FILE_VERSION,
+            id: note::new_id(),
+            title: note::title_from_content(&content),
+            content,
+            language,
+            created_at_ms: now_ms,
+            duration_ms,
+            order,
+        };
+        self.put(n.clone())?;
+        Ok(n)
+    }
 
     fn note_path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.json"))
@@ -333,8 +379,8 @@ mod tests {
         assert_eq!(n.content, "");
         assert_eq!(files(s.dir()), vec![format!("{}.json", n.id)]);
 
-        let title = s.update_content(T0 + 1, &n.id, "# 買い物\n牛乳".into()).unwrap();
-        assert_eq!(title, "買い物");
+        let saved = s.update_content(T0 + 1, &n.id, "# 買い物\n牛乳".into()).unwrap();
+        assert_eq!(saved.title, "買い物");
 
         let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
         let listed = again.list(T0 + 2);
@@ -508,5 +554,115 @@ mod tests {
         write_atomic(&p, b"two").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"two");
         assert_eq!(files(tmp.path()), vec!["a.json".to_string()]);
+    }
+
+    // --- アーカイブ (spec 02 D8〜D13) ---
+
+    fn jst() -> chrono::FixedOffset {
+        chrono::FixedOffset::east_opt(9 * 3600).unwrap()
+    }
+
+    fn archive_dir(tmp: &tempfile::TempDir) -> PathBuf {
+        tmp.path().join("Documents").join(archive::ARCHIVE_DIR_NAME)
+    }
+
+    #[test]
+    fn archive_moves_note_to_a_file_and_restore_moves_it_back() {
+        let (tmp, mut s) = fresh();
+        let dir = archive_dir(&tmp);
+        let keep = s.create(T0, None, None).unwrap();
+        let n = s.create(T0, Some(Language::Python), Some(3_600_000)).unwrap();
+        s.update_content(T0 + 1, &n.id, "# 買い物\nprint(1)".into()).unwrap();
+
+        // しまう: ファイルができ、メモは消える (D8)
+        let r = s.archive(T0 + 2, &n.id, &dir, &jst()).unwrap();
+        assert_eq!(PathBuf::from(&r.path), dir.join(&r.name), "フォルダは無ければ作り、その直下に書く");
+        assert!(r.name.ends_with("_買い物.py"), "{}", r.name);
+        assert_eq!(std::fs::read_to_string(dir.join(&r.name)).unwrap(), "# 買い物\nprint(1)");
+        assert_eq!(s.list(T0 + 3).iter().map(|x| x.id.clone()).collect::<Vec<_>>(), vec![keep.id.clone()]);
+        assert_eq!(files(s.dir()), vec![format!("{}.json", keep.id)]);
+
+        // 一覧に出る
+        let listed = archive::list(&dir).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "買い物");
+
+        // 戻す: 今を起点に、渡した保持期間で、末尾に。言語は拡張子から。ファイルは消える (D9・D10)
+        let later = T0 + 10 * 3_600_000;
+        let back = s.restore_archive(later, &dir, &r.name, DEFAULT_DURATION_MS).unwrap();
+        assert_eq!(back.content, "# 買い物\nprint(1)");
+        assert_eq!(back.title, "買い物");
+        assert_eq!(back.language, Language::Python);
+        assert_eq!(back.created_at_ms, later);
+        assert_eq!(back.duration_ms, DEFAULT_DURATION_MS);
+        assert_ne!(back.id, n.id);
+        assert_eq!(s.list(later).last().unwrap().id, back.id);
+        assert!(!dir.join(&r.name).exists());
+        assert!(archive::list(&dir).unwrap().is_empty());
+        // メモとして残っている (開き直しても)
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        assert_eq!(again.list(later).len(), 2);
+    }
+
+    #[test]
+    fn same_title_gets_numbered_and_archives_survive_expiry_and_delete_all() {
+        let (tmp, mut s) = fresh();
+        let dir = archive_dir(&tmp);
+        let mut names = Vec::new();
+        for _ in 0..3 {
+            let n = s.create(T0, None, None).unwrap();
+            s.update_content(T0, &n.id, "同じ題".into()).unwrap();
+            names.push(s.archive(T0, &n.id, &dir, &jst()).unwrap().name);
+        }
+        names.sort();
+        let base = names[2].trim_end_matches(".md").to_string();
+        assert_eq!(names, vec![format!("{base} (2).md"), format!("{base} (3).md"), format!("{base}.md")]);
+        let other = s.create(T0, None, Some(3_600_000)).unwrap();
+        s.sweep(other.expires_at_ms());
+        s.delete_all().unwrap();
+        assert_eq!(files(&dir).len(), 3, "期限切れ・全消去はアーカイブに触らない");
+    }
+
+    #[test]
+    fn empty_or_expired_note_is_not_archived() {
+        let (tmp, mut s) = fresh();
+        let dir = archive_dir(&tmp);
+        let empty = s.create(T0, None, None).unwrap();
+        s.update_content(T0, &empty.id, " \n\t".into()).unwrap();
+        assert_eq!(s.archive(T0, &empty.id, &dir, &jst()).unwrap_err().code, ErrorCode::InvalidArgument);
+        let short = s.create(T0, None, Some(3_600_000)).unwrap();
+        s.update_content(T0, &short.id, "本文".into()).unwrap();
+        assert_eq!(s.archive(T0 + 3_600_000, &short.id, &dir, &jst()).unwrap_err().code, ErrorCode::Expired);
+        assert!(!dir.exists(), "断ったときはフォルダも作らない");
+        assert_eq!(s.list(T0).len(), 2);
+    }
+
+    #[test]
+    fn restore_refuses_names_outside_and_bad_files_without_changing_anything() {
+        let (tmp, mut s) = fresh();
+        let dir = archive_dir(&tmp);
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = tmp.path().join("Documents").join("大事.md");
+        std::fs::write(&outside, "消されてはいけない").unwrap();
+        std::fs::write(dir.join("sjis.txt"), [0x82u8, 0xA0]).unwrap();
+        std::fs::write(dir.join("ok.md"), "本文").unwrap();
+
+        for (name, code) in [
+            ("../大事.md", ErrorCode::InvalidArgument),
+            ("..\\大事.md", ErrorCode::InvalidArgument),
+            ("ok.exe", ErrorCode::InvalidArgument),
+            ("sjis.txt", ErrorCode::InvalidArgument),
+            ("無い.md", ErrorCode::NotFound),
+        ] {
+            assert_eq!(s.restore_archive(T0, &dir, name, DEFAULT_DURATION_MS).unwrap_err().code, code, "{name}");
+        }
+        assert_eq!(
+            s.restore_archive(T0, &dir, "ok.md", 123).unwrap_err().code,
+            ErrorCode::InvalidArgument,
+            "保持期間は選択肢のどれか"
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "消されてはいけない");
+        assert!(dir.join("sjis.txt").exists() && dir.join("ok.md").exists());
+        assert!(s.list(T0).is_empty(), "メモは作らない");
     }
 }

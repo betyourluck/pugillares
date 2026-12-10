@@ -19,6 +19,11 @@ import { Countdown } from './ui/Countdown';
 import { TabBar } from './ui/TabBar';
 
 const Preview = lazy(() => import('./preview/Preview'));
+// 一覧の窓は開くときに読む (spec 02 D12)
+const ArchiveList = lazy(() => import('./ui/ArchiveList'));
+
+/** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
+type Closed = { kind: 'note'; note: Note } | { kind: 'archive'; name: string; durationMs: number };
 
 const MESSAGE_MS = 3000;
 
@@ -32,7 +37,10 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [message, setMessage] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [previewText, setPreviewText] = useState('');
-  const closedRef = useRef<Note | null>(null);
+  const closedRef = useRef<Closed | null>(null);
+  const [showArchives, setShowArchives] = useState(false);
+  const showArchivesRef = useRef(showArchives);
+  showArchivesRef.current = showArchives;
 
   // イベントの受け口から最新の値を読むため
   const notesRef = useRef(notes);
@@ -116,18 +124,40 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         return;
       }
       // 直前に閉じた 1 枚だけ、アプリを閉じるまでメモリに持つ (Ctrl+Shift+T で戻す — 棚卸し #6)
-      closedRef.current = { ...meta, content };
+      closedRef.current = { kind: 'note', note: { ...meta, content } };
       removeLocal([id]);
     },
     [removeLocal, say],
+  );
+
+  /** アーカイブを期限付きのタブに戻し、末尾に足して開く (spec 02 D9・D10)。失敗は呼んだ側へ投げる */
+  const restoreArchive = useCallback(
+    async (name: string, durationMs: number) => {
+      const n = await api.restoreArchive(name, durationMs);
+      const c = closedRef.current;
+      if (c?.kind === 'archive' && c.name === name) closedRef.current = null;
+      const list = [...notesRef.current, n];
+      notesRef.current = list;
+      setNotes(list);
+      switchTo(n);
+    },
+    [switchTo],
   );
 
   const restoreClosed = useCallback(async () => {
     const closed = closedRef.current;
     if (!closed) return;
     closedRef.current = null;
+    if (closed.kind === 'archive') {
+      try {
+        await restoreArchive(closed.name, closed.durationMs);
+      } catch (e) {
+        say(`戻せません: ${errorText(e)}`);
+      }
+      return;
+    }
     try {
-      const n = await api.restoreNote(closed);
+      const n = await api.restoreNote(closed.note);
       const list = notesRef.current.slice();
       list.splice(Math.min(n.order, list.length), 0, n);
       setNotes(renumber(list));
@@ -135,7 +165,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     } catch (e) {
       say(isCommandError(e) && e.code === 'expired' ? '保持期間を過ぎていたので戻せません' : errorText(e));
     }
-  }, [say, switchTo]);
+  }, [restoreArchive, say, switchTo]);
 
   const moveTab = useCallback(
     async (from: number, to: number) => {
@@ -170,6 +200,30 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     } catch (e) {
       say(errorText(e));
     }
+  };
+
+  /** 開いているメモをアーカイブにしまう (spec 02 D8)。書きかけを先に保存してから Rust に書かせ、書けたらタブから外す */
+  const archiveActive = useCallback(async () => {
+    const id = activeRef.current;
+    const host = hostRef.current;
+    const meta = notesRef.current.find((n) => n.id === id);
+    if (!id || !host || !meta) return;
+    try {
+      await host.flush(id);
+      const r = await api.archiveNote(id);
+      closedRef.current = { kind: 'archive', name: r.name, durationMs: meta.duration_ms };
+      removeLocal([id]);
+      say(`アーカイブしました: ${r.name}（Ctrl+Shift+T で戻す）`);
+    } catch (e) {
+      say(`アーカイブできません: ${errorText(e)}`);
+    }
+  }, [removeLocal, say]);
+
+  /** 一覧から戻す。保持期間は新しいタブと同じく、いま開いているタブの長さを継ぐ (spec 02 D9) */
+  const restoreFromList = async (name: string) => {
+    const current = notesRef.current.find((n) => n.id === activeRef.current);
+    await restoreArchive(name, current?.duration_ms ?? DEFAULT_DURATION_MS);
+    setShowArchives(false);
   };
 
   const copyAll = async () => {
@@ -207,7 +261,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       editorEl.current!,
       { theme: initialPrefs.theme, fontSize: initialPrefs.fontSize, ruler: initialPrefs.ruler },
       {
-        onSaved: (id, title) => setNotes((ns) => ns.map((n) => (n.id === id && n.title !== title ? { ...n, title } : n))),
+        onSaved: (id, saved) =>
+          setNotes((ns) => ns.map((n) => (n.id === id && n.title !== saved.title ? { ...n, title: saved.title } : n))),
         onSaveError: (_id, e) => {
           // 期限切れはまもなく notes_expired で消えるので黙る。それ以外は見せる
           if (!(isCommandError(e) && e.code === 'expired')) say(`保存できません: ${errorText(e)}`);
@@ -289,13 +344,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
   }, []);
 
-  // --- キー (前身と同じ: Ctrl+T 新規・Ctrl+W 閉じる・Ctrl+S 何もしない。足したのは Ctrl+Shift+T) ---
+  // --- キー (前身と同じ: Ctrl+T 新規・Ctrl+W 閉じる。足したのは Ctrl+Shift+T、Ctrl+S のアーカイブ・Ctrl+O の一覧 — spec 02 D7・D12) ---
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod && e.key !== 'F5') return;
       const k = e.key.toLowerCase();
-      if (mod && k === 't' && e.shiftKey) {
+      if (mod && k === 'o') {
+        e.preventDefault();
+        setShowArchives((v) => !v);
+      } else if (showArchivesRef.current) {
+        // 一覧の窓を開いている間は、裏のタブを動かすキーを効かせない (窓が自分のキーを持つ)
+        if (mod) e.preventDefault();
+      } else if (mod && k === 't' && e.shiftKey) {
         e.preventDefault();
         void restoreClosed();
       } else if (mod && k === 't') {
@@ -306,6 +367,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         if (activeRef.current) void closeNote(activeRef.current);
       } else if (mod && k === 's') {
         e.preventDefault();
+        if (!e.repeat) void archiveActive();
       } else if (!import.meta.env.DEV && ((mod && (k === 'r' || k === 'p')) || e.key === 'F5')) {
         // WebView の再読み込みと印刷を止める (印刷は落とした — spec 01 D12)
         e.preventDefault();
@@ -313,7 +375,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [closeNote, newNote, restoreClosed]);
+  }, [archiveActive, closeNote, newNote, restoreClosed]);
 
   const active = notes.find((n) => n.id === activeId);
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
@@ -366,6 +428,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           </select>
         </label>
         <span className="spacer" />
+        <button className="btn" onClick={() => void archiveActive()} title="タブをファイルにしまう (Ctrl+S)">
+          アーカイブ
+        </button>
+        <button className="btn" onClick={() => setShowArchives(true)} title="アーカイブから戻す (Ctrl+O)">
+          アーカイブ一覧
+        </button>
         <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
           コピー
         </button>
@@ -408,6 +476,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <span className="spacer" />
         {message && <span className="message">{message}</span>}
       </footer>
+      {showArchives && (
+        <Suspense fallback={null}>
+          <ArchiveList onRestore={restoreFromList} onClose={() => setShowArchives(false)} />
+        </Suspense>
+      )}
       {confirmClear && (
         <ConfirmDialog
           title="すべてのメモを消す"

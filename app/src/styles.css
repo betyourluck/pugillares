@@ -375,6 +375,10 @@ select {
 
 .message {
   color: var(--accent-hover);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 /* --- 確認の窓 --- */
@@ -410,4 +414,98 @@ select {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* --- アーカイブ一覧 (spec 02 D12) --- */
+.modal.archive-list {
+  width: min(640px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 12px;
+}
+
+.archive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.archive-head h2 {
+  margin: 0;
+}
+
+.archive-filter {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-main);
+  padding: 6px 8px;
+  font: inherit;
+  outline: none;
+}
+
+.archive-filter:focus {
+  border-color: var(--accent-primary);
+}
+
+.archive-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.archive-items li {
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.archive-items li.selected {
+  background: var(--accent-soft);
+}
+
+.archive-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.archive-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-main);
+}
+
+.archive-meta {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.archive-snippet {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal .archive-empty,
+.modal .archive-hint {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.modal .archive-error {
+  margin: 0;
+  color: var(--danger-color);
 }

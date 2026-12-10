@@ -1,4 +1,4 @@
-// 名詞の形の正本は data_contract.yaml (Note・Language・RetentionPolicy・CommandError)。ここはその写し。
+// 名詞の形の正本は data_contract.yaml (Note・ArchiveEntry・ArchiveResult・Language・RetentionPolicy・CommandError)。ここはその写し。
 
 export type Language =
   | 'markdown'
@@ -23,6 +23,29 @@ export interface Note {
   created_at_ms: number;
   duration_ms: number;
   order: number;
+}
+
+/** update_note_content の返り値 */
+export interface Saved {
+  title: string;
+}
+
+/** アーカイブ一覧の 1 行 (spec 02 D11) */
+export interface ArchiveEntry {
+  /** ファイル名。restore_archive に渡す */
+  name: string;
+  title: string;
+  language: Language;
+  modified_ms: number;
+  size_bytes: number;
+  /** 本文の先頭 4 KB */
+  preview: string;
+}
+
+/** archive_note の返り値 */
+export interface ArchiveResult {
+  name: string;
+  path: string;
 }
 
 export const LANGUAGES: readonly { value: Language; label: string }[] = [
