@@ -36,6 +36,7 @@
   --line-active: rgba(255, 255, 255, 0.04);
   --md-heading: #f4f4f5;
   --code-bg: #27272a;
+  --box-bg: rgba(96, 165, 250, 0.28);
 }
 
 :root[data-theme='light'] {
@@ -74,6 +75,7 @@
   --line-active: rgba(0, 0, 0, 0.035);
   --md-heading: #1e3a8a;
   --code-bg: #f0f0f2;
+  --box-bg: rgba(37, 99, 235, 0.18);
 }
 
 * {

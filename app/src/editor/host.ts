@@ -14,7 +14,6 @@ import {
   highlightSpecialChars,
   keymap,
   lineNumbers,
-  rectangularSelection,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
@@ -31,6 +30,7 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { tags } from '@lezer/highlight';
 import type { Language, Note, Saved } from '../lib/types';
 import type { Theme } from '../lib/prefs';
+import { boxSelection } from './box';
 import { loadLanguage } from './languages';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
 
@@ -283,7 +283,8 @@ export class EditorHost {
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
         bracketMatching(),
-        rectangularSelection(),
+        // 矩形選択は秀丸に合わせた自前の BOX 選択 (spec 01 D22)。Alt を押すと十字の形 (Alt＋ドラッグの合図)
+        boxSelection(),
         crosshairCursor(),
         highlightActiveLine(),
         highlightSelectionMatches(),
