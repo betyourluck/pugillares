@@ -129,6 +129,33 @@ pub fn entry_path(dir: &Path, name: &str) -> Option<(PathBuf, Language)> {
     Some((path, lang))
 }
 
+/// 一覧の題 (spec 02 D14)。本文の 1 行目から作り、そこに字も数字も無ければ (`{` `[` `---` など) ファイル名から作る
+fn entry_title(name: &str, preview: &str) -> String {
+    let from_content = note::title_from_content(preview);
+    if from_content != UNTITLED && from_content.chars().any(char::is_alphanumeric) {
+        return from_content;
+    }
+    title_from_name(name)
+}
+
+/// `YYYY-MM-DD_HHMM_題 (2).ext` → `題`。日時と番号の無い名前 (手で置いたファイル) は拡張子だけを除く
+fn title_from_name(name: &str) -> String {
+    let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let b = stem.as_bytes();
+    let dated = b.len() > 16
+        && b[..16].iter().enumerate().all(|(i, &c)| match i {
+            4 | 7 => c == b'-',
+            10 | 15 => c == b'_',
+            _ => c.is_ascii_digit(),
+        });
+    let rest = if dated { &stem[16..] } else { stem };
+    let rest = match rest.rfind(" (") {
+        Some(i) if rest.ends_with(')') && rest[i + 2..rest.len() - 1].chars().all(|c| c.is_ascii_digit()) && i > 0 => &rest[..i],
+        _ => rest,
+    };
+    note::short_title(rest)
+}
+
 /// 一覧 (spec 02 D11)。フォルダの直下の、10 種の拡張子のファイル。新しい順。フォルダが無ければ空
 pub fn list(dir: &Path) -> io::Result<Vec<ArchiveEntry>> {
     let entries = match fs::read_dir(dir) {
@@ -159,7 +186,7 @@ pub fn list(dir: &Path) -> io::Result<Vec<ArchiveEntry>> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_millis() as i64);
         out.push(ArchiveEntry {
-            title: note::title_from_content(&preview),
+            title: entry_title(&name, &preview),
             name,
             language,
             modified_ms,
@@ -306,6 +333,24 @@ mod tests {
         assert_eq!(got[1].modified_ms, 2_000_000);
         assert_eq!(got[2].preview, "あ".repeat(PREVIEW_BYTES / 3), "先頭だけ読み、途中で切れた文字は落とす");
         assert_eq!(got[2].size_bytes, (PREVIEW_BYTES * 3) as u64);
+    }
+
+    #[test]
+    fn titles_fall_back_to_the_file_name_when_the_first_line_has_no_words() {
+        // spec 02 D14: 完了したフォームの答え (JSON) の題が「{」になった (実機の確認 2026-12-10)
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("2026-12-10_2015_P2 フォームの確認.json"), "{\n  \"a\": 1\n}").unwrap();
+        fs::write(dir.join("2026-12-10_2016_答え (2).json"), "[\n  1\n]").unwrap();
+        fs::write(dir.join("手で置いた.md"), "---\ntitle: x\n---").unwrap();
+        fs::write(dir.join("2026-12-10_2017_見出し.md"), "# ふつうの見出し").unwrap();
+        fs::write(dir.join("空.txt"), "").unwrap();
+        let titles: std::collections::HashMap<String, String> = list(dir).unwrap().into_iter().map(|e| (e.name, e.title)).collect();
+        assert_eq!(titles["2026-12-10_2015_P2 フォームの確認.json"], "P2 フォームの確認");
+        assert_eq!(titles["2026-12-10_2016_答え (2).json"], "答え");
+        assert_eq!(titles["手で置いた.md"], "手で置いた");
+        assert_eq!(titles["2026-12-10_2017_見出し.md"], "ふつうの見出し", "1 行目に字があれば今までどおり本文から");
+        assert_eq!(titles["空.txt"], "空");
     }
 
     #[test]

@@ -107,4 +107,17 @@ describe('FormPane', () => {
     expect(screen.queryByRole('button', { name: '完了' })).toBeNull();
     expect(screen.getByText(/送信済み/)).toBeTruthy();
   });
+
+  it('ボタンはアイコン (SVG) で、名前は日本語のまま読める (spec 04 D7)', async () => {
+    render(<FormPane form={pending()} onSubmit={vi.fn(async () => {})} onCancel={vi.fn(async () => {})} />);
+    for (const name of ['完了', 'やめる']) {
+      expect(screen.getByRole('button', { name }).querySelector('svg')).not.toBeNull();
+    }
+    const add = screen.getByRole('button', { name: '項目を足す' });
+    expect(add.querySelector('svg')).not.toBeNull();
+    fireEvent.click(add);
+    const remove = await screen.findByRole('button', { name: '消す' });
+    expect(remove.querySelector('svg')).not.toBeNull();
+    expect(document.querySelector('.glyphicon')).toBeNull();
+  });
 });

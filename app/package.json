@@ -30,6 +30,7 @@
     "@rjsf/core": "^6.11.1",
     "@rjsf/utils": "^6.11.1",
     "@tauri-apps/api": "2.13.0",
+    "lucide-react": "^1.89.0",
     "marked": "18.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

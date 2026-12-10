@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampFontSize, loadPrefs, savePrefs } from './prefs';
+import { DEFAULT_PREFS, clampFontSize, clampSplit, loadPrefs, savePrefs } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -21,8 +21,8 @@ describe('prefs', () => {
   });
   it('書いて読める', () => {
     const s = memoryStorage();
-    savePrefs({ theme: 'light', fontSize: 20, ruler: false, preview: 'split' }, s);
-    expect(loadPrefs(s)).toEqual({ theme: 'light', fontSize: 20, ruler: false, preview: 'split' });
+    savePrefs({ theme: 'light', fontSize: 20, ruler: false, preview: 'split', splitRatio: 0.35 }, s);
+    expect(loadPrefs(s)).toEqual({ theme: 'light', fontSize: 20, ruler: false, preview: 'split', splitRatio: 0.35 });
   });
   it('壊れた値は既定か範囲内に寄せる', () => {
     const s = memoryStorage();
@@ -31,5 +31,16 @@ describe('prefs', () => {
     expect(loadPrefs(s).fontSize).toBe(32);
     expect(loadPrefs(s).theme).toBe('dark');
     expect(clampFontSize(Number.NaN)).toBe(14);
+  });
+  it('仕切りの位置は 0.2〜0.8 に寄せ、読めなければ半分 (spec 01 D16)', () => {
+    const s = memoryStorage();
+    expect(loadPrefs(s).splitRatio).toBe(0.5);
+    s.setItem('pugi.split_ratio', '0.95');
+    expect(loadPrefs(s).splitRatio).toBe(0.8);
+    s.setItem('pugi.split_ratio', '0.05');
+    expect(loadPrefs(s).splitRatio).toBe(0.2);
+    s.setItem('pugi.split_ratio', 'wide');
+    expect(loadPrefs(s).splitRatio).toBe(0.5);
+    expect(clampSplit(Number.NaN)).toBe(0.5);
   });
 });

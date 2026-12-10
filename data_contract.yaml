@@ -3,7 +3,7 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 10
+  version: 11
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -12,6 +12,7 @@ meta:
     - "v3 (2026-12-10, spec 01 P1 設計 rev1): Note の形・NoteStore・コマンド・イベント・UiPrefs・BenchHook を案として書いた。U6・U7 が決まるまで draft。前身の sweep の観測を訂正 (見ていたのは開いているタブだけ)"
     - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
     - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
+    - "v11 (2026-12-10, spec 01 D16・spec 02 D14): UiPrefs に pugi.split_ratio を足した。ArchiveEntry.title の作り方に、1 行目が記号だけのときのファイル名からの作り方を足した"
     - "v10 (2026-12-10, spec 04 D1〜D6): Note.form (FormState) を足した。commands に submit_form・cancel_form、McpTools に ask_form・get_form_result を足し、list_notes / read_note にフォームの項目を足した。Archive にフォームの規則を足した"
     - "v9 (2026-12-10, spec 03 D1〜D5): McpServer・McpSettings・McpTools・McpStatus を足した。commands に mcp_* を、events に note_added・mcp_status を足した"
     - "v8 (2026-12-10, spec 02 D8〜D13): アーカイブはタブをしまう操作に変わった。Note.archive と ArchiveRecord を外し、ArchiveEntry・list_archives・restore_archive を足した。archive_note は ArchiveResult を返し、メモを消す。update_note_content は { id, title } に戻した"
@@ -101,7 +102,7 @@ ArchiveEntry:
   doc: "アーカイブ一覧の 1 行。list_archives が新しい順 (更新時刻) に返す"
   fields:
     name: "string — ファイル名 (フォルダは含まない)。restore_archive に渡す"
-    title: "string — 本文の先頭から Note.title と同じ作り方で作る"
+    title: "string — 本文の先頭から Note.title と同じ作り方で作る。その題に文字も数字も無ければ、ファイル名から日時 (YYYY-MM-DD_HHMM_)・番号 ( (2))・拡張子を除いたもの (spec 02 D14)"
     language: "Language — 拡張子から"
     modified_ms: "integer — ファイルの更新時刻 (Unix ms)。アプリが書いたものならアーカイブした時刻"
     size_bytes: integer
@@ -216,13 +217,14 @@ McpTools:
   form_limits: { schema_bytes: 262144, answer_bytes: 1048576, title_chars: 100, wait_seconds_max: 240 }
 
 UiPrefs:
-  status: accepted   # spec 01 D13・D14
+  status: accepted   # spec 01 D13・D14・D16
   doc: "画面の設定。画面の localStorage に置く (起動直後に同期で読める。MCP から見る必要がない)"
   keys:
     pugi.theme: "dark | light"
     pugi.font_size: "11〜32 の整数の文字列"
     pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
     pugi.preview: "off | split"
+    pugi.split_ratio: "0.2〜0.8 の小数の文字列 — エディタの幅の割合 (右のペインがあるとき)。既定 0.5。範囲の外・読めない値は既定 (spec 01 D16)"
 
 BenchHook:
   status: accepted   # spec 01 D12

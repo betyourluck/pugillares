@@ -1,5 +1,5 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
@@ -17,6 +17,7 @@ import {
 } from './lib/types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { Countdown } from './ui/Countdown';
+import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
 
 const Preview = lazy(() => import('./preview/Preview'));
@@ -40,12 +41,14 @@ function mcpTitle(s: McpStatus): string {
 
 export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const editorEl = useRef<HTMLDivElement>(null);
+  const workspaceEl = useRef<HTMLElement>(null);
   const hostRef = useRef<EditorHost | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(initialPrefs);
   const [stats, setStats] = useState<Stats>({ line: 1, col: 1, lines: 1, chars: 0 });
-  const [message, setMessage] = useState<string | null>(null);
+  /** 状態欄の知らせ。error は赤い字 (spec 01 D17) */
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
@@ -64,7 +67,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
 
-  const say = useCallback((text: string) => setMessage(text), []);
+  const say = useCallback((text: string) => setMessage({ text, error: false }), []);
+  const fail = useCallback((text: string) => setMessage({ text, error: true }), []);
   useEffect(() => {
     if (!message) return;
     const t = setTimeout(() => setMessage(null), MESSAGE_MS);
@@ -89,6 +93,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     savePrefs(prefs);
     hostRef.current?.setTextListener(prefs.preview === 'split' ? setPreviewText : null);
   }, [prefs.preview]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    savePrefs(prefs);
+  }, [prefs.splitRatio]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- メモの操作 ---
   const switchTo = useCallback((note: Note) => {
@@ -112,9 +119,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       setNotes((ns) => [...ns, n]);
       switchTo(n);
     } catch (e) {
-      say(errorText(e));
+      fail(errorText(e));
     }
-  }, [say, switchTo]);
+  }, [fail, switchTo]);
 
   /** 一覧から外す (閉じた・期限切れ)。開いていたメモが外れたら末尾のメモへ、無くなったら新しく作る (前身と同じ) */
   const removeLocal = useCallback(
@@ -142,14 +149,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       try {
         await api.deleteNote(id);
       } catch (e) {
-        say(errorText(e));
+        fail(errorText(e));
         return;
       }
       // 直前に閉じた 1 枚だけ、アプリを閉じるまでメモリに持つ (Ctrl+Shift+T で戻す — 棚卸し #6)
       closedRef.current = { kind: 'note', note: { ...meta, content } };
       removeLocal([id]);
     },
-    [removeLocal, say],
+    [fail, removeLocal],
   );
 
   /** アーカイブを期限付きのタブに戻し、末尾に足して開く (spec 02 D9・D10)。失敗は呼んだ側へ投げる */
@@ -174,7 +181,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       try {
         await restoreArchive(closed.name, closed.durationMs);
       } catch (e) {
-        say(`戻せません: ${errorText(e)}`);
+        fail(`戻せません: ${errorText(e)}`);
       }
       return;
     }
@@ -185,9 +192,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       setNotes(renumber(list));
       switchTo(n);
     } catch (e) {
-      say(isCommandError(e) && e.code === 'expired' ? '保持期間を過ぎていたので戻せません' : errorText(e));
+      fail(isCommandError(e) && e.code === 'expired' ? '保持期間を過ぎていたので戻せません' : errorText(e));
     }
-  }, [restoreArchive, say, switchTo]);
+  }, [fail, restoreArchive, switchTo]);
 
   const moveTab = useCallback(
     async (from: number, to: number) => {
@@ -196,11 +203,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       try {
         await api.reorderNotes(next.map((n) => n.id));
       } catch (e) {
-        say(errorText(e));
+        fail(errorText(e));
         setNotes(await api.listNotes());
       }
     },
-    [say],
+    [fail],
   );
 
   const replaceNote = (n: Note) => setNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, ...n, content: x.content } : x)));
@@ -210,7 +217,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     try {
       replaceNote(await api.setNoteDuration(activeId, ms));
     } catch (e) {
-      say(errorText(e));
+      fail(errorText(e));
     }
   };
 
@@ -220,7 +227,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       replaceNote(await api.setNoteLanguage(activeId, lang));
       hostRef.current?.setLanguage(activeId, lang);
     } catch (e) {
-      say(errorText(e));
+      fail(errorText(e));
     }
   };
 
@@ -230,7 +237,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       replaceNote(await run());
       say(done);
     } catch (e) {
-      say(`送れません: ${errorText(e)}`);
+      fail(`送れません: ${errorText(e)}`);
     }
   };
 
@@ -247,9 +254,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       removeLocal([id]);
       say(`アーカイブしました: ${r.name}（Ctrl+Shift+T で戻す）`);
     } catch (e) {
-      say(`アーカイブできません: ${errorText(e)}`);
+      fail(`アーカイブできません: ${errorText(e)}`);
     }
-  }, [removeLocal, say]);
+  }, [fail, removeLocal, say]);
 
   /** 一覧から戻す。保持期間は新しいタブと同じく、いま開いているタブの長さを継ぐ (spec 02 D9) */
   const restoreFromList = async (name: string) => {
@@ -265,7 +272,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       await navigator.clipboard.writeText(text);
       say('全文をコピーしました');
     } catch (e) {
-      say(`コピーできません: ${errorText(e)}`);
+      fail(`コピーできません: ${errorText(e)}`);
     }
   };
 
@@ -274,7 +281,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     try {
       await api.deleteAllNotes();
     } catch (e) {
-      say(errorText(e));
+      fail(errorText(e));
       return;
     }
     hostRef.current?.forgetAll();
@@ -297,7 +304,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           setNotes((ns) => ns.map((n) => (n.id === id && n.title !== saved.title ? { ...n, title: saved.title } : n))),
         onSaveError: (_id, e) => {
           // 期限切れはまもなく notes_expired で消えるので黙る。それ以外は見せる
-          if (!(isCommandError(e) && e.code === 'expired')) say(`保存できません: ${errorText(e)}`);
+          if (!(isCommandError(e) && e.code === 'expired')) fail(`保存できません: ${errorText(e)}`);
         },
         onStats: setStats,
         onZoom: (step) =>
@@ -328,7 +335,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       if (cancelled) return;
       // 入力できるようになった時点の知らせ (PUGI_BENCH_OUT があるときだけ Rust が書く — spec 01 D9)
       requestAnimationFrame(() => requestAnimationFrame(() => !cancelled && void api.benchReady()));
-    })().catch((e) => say(errorText(e)));
+    })().catch((e) => fail(errorText(e)));
 
     return () => {
       cancelled = true;
@@ -437,6 +444,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   }, [archiveActive, closeNote, newNote, restoreClosed]);
 
   const active = notes.find((n) => n.id === activeId);
+  /** 右のペイン (プレビュー・フォーム) が出ているか */
+  const paneOpen = prefs.preview === 'split' || !!active?.form;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
 
   return (
@@ -522,8 +531,15 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           全消去
         </button>
       </div>
-      <main className={`workspace ${prefs.preview === 'split' || active?.form ? 'split' : ''}`}>
+      <main
+        ref={workspaceEl}
+        className={`workspace ${paneOpen ? 'split' : ''}`}
+        style={{ '--split': String(prefs.splitRatio) } as CSSProperties}
+      >
         <div className="editor" ref={editorEl} />
+        {paneOpen && (
+          <Splitter ratio={prefs.splitRatio} area={workspaceEl} onCommit={(r) => setPrefs((p) => ({ ...p, splitRatio: r }))} />
+        )}
         {active?.form ? (
           // フォームのタブは、プレビューの開け閉めに関わらず右がフォームになる (spec 04 D1)
           <Suspense fallback={<div className="preview" />}>
@@ -552,7 +568,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <span>{stats.chars} 文字</span>
         <span>{languageLabel}</span>
         <span className="spacer" />
-        {message && <span className="message">{message}</span>}
+        {message && <span className={`message${message.error ? ' error' : ''}`}>{message.text}</span>}
         {mcp && (
           <button className={`mcp-badge ${mcp.state}`} onClick={() => setShowMcp(true)} title={mcpTitle(mcp)}>
             ● MCP

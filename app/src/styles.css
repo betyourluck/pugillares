@@ -298,15 +298,36 @@ select {
 }
 
 .workspace.split .editor {
-  flex: 1 1 50%;
+  /* 仕切り (spec 01 D16)。--split はエディタの割合。仕切りの 5px を引いた残りを分ける */
+  flex: 0 0 calc((100% - 5px) * var(--split, 0.5));
+}
+
+.splitter {
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border-color);
+  touch-action: none;
+}
+
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+/* ドラッグの間は文字が選ばれず、どこにいても横に伸ばす形の矢印 */
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .preview {
-  flex: 1 1 50%;
+  flex: 1 1 0;
   min-width: 0;
   overflow: auto;
   padding: 16px 24px;
-  border-left: 1px solid var(--border-color);
   background: var(--bg-secondary);
   line-height: 1.7;
   font-size: 14px;
@@ -716,15 +737,17 @@ select {
   display: flex;
   gap: 2px;
 }
-/* rjsf のアイコンは glyphicon の字形を前提にしている。字形は読み込まず、記号で代える */
-.form-pane .glyphicon {
-  font-style: normal;
+/* 配列のボタン・完了とやめる (spec 04 D7)。絵は lucide-react の SVG */
+.form-pane .btn-icon,
+.form-pane .btn-labeled {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
-.form-pane .glyphicon-plus::before { content: '＋'; }
-.form-pane .glyphicon-remove::before { content: '×'; }
-.form-pane .glyphicon-arrow-up::before { content: '↑'; }
-.form-pane .glyphicon-arrow-down::before { content: '↓'; }
-.form-pane .glyphicon-copy::before { content: '⧉'; }
+.form-pane .btn-icon {
+  padding: 3px 6px;
+}
 .form-pane .hidden {
   display: none;
 }
@@ -741,4 +764,9 @@ select {
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* 状態欄の失敗の知らせ (spec 01 D17) */
+.message.error {
+  color: var(--danger-color);
 }

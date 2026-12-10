@@ -5,6 +5,8 @@ import { useState } from 'react';
 import Form from '@rjsf/core/lib/components/Form.js';
 import { TranslatableString, englishStringTranslator, type RJSFSchema } from '@rjsf/utils';
 import type { FormState } from '../lib/types';
+import { Check, X } from 'lucide-react';
+import { buttonTemplates } from './buttons';
 import { validator } from './validator';
 
 interface Props {
@@ -66,6 +68,7 @@ export default function FormPane({ form, onSubmit, onCancel }: Props) {
         disabled={done || busy}
         showErrorList={false}
         translateString={translate}
+        templates={{ ButtonTemplates: buttonTemplates }}
         noHtml5Validate
         onChange={(e) => setData(e.formData as Record<string, unknown>)}
         onSubmit={(e) => void run(() => onSubmit((e.formData ?? {}) as Record<string, unknown>))}
@@ -74,10 +77,12 @@ export default function FormPane({ form, onSubmit, onCancel }: Props) {
           <></>
         ) : (
           <div className="form-actions">
-            <button type="submit" className="btn btn-accent" disabled={busy}>
+            <button type="submit" className="btn btn-accent btn-labeled" disabled={busy}>
+              <Check size={14} aria-hidden="true" />
               完了
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void run(onCancel)}>
+            <button type="button" className="btn btn-labeled" disabled={busy} onClick={() => void run(onCancel)}>
+              <X size={14} aria-hidden="true" />
               やめる
             </button>
           </div>

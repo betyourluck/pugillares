@@ -276,4 +276,44 @@ describe('App', () => {
     expect(EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!.state.readOnly).toBe(false);
   });
 
+
+  it('状態欄の知らせは、失敗だけ赤い字 (error) にする (spec 01 D17)', async () => {
+    api.archiveNote.mockRejectedValueOnce({ code: 'invalid_argument', message: '完了するか、やめるを押してからしまえます' });
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    const failed = await screen.findByText(/アーカイブできません: 完了するか/);
+    expect(failed.classList.contains('error')).toBe(true);
+
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    const done = await screen.findByText(/アーカイブしました/);
+    expect(done.classList.contains('error')).toBe(false);
+  });
+
+
+  it('エディタと右のペインの間の仕切りは、← → で動き、ダブルクリックで半分に戻り、位置を覚える (spec 01 D16)', async () => {
+    const { container } = render(
+      <StrictMode>
+        <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, preview: 'split', splitRatio: 0.5 }} />
+      </StrictMode>,
+    );
+    const bar = await screen.findByRole('separator', { name: /幅/ });
+    const workspace = container.querySelector('.workspace') as HTMLElement;
+    expect(bar.getAttribute('aria-valuenow')).toBe('50');
+    fireEvent.keyDown(bar, { key: 'ArrowLeft' });
+    fireEvent.keyDown(bar, { key: 'ArrowLeft' });
+    await waitFor(() => expect(bar.getAttribute('aria-valuenow')).toBe('40'));
+    expect(workspace.style.getPropertyValue('--split')).toBe('0.4');
+    await waitFor(() => expect(localStorage.getItem('pugi.split_ratio')).toBe('0.4'));
+    fireEvent.doubleClick(bar);
+    await waitFor(() => expect(bar.getAttribute('aria-valuenow')).toBe('50'));
+    await waitFor(() => expect(localStorage.getItem('pugi.split_ratio')).toBe('0.5'));
+  });
+
+  it('右のペインが無いときは仕切りも出さない', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    expect(screen.queryByRole('separator', { name: /幅/ })).toBeNull();
+  });
+
 });
