@@ -8,13 +8,15 @@ pub const NOTE_FILE_VERSION: u32 = 1;
 /// 保持期間の選択肢 (RetentionPolicy.choices_ms)。前身と同じ 1h / 6h / 12h / 24h / 3d / 7d
 pub const DURATION_CHOICES_MS: [i64; 6] = [3_600_000, 21_600_000, 43_200_000, 86_400_000, 259_200_000, 604_800_000];
 pub const DEFAULT_DURATION_MS: i64 = 86_400_000;
+/// MCP から書ける本文の上限 (data_contract McpTools.content_limit_bytes — spec 03 D1)
+pub const CONTENT_LIMIT_BYTES: usize = 1_048_576;
 /// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
 pub const MAX_DURATION_MS: i64 = 604_800_000;
 
 pub const UNTITLED: &str = "無題のメモ";
 const TITLE_MAX_CHARS: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     #[default]

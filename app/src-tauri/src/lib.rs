@@ -5,11 +5,12 @@
 mod archive;
 mod bench;
 mod error;
+mod mcp;
 mod note;
+mod notes;
 mod store;
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -18,7 +19,9 @@ use tokio::sync::Notify;
 
 use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
+use crate::mcp::{McpHost, McpStatus};
 use crate::note::{Language, Note};
+use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
 
 /// 見張りが眠る長さの上限。スリープからの復帰や時計の変更でずれても、この長さ以内に追いつく
@@ -31,26 +34,20 @@ const SHOW_WINDOW_FALLBACK: Duration = Duration::from_secs(3);
 const WATCH_MARGIN_MS: i64 = 5;
 
 pub const EVENT_NOTES_EXPIRED: &str = "notes_expired";
+/// MCP の create_note がメモを足した (spec 03 D1)
+pub const EVENT_NOTE_ADDED: &str = "note_added";
+/// MCP の待ち受けの状態が変わった (spec 03 D4)
+pub const EVENT_MCP_STATUS: &str = "mcp_status";
 
 struct AppState {
-    store: Mutex<NoteStore>,
-    /// 期限が変わったら見張りを起こす (いちばん近い期限まで眠り直させる)
-    wake: Arc<Notify>,
-    /// アーカイブのフォルダ (spec 02 D1)。ドキュメントのフォルダが分からない環境では None
-    archive_dir: Option<PathBuf>,
+    /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
+    notes: Arc<Notes>,
+    mcp: tokio::sync::Mutex<McpHost>,
 }
 
-impl AppState {
-    fn store(&self) -> MutexGuard<'_, NoteStore> {
-        // 毒されたロックでも中身 (メモの一覧) は書きかけにならない作りなので、そのまま使う
-        self.store.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn archive_dir(&self) -> Result<PathBuf, CommandError> {
-        self.archive_dir
-            .clone()
-            .ok_or_else(|| CommandError::new(error::ErrorCode::Io, "アーカイブのフォルダ (ドキュメント) が見つかりません"))
-    }
+#[derive(Clone, Serialize)]
+struct NoteAdded {
+    note: Note,
 }
 
 #[derive(Clone, Serialize)]
@@ -68,84 +65,109 @@ struct ContentSaved {
 
 #[tauri::command]
 fn list_notes(state: State<'_, AppState>) -> Vec<Note> {
-    state.store().list(system_now_ms())
+    state.notes.store().list(system_now_ms())
 }
 
 #[tauri::command]
 fn create_note(state: State<'_, AppState>, language: Option<Language>, duration_ms: Option<i64>) -> Result<Note, CommandError> {
-    let n = state.store().create(system_now_ms(), language, duration_ms)?;
-    state.wake.notify_one();
+    let n = state.notes.store().create(system_now_ms(), language, duration_ms)?;
+    state.notes.wake.notify_one();
     Ok(n)
 }
 
 #[tauri::command]
 fn update_note_content(state: State<'_, AppState>, id: String, content: String) -> Result<ContentSaved, CommandError> {
-    let n = state.store().update_content(system_now_ms(), &id, content)?;
+    let n = state.notes.store().update_content(system_now_ms(), &id, content)?;
     Ok(ContentSaved { id, title: n.title })
 }
 
 #[tauri::command]
 fn set_note_duration(state: State<'_, AppState>, id: String, duration_ms: i64) -> Result<Note, CommandError> {
-    let n = state.store().set_duration(system_now_ms(), &id, duration_ms)?;
-    state.wake.notify_one();
+    let n = state.notes.store().set_duration(system_now_ms(), &id, duration_ms)?;
+    state.notes.wake.notify_one();
     Ok(n)
 }
 
 #[tauri::command]
 fn set_note_language(state: State<'_, AppState>, id: String, language: Language) -> Result<Note, CommandError> {
-    state.store().set_language(system_now_ms(), &id, language)
+    state.notes.store().set_language(system_now_ms(), &id, language)
 }
 
 #[tauri::command]
 fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
-    state.store().delete(&id)
+    state.notes.store().delete(&id)
 }
 
 #[tauri::command]
 fn restore_note(state: State<'_, AppState>, note: Note) -> Result<Note, CommandError> {
-    let n = state.store().restore(system_now_ms(), note)?;
-    state.wake.notify_one();
+    let n = state.notes.store().restore(system_now_ms(), note)?;
+    state.notes.wake.notify_one();
     Ok(n)
 }
 
 #[tauri::command]
 fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), CommandError> {
-    state.store().reorder(system_now_ms(), &ids)
+    state.notes.store().reorder(system_now_ms(), &ids)
 }
 
 #[tauri::command]
 fn delete_all_notes(state: State<'_, AppState>) -> Result<(), CommandError> {
-    state.store().delete_all()
+    state.notes.store().delete_all()
 }
 
 #[tauri::command]
 fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult, CommandError> {
-    let dir = state.archive_dir()?;
-    let r = state.store().archive(system_now_ms(), &id, &dir, &chrono::Local)?;
-    state.wake.notify_one();
+    let dir = state.notes.archive_dir()?;
+    let r = state.notes.store().archive(system_now_ms(), &id, &dir, &chrono::Local)?;
+    state.notes.wake.notify_one();
     Ok(r)
 }
 
 #[tauri::command]
 fn list_archives(state: State<'_, AppState>) -> Result<Vec<ArchiveEntry>, CommandError> {
-    let dir = state.archive_dir()?;
+    let dir = state.notes.archive_dir()?;
     archive::list(&dir).map_err(|e| CommandError::io("アーカイブの一覧を読めません", &e))
 }
 
 #[tauri::command]
 fn restore_archive(state: State<'_, AppState>, name: String, duration_ms: i64) -> Result<Note, CommandError> {
-    let dir = state.archive_dir()?;
-    let n = state.store().restore_archive(system_now_ms(), &dir, &name, duration_ms)?;
-    state.wake.notify_one();
+    let dir = state.notes.archive_dir()?;
+    let n = state.notes.store().restore_archive(system_now_ms(), &dir, &name, duration_ms)?;
+    state.notes.wake.notify_one();
     Ok(n)
 }
 
 #[tauri::command]
 fn open_archive_folder(state: State<'_, AppState>) -> Result<String, CommandError> {
-    let dir = state.archive_dir()?;
+    let dir = state.notes.archive_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("アーカイブのフォルダを作れません", &e))?;
     archive::open_in_file_manager(&dir).map_err(|e| CommandError::io("フォルダを開けません", &e))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn mcp_status(state: State<'_, AppState>) -> Result<McpStatus, CommandError> {
+    Ok(state.mcp.lock().await.status())
+}
+
+#[tauri::command]
+async fn set_mcp_enabled(state: State<'_, AppState>, enabled: bool) -> Result<McpStatus, CommandError> {
+    state.mcp.lock().await.set_enabled(enabled).await
+}
+
+#[tauri::command]
+async fn set_mcp_port(state: State<'_, AppState>, port: u16) -> Result<McpStatus, CommandError> {
+    state.mcp.lock().await.set_port(port).await
+}
+
+#[tauri::command]
+async fn regenerate_mcp_token(state: State<'_, AppState>) -> Result<McpStatus, CommandError> {
+    state.mcp.lock().await.regenerate_token().await
+}
+
+#[tauri::command]
+async fn mcp_connect_line(state: State<'_, AppState>) -> Result<String, CommandError> {
+    state.mcp.lock().await.connect_line()
 }
 
 // --- 期限切れの見張り ---
@@ -167,7 +189,7 @@ async fn watch_expiry(app: tauri::AppHandle, wake: Arc<Notify>) {
     loop {
         let (gone, next) = {
             let state = app.state::<AppState>();
-            let mut store = state.store();
+            let mut store = state.notes.store();
             let gone = store.sweep(system_now_ms());
             (gone, store.next_expiry_ms())
         };
@@ -218,11 +240,30 @@ pub fn run() {
             }
             // 起動時: 期限切れを消してから画面に渡す
             store.sweep(system_now_ms());
-            let wake = Arc::new(Notify::new());
             // ドキュメントのフォルダの場所を引くだけ (作るのはアーカイブの時 — spec 02 D1)
             let archive_dir = app.path().document_dir().ok().map(|d| d.join(archive::ARCHIVE_DIR_NAME));
-            app.manage(AppState { store: Mutex::new(store), wake: wake.clone(), archive_dir });
-            tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), wake));
+            let notes = Arc::new(Notes::new(store, archive_dir));
+            let added_to = app.handle().clone();
+            let status_to = app.handle().clone();
+            let host = McpHost::new(
+                app.path().app_data_dir()?,
+                notes.clone(),
+                Arc::new(move |n: &Note| {
+                    if let Err(e) = added_to.emit(EVENT_NOTE_ADDED, NoteAdded { note: n.clone() }) {
+                        eprintln!("pugillares: note_added を送れません: {e}");
+                    }
+                }),
+                Arc::new(move |st: &McpStatus| {
+                    let _ = status_to.emit(EVENT_MCP_STATUS, st.clone());
+                }),
+            );
+            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host) });
+            tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), notes.wake.clone()));
+            // MCP の待ち受けは窓を出す道筋を待たせない (spec 03 D5)。開けなくても起動は続ける (D3)
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().mcp.lock().await.apply().await;
+            });
             if let Some(w) = app.get_webview_window("main") {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(SHOW_WINDOW_FALLBACK).await;
@@ -247,6 +288,11 @@ pub fn run() {
             list_archives,
             restore_archive,
             open_archive_folder,
+            mcp_status,
+            set_mcp_enabled,
+            set_mcp_port,
+            regenerate_mcp_token,
+            mcp_connect_line,
             bench::bench_ready,
         ])
         .run(context())

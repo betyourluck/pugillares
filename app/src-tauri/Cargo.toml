@@ -23,9 +23,25 @@ tauri-plugin-window-state = "2.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["sync", "time", "macros"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "net", "rt"] }
 # アーカイブの名前の作成日時を端末の時刻帯で書く (spec 02 D4)。tauri の依存で既に Cargo.lock にある
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# MCP の口 (spec 03 D2)。NIK と同じ組: rmcp 3.6 の Streamable HTTP を hyper 1 の http1 に載せる (axum は足さない —
+# hyper・hyper-util・tower は tauri の依存で既に Cargo.lock にある)
+rmcp = { version = "3.6", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+tower-service = "0.3"
+tokio-util = "0.7"
+# 鍵の乱数 (uuid の依存で既にある)
+getrandom = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
+# 道具を本物の MCP のクライアントで呼ぶ。守り (401 / 403 / 404 / 413) は素の HTTP で送る (NIK と同じ)
+rmcp = { version = "3.6", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

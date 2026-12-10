@@ -24,8 +24,8 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **Tauri 2 + React（画面）+ Rust（バックエンド）**（spec 01 D6・D8）。エディタ部品は CodeMirror 6（D7）。
 - メモは Rust 側（`app_data_dir/notes/` に 1 メモ 1 ファイル）。期限切れを決めるのは Rust だけ。identifier は
   `dev.pugillares.app` で変えない（spec 01 D13、形は data_contract の NoteStore）。
-- **未確定**: MCP の形（GUI の中の HTTP か — spec 01 案 A3）。
-  決まったらここに足し、細部は spec と data_contract に置く。
+- MCP は GUI のプロセスの中の Streamable HTTP（`127.0.0.1:39643/mcp`、鍵・Host・Origin を確かめる — spec 03 D2）。
+  AI は読むことと新しいタブに書くことだけ（D1）。形は data_contract の `McpServer`・`McpTools`。
 
 ## 掟
 
@@ -57,7 +57,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 |---|---|---|
 | 01 `specs/01_volatile_editor_core.md` | 揮発メモの本体（前身と同じことができる）と、エディタ部品の起動時間の計測 | rev1 Draft（P0 は Windows まで） |
 | 02 `specs/02_archive.md` | アーカイブ: タブをファイルへしまい、一覧から戻す | rev3 Draft（D8〜D13。P1 を実装、実機の確認待ち） |
-| 03（未起票） | MCP サーバ: AI からメモを読み書きする | 予定 |
+| 03 `specs/03_mcp.md` | MCP サーバ: AI からメモを読み書きする | rev2 Draft（D1〜D5。P1・P2 を実装、実機の確認 P3 待ち） |
 | 04（未起票） | JSON Schema から入力フォームを作り、入力を AI に返す | 予定 |
 
 ## 現状（2026-12-10）
@@ -77,7 +77,9 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **spec 02 P1（アーカイブ）を実装した**（rev3 — 利用者が一度形を直した、D8）: Ctrl+S でタブをドキュメント\pugillares の
   `{作成日時}_{タイトル}.{拡張子}` にしまう（タブは消える）。Ctrl+O の一覧から戻すと期限付きのタブになり、ファイルは消える。
   Rust のテスト 32 本・画面のテスト 18 本。起動時間は入力できるまで中央値 974 ms。
-- 次 = 利用者が spec 02 P1 を実機で確かめる。窓は起動してすぐ出す（spec 01 D15）。Mac の計測は GitHub のリポジトリができてから。
+- **spec 03 P1・P2（MCP）を実装した**: AI は読むことと新しいタブに書くことだけ（D1）。ツール 5 本、状態欄の「● MCP」から設定の窓と登録コマンド。
+  Rust のテスト 45 本・画面 20 本。起動時間は足す前と差が見分けられない（中央値 971 ms）。実行ファイルは +5.09 MB（15.25 MB）。
+  次 = 利用者が P3（登録コマンドで Claude Code に登録して呼ぶ）を実機で確かめる。spec 02 P1 の実機の確認も残っている。窓は起動してすぐ出す（spec 01 D15）。Mac の計測は GitHub のリポジトリができてから。
 
 ## コマンド
 

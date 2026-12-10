@@ -3,7 +3,7 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 8
+  version: 9
   updated: 2026-12-10
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -12,6 +12,7 @@ meta:
     - "v3 (2026-12-10, spec 01 P1 設計 rev1): Note の形・NoteStore・コマンド・イベント・UiPrefs・BenchHook を案として書いた。U6・U7 が決まるまで draft。前身の sweep の観測を訂正 (見ていたのは開いているタブだけ)"
     - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
     - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
+    - "v9 (2026-12-10, spec 03 D1〜D5): McpServer・McpSettings・McpTools・McpStatus を足した。commands に mcp_* を、events に note_added・mcp_status を足した"
     - "v8 (2026-12-10, spec 02 D8〜D13): アーカイブはタブをしまう操作に変わった。Note.archive と ArchiveRecord を外し、ArchiveEntry・list_archives・restore_archive を足した。archive_note は ArchiveResult を返し、メモを消す。update_note_content は { id, title } に戻した"
     - "v7 (2026-12-10, spec 02 D1〜D7): Note.archive・ArchiveRecord・Archive (置き場・名前・中身) を足した。commands に archive_note・open_archive_folder を足し、update_note_content は archive も返す"
     - "v6 (2026-12-10, spec 01 P1 実装): commands に bench_ready を足した。BenchHook の行の形を実装に合わせた (メモリは書かない・PUGI_BENCH_RUN / PUGI_BENCH_EXIT)。restore_note の並びの規則を書いた"
@@ -135,6 +136,11 @@ commands:
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけなら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
+  mcp_status: { args: {}, returns: McpStatus, doc: "spec 03 D4。状態欄の印と設定の窓が読む" }
+  set_mcp_enabled: { args: { enabled: boolean }, returns: McpStatus, doc: "McpSettings に書いてから待ち受けを止める / 始める。McpSettings が読めなかったときは書かずに io" }
+  set_mcp_port: { args: { port: integer }, returns: McpStatus, doc: "1024〜65535。書いてから待ち受け直す (前の待ち受けが閉じるのを待つ)" }
+  regenerate_mcp_token: { args: {}, returns: McpStatus, doc: "鍵を作り直して待ち受け直す。前の鍵の要求は次から 401" }
+  mcp_connect_line: { args: {}, returns: "string — McpServer.connect_line (鍵が入る)", doc: "画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   open_archive_folder: { args: {}, returns: "string — フォルダの絶対パス", doc: "Archive.dir を作ってから OS のファイルマネージャで開く (Windows は explorer、Mac は open)。入口は一覧の窓の「フォルダ」(spec 02 D12)" }
   bench_ready: { args: {}, returns: null, doc: "BenchHook。画面が入力できるようになった時点で 1 回呼ぶ。環境変数が無ければ何もしない" }
 
@@ -148,6 +154,43 @@ CommandError:
 events:
   status: accepted
   notes_expired: { payload: "{ ids: string[] }", doc: "見張りが期限切れを消したとき" }
+  note_added: { payload: "{ note: Note }", doc: "spec 03 D1。MCP の create_note が末尾にメモを足したとき。画面はタブを足すが、切り替えない・窓を前に出さない。そのタブを開くまで印を付ける (保存しない)" }
+  mcp_status: { payload: McpStatus, doc: "待ち受けの状態が変わったとき" }
+
+McpServer:
+  status: accepted   # spec 03 D2〜D5
+  doc: "AI が MCP でメモを読み書きする口 (spec 03)。GUI のプロセスの中の Streamable HTTP。pugillares を閉じていると使えない"
+  bind: "127.0.0.1 だけ (0.0.0.0 にしない)"
+  endpoint: /mcp
+  port: { default: 39643, doc: "Fuseforks 39641・Lorelei 39642 の隣。使われていて開けなくても pugillares は普通に起動し、McpStatus.failed を見せる。別のポートを自分で選ばない (登録した URL が無効になる)。使用中と Windows の予約範囲 (PermissionDenied) は別の文" }
+  start: "setup で非同期に開く (窓を出す道筋を待たせない — spec 03 D5)"
+  stack: "rmcp 3.6 (server・macros・transport-streamable-http-server) を hyper 1 の http1 に載せる。axum は足さない"
+  guard: "パス 404 → 鍵 401 → Host 403 (rmcp の既定 — loopback だけ) → Origin 403 (付いていれば断る — CLI のクライアントは付けない) → 本文の大きさ 413 (4 MiB)"
+  token:
+    file: "{app_data_dir}/mcp_token — 32 バイトの乱数を base64url (43 字)。無い・形が違えば作り直す (前の鍵は効かなくなる)"
+    never: "ログ・エラーの文・イベント・McpStatus に載せない。画面にも出さない (mcp_connect_line でコピーするだけ)"
+  connect_line: 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:{port}/mcp --header "Authorization: Bearer {token}"'
+  stop: "待ち受けを止めるときは合図を出し、受付のタスクが終わる (ポートが空く) のを待つ。開いたままの接続は合図で切る"
+
+McpSettings:
+  status: accepted   # spec 03 D3
+  file: "{app_data_dir}/mcp.json — { enabled: boolean (既定 true), port: integer (既定 39643) }"
+  broken: "読めない・形が違うときは待ち受けず (McpStatus.failed)、上書きもしない (手で直した値を消さない — Fuseforks #70)"
+
+McpStatus:
+  status: accepted   # spec 03 D4
+  shape: "{ state: 'off' } | { state: 'listening', port } | { state: 'failed', port, message }"
+
+McpTools:
+  status: accepted   # spec 03 D1
+  doc: "読むことと、新しいタブに書くことだけ。利用者のタブは書き換えない・閉じない。アーカイブは読むだけ"
+  errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code)"
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, chars }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
+  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
+  create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)" }, returns: "{ id, title, expires_at_ms }", doc: "末尾にメモを足し note_added を出す。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
+  list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }
+  read_archive: { args: { name: string }, returns: "{ name, title, language, content }", annotations: read_only, doc: "Archive.restore と同じ検査 (フォルダの直下・知らない拡張子・UTF-8・5 MB)。ファイルは消さない" }
+  content_limit_bytes: 1048576
 
 UiPrefs:
   status: accepted   # spec 01 D13・D14

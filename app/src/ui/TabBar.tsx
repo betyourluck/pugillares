@@ -6,13 +6,15 @@ import type { Note } from '../lib/types';
 interface Props {
   notes: Note[];
   activeId: string | null;
+  /** AI (MCP) が足して、まだ開いていないタブ。頭に点を付ける (spec 03 D1) */
+  fresh: ReadonlySet<string>;
   onSelect(id: string): void;
   onClose(id: string): void;
   onMove(from: number, to: number): void;
   onNew(): void;
 }
 
-export function TabBar({ notes, activeId, onSelect, onClose, onMove, onNew }: Props) {
+export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNew }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
@@ -95,8 +97,9 @@ export function TabBar({ notes, activeId, onSelect, onClose, onMove, onNew }: Pr
               setDragFrom(null);
               setDropAt(null);
             }}
-            title={n.title}
+            title={fresh.has(n.id) ? `${n.title}（AI が作ったメモ）` : n.title}
           >
+            {fresh.has(n.id) && <span className="tab-fresh" aria-label="AI が作ったメモ" />}
             <span className="tab-title">{n.title}</span>
             <button
               className="tab-close"

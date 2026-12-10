@@ -11,6 +11,18 @@ pub enum ErrorCode {
     Io,
 }
 
+impl ErrorCode {
+    /// ワイヤ上の名前 (serde の snake_case と同じ)。MCP の道具の失敗の文の頭に使う (data_contract McpTools.errors)
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::Expired => "expired",
+            ErrorCode::InvalidArgument => "invalid_argument",
+            ErrorCode::Io => "io",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandError {
     pub code: ErrorCode,

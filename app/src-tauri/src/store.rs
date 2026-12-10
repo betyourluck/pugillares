@@ -107,6 +107,22 @@ impl NoteStore {
         self.append(now_ms, language.unwrap_or_default(), duration_ms.unwrap_or(note::DEFAULT_DURATION_MS), String::new())
     }
 
+    /// 本文の入ったメモを末尾に足す (spec 03 D1 — MCP の create_note)。本文が空白だけ・大きすぎるなら断る
+    pub fn create_with_content(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String) -> Result<Note, CommandError> {
+        if content.trim().is_empty() {
+            return Err(CommandError::invalid("本文が空のメモは作りません"));
+        }
+        if content.len() > note::CONTENT_LIMIT_BYTES {
+            return Err(CommandError::invalid(format!("本文が {} MB を超えています", note::CONTENT_LIMIT_BYTES / 1024 / 1024)));
+        }
+        self.append(now_ms, language, duration_ms, content)
+    }
+
+    /// 期限内のメモを 1 枚 (spec 03 D1 — MCP の read_note)
+    pub fn get(&self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        self.live(now_ms, id).cloned()
+    }
+
     /// 本文を置き換える。タイトルは本文から作り直す。返すのは置き換えた後のメモ
     pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
@@ -143,13 +159,7 @@ impl NoteStore {
     /// メモを書けてからファイルを消す。ファイルを消せなければ、作ったメモも消して元に戻す
     pub fn restore_archive(&mut self, now_ms: i64, dir: &Path, name: &str, duration_ms: i64) -> Result<Note, CommandError> {
         check_duration(duration_ms)?;
-        let (path, language) =
-            archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(format!("戻せないファイル名です: {name}")))?;
-        let content = archive::read_for_restore(&path).map_err(|e| match e.kind() {
-            ErrorKind::NotFound => CommandError::new(crate::error::ErrorCode::NotFound, format!("アーカイブが見つかりません ({name})")),
-            ErrorKind::InvalidData => CommandError::invalid(e.to_string()),
-            _ => CommandError::io("アーカイブを読めません", &e),
-        })?;
+        let (path, language, content) = read_archive(dir, name)?;
         let n = self.append(now_ms, language, duration_ms, content)?;
         if let Err(e) = std::fs::remove_file(&path) {
             let _ = self.delete(&n.id);
@@ -332,6 +342,19 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
 
 /// 同じフォルダの一時ファイルへ書いてから rename する。途中で落ちても前の版か新しい版のどちらかが残る。
 /// fsync はしない (書き捨てのメモなので、電源断で直前の数百 ms を失うのは受け入れる — spec 01 P1 設計)
+/// アーカイブの `name` を読む (戻す・MCP の read_archive — spec 02 D10・spec 03 D1)。フォルダの直下の知っている拡張子だけ、
+/// UTF-8 で 5 MB まで。ファイルには触らない
+pub fn read_archive(dir: &Path, name: &str) -> Result<(PathBuf, Language, String), CommandError> {
+    let (path, language) =
+        archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(format!("アーカイブとして読めないファイル名です: {name}")))?;
+    let content = archive::read_for_restore(&path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => CommandError::new(crate::error::ErrorCode::NotFound, format!("アーカイブが見つかりません ({name})")),
+        ErrorKind::InvalidData => CommandError::invalid(e.to_string()),
+        _ => CommandError::io("アーカイブを読めません", &e),
+    })?;
+    Ok((path, language, content))
+}
+
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().ok_or_else(|| std::io::Error::new(ErrorKind::InvalidInput, "保存先のフォルダがありません"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("note");

@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import type { ArchiveEntry, Note } from './lib/types';
+import type { ArchiveEntry, McpStatus, Note } from './lib/types';
 
 // Tauri との境界だけを差し替える (Lorelei #14)
 const note: Note = {
@@ -47,8 +47,19 @@ const { api } = vi.hoisted(() => ({
     showWindow: vi.fn(async () => {}),
     onNotesExpired: vi.fn(async () => () => {}),
     onCloseRequested: vi.fn(async () => () => {}),
+    mcpStatus: vi.fn(),
+    setMcpEnabled: vi.fn(),
+    setMcpPort: vi.fn(),
+    regenerateMcpToken: vi.fn(),
+    mcpConnectLine: vi.fn(),
+    onNoteAdded: vi.fn(),
+    onMcpStatus: vi.fn(async () => () => {}),
   },
 }));
+
+/** Rust が出す note_added の代わり。画面が登録した受け手を持っておき、テストから呼ぶ */
+let noteAdded: ((n: Note) => void) | null = null;
+const LISTENING: McpStatus = { state: 'listening', port: 39643 };
 vi.mock('./lib/tauri', () => ({ api }));
 
 const { App } = await import('./App');
@@ -68,6 +79,14 @@ beforeEach(() => {
     return { name: ARCHIVE_NAME, path: `C:\\Users\\u\\Documents\\pugillares\\${ARCHIVE_NAME}` };
   });
   api.listArchives.mockResolvedValue(entries);
+  noteAdded = null;
+  api.onNoteAdded.mockImplementation(async (cb: (n: Note) => void) => {
+    noteAdded = cb;
+    return () => {
+      if (noteAdded === cb) noteAdded = null;
+    };
+  });
+  api.mcpStatus.mockResolvedValue(LISTENING);
   api.restoreArchive.mockImplementation(async (name: string, durationMs: number) => {
     calls.push(`restore:${name}:${durationMs}`);
     return restored(name, durationMs);
@@ -155,6 +174,56 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'アーカイブ一覧' }));
     fireEvent.click(await screen.findByText('買い物'));
     expect(await screen.findByText('UTF-8 でないファイルは戻せません')).toBeTruthy();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+  });
+
+  it('AI が足したメモはタブの末尾に増えるが、開いているタブは切り替わらない。開くまで印が付く (spec 03 D1)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    const fromAi: Note = { ...note, id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '調べた結果', content: '# 調べた結果', order: 2 };
+
+    noteAdded!(fromAi);
+    noteAdded!(fromAi); // 同じ知らせが 2 度来ても 1 枚
+
+    const tab = await screen.findByRole('tab', { name: /調べた結果/ });
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getAllByRole('tab').at(-1)).toBe(tab);
+    expect(tab.getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+    expect(tab.querySelector('.tab-fresh')).not.toBeNull();
+    expect(screen.getByText('AI がメモを作りました: 調べた結果')).toBeTruthy();
+
+    fireEvent.click(tab);
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    expect(tab.querySelector('.tab-fresh')).toBeNull();
+  });
+
+  it('状態欄の「● MCP」で設定の窓が開き、登録コマンドはクリップボードへ書くだけで画面に出さない (spec 03 D4)', async () => {
+    const line = 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer abc123"';
+    api.mcpConnectLine.mockResolvedValue(line);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    api.setMcpEnabled.mockResolvedValue({ state: 'off' });
+    start();
+    fireEvent.click(await screen.findByRole('button', { name: '● MCP' }));
+    expect(await screen.findByText('待ち受け中: 127.0.0.1:39643')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '登録コマンドをコピー' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(line));
+    expect(document.body.textContent).not.toContain('abc123');
+
+    // 窓を開いている間は Ctrl+S が裏のタブをアーカイブしない (アーカイブは保存を待ってから呼ぶので、確かめるのは後の待ちの後)
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '待ち受ける' }));
+    await waitFor(() => expect(api.setMcpEnabled).toHaveBeenCalledWith(false));
+    expect(await screen.findByText('止めています')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '鍵を作り直す' }));
+    expect(api.regenerateMcpToken).not.toHaveBeenCalled();
+    expect(screen.getByText(/つながらなくなります/)).toBeTruthy();
+    expect(api.archiveNote).not.toHaveBeenCalled();
     expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
 });

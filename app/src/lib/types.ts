@@ -76,6 +76,12 @@ export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms'>): numbe
   return n.created_at_ms + n.duration_ms;
 }
 
+/** MCP の待ち受けの状態 (data_contract McpStatus — spec 03 D4) */
+export type McpStatus =
+  | { state: 'off' }
+  | { state: 'listening'; port: number }
+  | { state: 'failed'; port: number; message: string };
+
 export interface CommandError {
   code: 'not_found' | 'expired' | 'invalid_argument' | 'io';
   message: string;

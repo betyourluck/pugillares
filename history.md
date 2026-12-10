@@ -93,3 +93,12 @@
   ArchiveEntry・ArchiveResult・list_archives・restore_archive を足した）。P1 を作り直した: アーカイブでタブが消える・一覧の窓から戻すと
   ファイルが消える・Ctrl+O・Ctrl+Shift+T の取り消し。Neo が足した決まり（空のメモはしまわない・UTF-8 でない / 5 MB 超は戻さない）は spec に書いた。
   テスト Rust 32 本・画面 18 本、要所 3 か所を壊して赤を見た。起動時間 974 ms。
+- コミット 0dcb8fd（spec 02 P1）。spec 03（MCP）を起票した（rev0）。接地: Lorelei spec 03（GUI の中の Streamable HTTP・検査 3 つ・設定の窓）、
+  NIK spec 03（rmcp 3.6 を hyper に載せる・isError で返す・トークンの扱い）、NIK failures #19（登録の 1 行を設定ファイルに貼って全部消えた）。
+  spec 02 の反省（D8）から、先に「動きの流れ」（U1）を案で示し、細部 U2〜U5 は後に回した。
+- spec 03 rev1: 利用者が動きの流れを案 A に決めた（D1 — AI は読む・新しいタブに書く。利用者のタブは書き換えない。アーカイブは読むだけ）。
+  D1 から出るツール 5 本（list_notes / read_note / create_note / list_archives / read_archive）を書いた。
+- spec 03 rev2: 利用者が U2〜U5 を案のとおりに決めた（D2 GUI の中の HTTP・D3 既定で待ち受け 39643・D4 状態欄の「● MCP」・D5 起動の道筋に載せない）。
+  data_contract v9 を先に書き、P1・P2 をまとめて実装した（`src/mcp/`・`src/notes.rs`・`ui/McpSettings.tsx`）。NIK の作り（rmcp 3.6 + hyper）に倣った。
+  テスト Rust 45 本・画面 20 本。壊して確かめて、画面のテスト 1 本が弱かったのを直した（failures #6）。shutdown の待ちを外してもテストは落ちない（競合が起きない）ことは spec に書いた。
+  実行ファイル +5.09 MB、起動時間は交互 3 回で差が見分けられない。実物の exe（計測用 identifier）に HTTP で create_note / list_notes を呼べた。

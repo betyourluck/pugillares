@@ -1,0 +1,118 @@
+# spec 03 — MCP サーバ: AI からメモを読み書きする（rev2, 2026-12-10）
+
+状態: **Draft（P1・P2 を実装。実機の確認 P3 待ち）**。rev1 = 動きの流れを利用者が案 A に決めた（D1）。rev2 = 細部 U2〜U5 も案 A に決めた（D2〜D5、利用者裁定「案のとおりで」）。
+先に「AI が何をすると、画面がどう動くか」を決め、細部を後にした（spec 02 で、規則から組み立てた案が利用者の像とずれた反省 — spec 02 D8）。
+名詞と型の正本は `data_contract.yaml`（spec 03 の名詞は U が決まってから足す）。この spec は「なぜそうするか」と Phase を持つ。
+
+## 目的
+
+CLAUDE.md の 3 つの追加の 2 つ目。AI（Claude Code など）が MCP のツールで pugillares のメモを読み書きできるようにする。
+spec 04（JSON Schema からフォーム）もこの口の上に載る（spec 01 案 A4: 「出す」ツールと「結果を取る」ツール）。
+
+## 接地（何に基づいて決めるか）
+
+| 資料 | 場所 | 読んだこと |
+|---|---|---|
+| spec 01 の案 | `specs/01_volatile_editor_core.md` A2・A3・新しく足すもの | メモを Rust 側に置いたのは MCP から見えるようにするため（D13）。案 A3「GUI の中で HTTP を待ち受ける（127.0.0.1 だけ・トークン・Host と Origin を確かめる）」。1 つだけ起動するのは、2 つ目が MCP の口を別に持たないため |
+| Lorelei spec 03 | `Lorelei/specs/03_http-mcp-in-gui.md`（Done） | rmcp の Streamable HTTP を axum 0.8 に載せ、GUI の中で `127.0.0.1:{port}/mcp`（既定 39642）。`Authorization: Bearer` を定数時間で比べる・Host は rmcp の既定（loopback）・Origin は loopback だけで Origin の無い要求は通す。設定は `{app_data_dir}/mcp_server.json`（読めなければ待ち受けず書き込みも拒む）。トークンは初めて待ち受ける時に 1 回だけ作る。ポートが使われていても GUI は起動し、失敗を見せる。設定画面に登録コマンド（`claude mcp add --transport http …`）を出す。止めるのは合図だけでなく、ポートが空くまで待つ（P2 で踏んだ）。Claude Code の登録はフォルダごと（どこでも使うなら `--scope user`） |
+| Fuseforks | Lorelei spec 03 の「現況 1」 | 既定のポート 39641。設定ファイルが読めないとき既定値で書き戻すと手で直した鍵を消す（Fuseforks failures #70） |
+| NIK spec 03 | `NIK/specs/03_mcp.md`・`NIK/crates/nik_mcp/Cargo.toml` | rmcp **3.6**（`server`・`macros`・`transport-streamable-http-server`）を **hyper 1 の http1** に載せる（axum は使わない — hyper・tower は Tauri の依存で既にある。pugillares の Cargo.lock にも hyper・hyper-util・tower がある）。MCP の部分は Tauri に依存しない crate に分けた。検査の順は path 404 → トークン 401 → Host 403 → Origin 403 → 本体の大きさ 413（64 KiB）。トークンは別ファイルに置き、ログ・エラー・画面に出さない（コピーだけ）。ポートが使えないとき別のポートを選ばない（クライアントに登録した URL が無効になる）。使用中と、Windows の予約範囲（PermissionDenied）は別の文で知らせる。ツールの失敗は JSON-RPC のエラーでなく `isError: true` の結果で返す（AI が読んで直せる）。プロトコル 2026-07-28 では rmcp が要求ごとに処理役を作り直すので、状態は外の `Arc` に置く。Claude Code の `/mcp` は OAuth の発見を試みるが、404 を返せば Bearer のヘッダで使える。終わるときは MCP を先に、待たずに閉じる |
+| NIK failures | `NIK/failures.md` #19・#16 | #19: コピーした `claude mcp add …` の 1 行を `~/.claude.json` に貼ると、JSON が壊れ、Claude Code が設定を作り直して MCP の設定が全部消えた → コピーする文に「ターミナルで実行する」と書く。#16: 煙のテストが利用者の設定（MCP を入れていた）を切った → 切り替える前に今の状態を読む |
+| Claude Code の限り | NIK spec 03（調べた値） | ツールの出力は 1 万トークンで警告・2.5 万で打ち切り。HTTP のツールの待ちは 5 分。最初の接続は 3 回、切れたら 5 回まで試し直す。GUI を起動し直すと次の呼び出しでつなぎ直す |
+| 製品のメモの置き場 | `app/src-tauri/src/store.rs`・`lib.rs` | メモは `NoteStore`（Mutex）が持ち、画面はコマンドで読み書きする。期限切れを決めるのは Rust だけで、消したら `notes_expired` を画面へ出す。本文は打鍵が止まって 300 ms 後に Rust へ届く |
+
+## 決定
+
+### D1 動きの流れ: AI は「読む」と「新しいタブに書く」。利用者が書いているタブは書き換えない（利用者裁定 2026-12-10「案 A で」）
+
+AI がつながっている間に起きることを、利用者から見た動きで書く。
+
+1. 利用者が pugillares を起動している間だけ、AI から使える（閉じていれば Claude Code は「つながらない」と出す）。
+2. **AI がメモを読む**: 「pugillares の 2 番目のタブを読んで」→ AI がタブの一覧と本文を読む。画面は何も変わらない。
+   読めるのは期限内のメモだけ。打鍵してから 300 ms 以内の文字はまだ届いていないことがある。
+3. **AI が新しいタブに書く**: 「結果を pugillares に出して」→ 末尾に期限付きのタブが 1 枚増える（保持期間は AI が選べる。既定 24 時間）。
+   **利用者が書いているタブからは切り替えない・窓も前に出さない**。増えたタブには少しの間、印が付き、状態欄に「AI がメモを作りました」と出る。
+4. AI が書いたタブも、利用者のタブと同じく期限が来たら消え、Ctrl+S でアーカイブにしまえる。
+5. **アーカイブ**: AI はアーカイブの一覧と中身を読める（「前にしまったメモを探して」）。戻す・消すは利用者が画面で行う。
+
+- 理由: 利用者が打っているタブを AI が同時に書き換えると、打った文字と AI の文字が食い違い、元に戻す履歴も壊れる。
+  新しいタブに出せば、使うかどうか・アーカイブするかを利用者が決められる。「要らないものは勝手に消える」ので、AI の出力が溜まっても期限で片付く。
+- 採らなかった案: B（既存のタブへの追記・置換も — 画面のエディタへ外から書き込む仕組みが要る）、
+  C（閉じる・アーカイブする・戻すも — 利用者の知らないうちにタブが消えうる）。
+
+### D1 から出るツール（形の正本は data_contract `McpTools`）
+
+| ツール | 中身 | 画面 |
+|---|---|---|
+| `list_notes` | 期限内のメモをタブの順に。id・タイトル・言語・作成時刻・期限・文字数（本文は載せない — 出力の上限 2.5 万トークン） | 変わらない |
+| `read_note(id)` | 本文と上の項目。期限切れ・無い id は `isError`（「`list_notes` で今の一覧を見てください」） | 変わらない |
+| `create_note(content, language?, duration?)` | 末尾にタブを足す。duration は 1h / 6h / 12h / 24h / 3d / 7d のどれか（既定 24h）。空の本文は断る。返すのは id・タイトル・期限 | タブが増える。切り替えない・窓を前に出さない。印と状態欄の知らせ |
+| `list_archives(query?)` | アーカイブの一覧（名前・タイトル・言語・日時・大きさ）。query はタイトルの部分一致 | 変わらない |
+| `read_archive(name)` | アーカイブの本文（spec 02 の戻すときと同じ検査 — フォルダの外・知らない拡張子・5 MB 超は断る） | 変わらない |
+
+- 新しいタブの印: 利用者がそのタブを開くまで、タブの頭に小さな点を付ける（開いたら消える。保存しない — 起動し直したら消える）。
+- 本文の大きさ: `create_note` の本文は 1 MB まで（HTTP の本体の上限もそれに合わせる。NIK の 64 KiB はメモには小さい）。
+
+### D2 GUI の中で HTTP（MCP の Streamable HTTP）を `127.0.0.1` だけで待ち受ける（spec 01 案 A3。Lorelei と同じ作り）
+
+  - 理由: メモは GUI のプロセスの `NoteStore` にあり、AI が作ったタブを画面へすぐ出すにも同じプロセスが近い。Lorelei で動いていて、罠も記録がある。
+  - 代わりに負うもの: pugillares を閉じていると AI から使えない。待ち受けの口ができるので、トークン・Host・Origin の 3 つを確かめる。
+  - 作りは NIK に倣う: rmcp 3.6 を hyper 1 に載せる（axum を足さない — hyper は既に Cargo.lock にある）。MCP の部分は Tauri に依存しない
+    モジュールに分け、HTTP で initialize → tools/list → tools/call を通すテストを書く。ツールの失敗は `isError` の結果で返す。
+- 採らなかった案: Claude Code が起動する別のプロセス（stdio）がメモのファイルを直接読み書きする。GUI を閉じていても使えるが、
+  2 つのプロセスが同じメモを書くことになり、spec 01 で「1 つだけ起動する」とした理由（後に書いた方で前の入力が消える）とぶつかる。
+- Origin は NIK と同じく「付いていれば断る」にした（Lorelei は loopback の Origin を通す）。pugillares の口をブラウザから呼ぶ使い道が無いため。
+
+### D3 既定で待ち受ける。ポートは 39643
+
+Fuseforks 39641・Lorelei 39642 と並べて使えるように。設定で切れる・変えられる。
+ポートが使われていても pugillares は普通に起動し、待ち受けの失敗だけを見せる。設定（`mcp.json`）と鍵（`mcp_token`）は別のファイル（NIK と同じ。設定を人に見せても鍵が漏れない）。
+
+### D4 状態欄の右に小さな「● MCP」の印。押すと設定の窓が開く
+
+  窓には 有効 / ポート / トークン（伏せ字・コピー・作り直し）/ 待ち受けの状態 / 登録コマンド（コピーできる形）を置く（Lorelei D4 と同じ項目）。
+  登録コマンド: `claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer <トークン>"`（data_contract `McpServer.connect_line`）
+  （どのフォルダの Claude Code からも使えるように user スコープを推す — Lorelei P0 で、local スコープはフォルダごとと分かった）。
+  コピーのボタンの横に「ターミナルで実行してください（設定ファイルに貼らない）」と書く（NIK failures #19）。トークンは画面に出さずコピーだけ。
+- 採らなかった案: 道具の帯に歯車を足す（道具の帯はもう 9 つあり、毎日は触らないものなので状態欄に寄せた）。
+
+### D5 起動の軽さ（spec 01 D9）
+
+- 待ち受けは窓を出した後に始め、起動の道筋（入力できるまで）には載せない。足した後に、足す前の版と交互に測る（failures #5）。
+- 実行ファイルは大きくなる（rmcp・hyper のサーバ部分）。測った値は「P1・P2 の結果」。
+
+## Phase
+
+- **P0（省いた）**: 「GUI の中の Streamable HTTP に Claude Code からつながるか」は Lorelei P0 と NIK で確かめ済み。残る未知（起動時間と実行ファイルの大きさ）は P1 の後に測る。
+- **P1**: D1 のツール 5 本、トークン・Host・Origin の検査、AI が作ったタブを画面へ届けるイベントと印。
+- **P2**: 設定（`mcp.json`・`mcp_token`）・状態欄の印・設定の窓・登録コマンド。
+- **P3**: 実機 — 利用者が登録コマンドで Claude Code に登録し、読む・書く・アーカイブを読むを呼ぶ。AI が足したタブが、切り替わらずに印付きで増えることを見る。
+
+## P1・P2 の結果（2026-12-10。まとめて実装した）
+
+- 着地（Rust）: `src/mcp/`（`server.rs` = 口と守り・`tools.rs` = 道具 5 本・`token.rs` = 鍵・`host.rs` = 設定に合わせて開け閉めする `McpHost`）、
+  `src/notes.rs`（`Notes` — 画面のコマンドと MCP が分け合う置き場。もとは `AppState` が直に持っていた）。`NoteStore` に `create_with_content`・`get`、
+  `store::read_archive`（戻すときの読み方を MCP の `read_archive` と分け合う）。command 5 本（`mcp_status` / `set_mcp_enabled` / `set_mcp_port` /
+  `regenerate_mcp_token` / `mcp_connect_line`）とイベント `note_added`・`mcp_status`。待ち受けは `setup` から非同期に開く。
+- 着地（画面）: `ui/McpSettings.tsx`（lazy）、状態欄の「● MCP」（待ち受け中は青・失敗は赤）、`TabBar` の印（AI が足して、まだ開いていないタブの頭の点）。
+  `note_added` を受けるとタブを末尾に足し、切り替えず、状態欄に「AI がメモを作りました: {タイトル}」。窓（一覧・MCP の設定）を開いている間は Ctrl のキーを裏へ通さない。
+- data_contract v9 を先に凍結した（`McpServer` / `McpSettings` / `McpStatus` / `McpTools`、commands と events）。
+- Neo が決めた細部（spec の D に無かったもの）: 鍵は 16 進 64 字（base64 の crate を足さない）/ 鍵のファイルが壊れていたら作り直す（NIK と同じ）、
+  設定のファイルが壊れていたら待ち受けず上書きもしない（Lorelei と同じ）/ 本体の上限 4 MiB（本文 1 MB を JSON に逃がしても収まる）/
+  `create_note` の言語の既定は markdown（data_contract `Language.default`）/ 道具の失敗の文に「list_notes / list_archives で今の一覧を見てください」を足す。
+- テスト: Rust 45 本（MCP 13 本 — 守り 404/401/403/403/413・道具 5 本と注記・作る / 断る / 利用者のメモに触らない・アーカイブは読むだけ・
+  2026-07-28 の要求・既定で待ち受け鍵は 1 回だけ作る・切る / 作り直すと前の鍵は 401・同じポートで開き直す・使用中のポート・壊れた設定）。画面 20 本（足したもの 2 本）。clippy 警告 0。
+- 壊して確かめた: 鍵の検査・Origin の検査・`note_added` の知らせ・壊れた設定を上書きしない（Rust）、印が消えない・AI のタブへ切り替える・
+  同じ知らせで 2 枚・設定の窓の裏へ Ctrl+S が通る（画面）。どれも該当のテストが落ちた。**「閉じ終わるのを待つ」（`McpServer::shutdown` の待ち）を外しても
+  テストは落ちなかった** — この機械では、設定と鍵を読み直す間に受付のタスクが終わり、同じポートを取り直せてしまう。Lorelei P2 で踏んだ競合なので待ちは残した。
+  画面のテストの 1 本は、Ctrl+S の直後に「呼ばれていない」を見ていて壊しても緑だった（アーカイブは保存を待ってから呼ぶ）。確かめる位置を待ちの後へ移した（failures #6）。
+- 実物の exe（計測用の identifier）に HTTP で: 鍵なし 401・initialize 200・`create_note` でメモのファイルが増え `list_notes` に並んだ。画面の見た目（印・知らせ）は P3 で利用者が見る。
+- **実行ファイル: 10.16 MB → 15.25 MB（+5.09 MB）**。P0 の Monaco（+2.76 MB）より大きい。中身の内訳（rmcp・schemars・hyper のサーバ）は測っていない。
+  release の設定（LTO・opt-level）は触っていない。
+- **起動時間（入力できるまで、温まった起動の中央値、11 回ずつ）**: 足す前の版と交互に 3 回 — 足す前 1268 / 1027 / 1018 ms、足した後 938 / 975 / 971 ms。
+  差は見分けられない（1 回目の足す前の値はビルド直後のゆれ — failures #5）。D9 の目安 1.1 秒の内。結果は `bench/app-startup/results/20261210-1731`〜`1733`。
+
+## スコープ外
+
+- LAN・遠隔からの接続、TLS
+- JSON Schema からのフォーム（spec 04）

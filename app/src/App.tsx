@@ -12,6 +12,7 @@ import {
   expiresAt,
   isCommandError,
   type Language,
+  type McpStatus,
   type Note,
 } from './lib/types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -21,11 +22,19 @@ import { TabBar } from './ui/TabBar';
 const Preview = lazy(() => import('./preview/Preview'));
 // 一覧の窓は開くときに読む (spec 02 D12)
 const ArchiveList = lazy(() => import('./ui/ArchiveList'));
+const McpSettings = lazy(() => import('./ui/McpSettings'));
 
 /** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
 type Closed = { kind: 'note'; note: Note } | { kind: 'archive'; name: string; durationMs: number };
 
 const MESSAGE_MS = 3000;
+
+/** 状態欄の「● MCP」の説明 (設定の窓の部品は lazy なので、ここに持つ) */
+function mcpTitle(s: McpStatus): string {
+  if (s.state === 'listening') return `MCP: 待ち受け中 (127.0.0.1:${s.port})。押すと設定`;
+  if (s.state === 'off') return 'MCP: 止めています。押すと設定';
+  return `MCP: 待ち受けられません — ${s.message}。押すと設定`;
+}
 
 export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const editorEl = useRef<HTMLDivElement>(null);
@@ -39,8 +48,13 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
   const [showArchives, setShowArchives] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
+  const [mcp, setMcp] = useState<McpStatus | null>(null);
+  /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const showArchivesRef = useRef(showArchives);
-  showArchivesRef.current = showArchives;
+  // 窓 (一覧・MCP の設定) を開いている間は、裏のタブを動かすキーを効かせない
+  showArchivesRef.current = showArchives || showMcp;
 
   // イベントの受け口から最新の値を読むため
   const notesRef = useRef(notes);
@@ -81,6 +95,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     host.open(note);
     setActiveId(note.id);
     host.focus();
+    setFresh((f) => {
+      if (!f.has(note.id)) return f;
+      const next = new Set(f);
+      next.delete(note.id);
+      return next;
+    });
   }, []);
 
   const newNote = useCallback(async () => {
@@ -322,6 +342,33 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
   }, [removeLocal]);
 
+  // --- AI (MCP) が足したメモ: タブを足すが切り替えない・窓を前に出さない (spec 03 D1) ---
+  useEffect(() => {
+    let cancelled = false;
+    const offs: (() => void)[] = [];
+    const keep = (u: () => void) => (cancelled ? u() : offs.push(u));
+    api
+      .onNoteAdded((note) => {
+        if (notesRef.current.some((n) => n.id === note.id)) return;
+        const next = [...notesRef.current, note];
+        notesRef.current = next;
+        setNotes(next);
+        setFresh((f) => new Set(f).add(note.id));
+        say(`AI がメモを作りました: ${note.title}`);
+      })
+      .then(keep)
+      .catch(() => {});
+    api.onMcpStatus(setMcp).then(keep).catch(() => {});
+    api
+      .mcpStatus()
+      .then((s) => !cancelled && setMcp(s))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      offs.forEach((u) => u());
+    };
+  }, [say]);
+
   // --- 書きかけを逃さない: 窓を閉じる・隠れる・離れるとき ---
   useEffect(() => {
     let cancelled = false;
@@ -385,6 +432,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       <TabBar
         notes={notes}
         activeId={activeId}
+        fresh={fresh}
         onSelect={(id) => {
           const n = notesRef.current.find((x) => x.id === id);
           if (n) switchTo(n);
@@ -475,7 +523,17 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <span>{languageLabel}</span>
         <span className="spacer" />
         {message && <span className="message">{message}</span>}
+        {mcp && (
+          <button className={`mcp-badge ${mcp.state}`} onClick={() => setShowMcp(true)} title={mcpTitle(mcp)}>
+            ● MCP
+          </button>
+        )}
       </footer>
+      {showMcp && mcp && (
+        <Suspense fallback={null}>
+          <McpSettings status={mcp} onStatus={setMcp} onClose={() => setShowMcp(false)} />
+        </Suspense>
+      )}
       {showArchives && (
         <Suspense fallback={null}>
           <ArchiveList onRestore={restoreFromList} onClose={() => setShowArchives(false)} />

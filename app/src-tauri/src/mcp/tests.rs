@@ -1,0 +1,327 @@
+//! MCP の口を 127.0.0.1:0 で開き、本物の MCP のクライアント (rmcp + reqwest) で道具を呼ぶ。守りは素の HTTP で確かめる (NIK の mcp_flow.rs と同じ形)。
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::RunningService;
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+use super::server::McpServer;
+use super::token::Token;
+use super::{McpHost, McpStatus, OnAdded, OnStatus};
+use crate::note::{Language, Note};
+use crate::notes::Notes;
+use crate::store::{NoteStore, system_now_ms};
+
+const WAIT: Duration = Duration::from_secs(5);
+
+struct Harness {
+    _tmp: tempfile::TempDir,
+    notes: Arc<Notes>,
+    added: Arc<Mutex<Vec<Note>>>,
+    archive_dir: std::path::PathBuf,
+}
+
+fn harness() -> Harness {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, _) = NoteStore::open(tmp.path().join("notes")).unwrap();
+    let archive_dir = tmp.path().join("archive");
+    let notes = Arc::new(Notes::new(store, Some(archive_dir.clone())));
+    Harness { _tmp: tmp, notes, added: Arc::new(Mutex::new(Vec::new())), archive_dir }
+}
+
+impl Harness {
+    fn on_added(&self) -> OnAdded {
+        let added = self.added.clone();
+        Arc::new(move |n: &Note| added.lock().unwrap().push(n.clone()))
+    }
+
+    async fn server(&self) -> (McpServer, Token) {
+        let token = Token::generate().unwrap();
+        let server = McpServer::start(0, token.clone(), self.notes.clone(), self.on_added()).await.expect("口が開く");
+        (server, token)
+    }
+}
+
+fn url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/mcp")
+}
+
+async fn client(port: u16, token: &Token) -> RunningService<rmcp::RoleClient, ()> {
+    let transport =
+        StreamableHttpClientTransport::from_config(StreamableHttpClientTransportConfig::with_uri(url(port)).auth_header(token.expose()));
+    timeout(WAIT, ().serve(transport)).await.expect("時間内につながる").expect("MCP のクライアントがつながる")
+}
+
+async fn call(c: &RunningService<rmcp::RoleClient, ()>, name: &'static str, args: Value) -> CallToolResult {
+    let Value::Object(map) = args else { panic!("引数はオブジェクト") };
+    timeout(WAIT, c.call_tool(CallToolRequestParams::new(name).with_arguments(map)))
+        .await
+        .expect("時間内に答える")
+        .expect("道具の結果が返る (道具の失敗は isError)")
+}
+
+fn text(r: &CallToolResult) -> String {
+    serde_json::to_value(&r.content[0]).unwrap()["text"].as_str().unwrap().to_owned()
+}
+
+fn ok(r: &CallToolResult) -> Value {
+    assert_ne!(r.is_error, Some(true), "成功のはず: {}", text(r));
+    serde_json::from_str(&text(r)).unwrap()
+}
+
+fn err(r: &CallToolResult) -> String {
+    assert_eq!(r.is_error, Some(true), "失敗のはず: {}", text(r));
+    text(r)
+}
+
+const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+
+fn post(url: &str) -> reqwest::RequestBuilder {
+    reqwest::Client::new().post(url).header("Content-Type", "application/json").header("Accept", "application/json, text/event-stream")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guard_checks_path_token_host_origin_and_size_before_tools() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let port = server.port();
+    let bearer = format!("Bearer {}", token.expose());
+
+    let r = post(&format!("http://127.0.0.1:{port}/other")).body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 404, "/mcp 以外 (鍵より先に見る)");
+    let r = post(&url(port)).body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 401, "鍵が無い");
+    assert_eq!(r.text().await.unwrap(), "unauthorized", "本文に手がかりを載せない");
+    let other = Token::generate().unwrap();
+    let r = post(&url(port)).header("Authorization", format!("Bearer {}", other.expose())).body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 401, "鍵が違う");
+    let r = post(&url(port)).header("Authorization", &bearer).header("Origin", "http://127.0.0.1").body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 403, "Origin が付いていれば断る (ブラウザから呼ばせない)");
+    let r = post(&url(port)).header("Authorization", &bearer).header("Host", format!("evil.example:{port}")).body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 403, "ループバックでない Host (DNS rebinding)");
+    let big = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"pad":"{}"}}}}"#, "x".repeat(super::server::MAX_BODY + 1));
+    let r = post(&url(port)).header("Authorization", &bearer).body(big).send().await.unwrap();
+    assert_eq!(r.status(), 413, "本文が大きすぎる");
+    let r = post(&url(port)).header("Authorization", &bearer).body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 200, "鍵があり Host が 127.0.0.1 で Origin が無ければ通る");
+    let body = r.text().await.unwrap();
+    assert!(body.contains(r#""name":"pugillares""#) && body.contains("instructions"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn five_tools_and_only_create_note_writes() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["create_note", "list_archives", "list_notes", "read_archive", "read_note"]);
+    for t in &tools {
+        let read_only = t.annotations.as_ref().and_then(|a| a.read_only_hint);
+        assert_eq!(read_only, Some(t.name != "create_note"), "{}", t.name);
+    }
+    let create = tools.iter().find(|t| t.name == "create_note").unwrap();
+    let schema = serde_json::to_string(&create.input_schema).unwrap();
+    assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_note_adds_a_tab_and_leaves_the_users_notes_alone() {
+    let h = harness();
+    let mine = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    let mine = h.notes.store().update_content(system_now_ms(), &mine.id, "打っている途中".into()).unwrap();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let made = ok(&call(&c, "create_note", json!({ "content": "# 調べた結果\n本文", "duration": "7d" })).await);
+    assert_eq!(made["title"], "調べた結果");
+    let added = h.added.lock().unwrap().clone();
+    assert_eq!(added.len(), 1, "画面へ知らせる (note_added)");
+    assert_eq!(added[0].id, made["id"].as_str().unwrap());
+    assert_eq!(added[0].language, Language::Markdown, "言語の既定は markdown");
+    assert_eq!(added[0].duration_ms, 7 * 86_400_000);
+    assert_eq!(made["expires_at_ms"], added[0].created_at_ms + 7 * 86_400_000);
+
+    let list = ok(&call(&c, "list_notes", json!({})).await);
+    let ids: Vec<&str> = list["notes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [mine.id.as_str(), made["id"].as_str().unwrap()], "末尾に足す");
+    assert_eq!(list["notes"][0]["chars"], 7, "文字数 (バイトでない)");
+    assert!(list["notes"][0].get("content").is_none(), "一覧に本文は載せない");
+
+    let read = ok(&call(&c, "read_note", json!({ "id": mine.id })).await);
+    assert_eq!(read["content"], "打っている途中");
+    assert_eq!(h.notes.store().get(system_now_ms(), &mine.id).unwrap(), mine, "利用者のメモは変わらない");
+
+    let e = err(&call(&c, "create_note", json!({ "content": "  \n " })).await);
+    assert!(e.starts_with("invalid_argument: "), "{e}");
+    let e = err(&call(&c, "create_note", json!({ "content": "x".repeat(crate::note::CONTENT_LIMIT_BYTES + 1) })).await);
+    assert!(e.starts_with("invalid_argument: "), "{e}");
+    let e = err(&call(&c, "create_note", json!({ "content": "x", "duration": "2h" })).await);
+    assert!(e.contains("2h") || e.contains("variant"), "選択肢に無い保持期間は断る: {e}");
+    assert_eq!(h.added.lock().unwrap().len(), 1, "断ったときは知らせない");
+    let e = err(&call(&c, "read_note", json!({ "id": "00000000-0000-4000-8000-000000000000" })).await);
+    assert!(e.starts_with("not_found: ") && e.contains("list_notes"), "{e}");
+}
+
+fn put(dir: &Path, name: &str, body: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join(name), body).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn archives_are_read_only() {
+    let h = harness();
+    put(&h.archive_dir, "2026-12-01_0900_議事録.md", "議事録\n本文");
+    put(&h.archive_dir, "2026-12-02_0900_買い物.txt", "買い物\n牛乳");
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let all = ok(&call(&c, "list_archives", json!({})).await);
+    assert_eq!(all["archives"].as_array().unwrap().len(), 2);
+    assert!(all["archives"][0].get("preview").is_none(), "本文の頭は載せない");
+    let hit = ok(&call(&c, "list_archives", json!({ "query": "議事" })).await);
+    assert_eq!(hit["archives"].as_array().unwrap().len(), 1);
+    assert_eq!(hit["archives"][0]["name"], "2026-12-01_0900_議事録.md");
+
+    let body = ok(&call(&c, "read_archive", json!({ "name": "2026-12-01_0900_議事録.md" })).await);
+    assert_eq!(body["content"], "議事録\n本文");
+    assert_eq!(body["language"], "markdown");
+    assert!(h.archive_dir.join("2026-12-01_0900_議事録.md").exists(), "読んでもファイルは消えない");
+    assert!(h.notes.store().list(system_now_ms()).is_empty(), "メモにもならない");
+
+    for name in ["../notes/x.md", "a/b.md", ".hidden.md", "x.exe"] {
+        let e = err(&call(&c, "read_archive", json!({ "name": name })).await);
+        assert!(e.starts_with("invalid_argument: "), "{name}: {e}");
+    }
+    let e = err(&call(&c, "read_archive", json!({ "name": "無い.md" })).await);
+    assert!(e.starts_with("not_found: "), "{e}");
+}
+
+/// Claude Code が使うプロトコル 2026-07-28 (セッションを作らない) でも道具に届く
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stateless_protocol_reaches_the_tools() {
+    let h = harness();
+    let (server, token) = h.server().await;
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "0" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let r = post(&url(server.port()))
+        .header("Authorization", format!("Bearer {}", token.expose()))
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", "tools/call")
+        .header("Mcp-Name", "list_notes")
+        .body(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_notes", "arguments": {}, "_meta": meta } }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let inner: Value = serde_json::from_str(v["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(inner, json!({ "notes": [] }));
+}
+
+// --- McpHost (設定・鍵・開け閉め) ---
+
+fn host(h: &Harness, dir: &Path) -> (McpHost, Arc<Mutex<Vec<McpStatus>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let on_status: OnStatus = Arc::new(move |st: &McpStatus| s.lock().unwrap().push(st.clone()));
+    (McpHost::new(dir.to_path_buf(), h.notes.clone(), h.on_added(), on_status), seen)
+}
+
+fn settings(dir: &Path, body: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("mcp.json"), body).unwrap();
+}
+
+async fn status_of(port: u16, token: &str) -> u16 {
+    post(&url(port)).header("Authorization", format!("Bearer {token}")).body(INIT).send().await.map_or(0, |r| r.status().as_u16())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_listens_by_default_and_creates_the_token_once() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    // 既定のポート (39643) はこの機械で本物の pugillares が使っているかもしれないので、0 を設定に書いて試す
+    settings(dir.path(), r#"{ "enabled": true, "port": 0 }"#);
+    let (mut host, seen) = host(&h, dir.path());
+    let McpStatus::Listening { port } = host.apply().await else { panic!("待ち受ける: {:?}", host.status()) };
+    assert_eq!(seen.lock().unwrap().last(), Some(&McpStatus::Listening { port }), "状態を知らせる");
+    let token = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    assert_eq!(status_of(port, &token).await, 200);
+    let line = host.connect_line().unwrap();
+    assert!(line.contains(&token) && line.contains("--scope user"), "登録の 1 行に鍵が入る");
+    let McpStatus::Listening { port: again } = host.apply().await else { panic!() };
+    assert_eq!(std::fs::read_to_string(dir.path().join("mcp_token")).unwrap(), token, "開き直しても鍵は変えない");
+    assert_eq!(status_of(again, &token).await, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_off_closes_and_regenerating_rejects_the_old_token() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    // 決まったポートで開く: 作り直しは「閉じて、同じポートで開き直す」ので、閉じ終わるのを待たないと開けない (Lorelei spec 03 P2)
+    let fixed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    settings(dir.path(), &format!(r#"{{ "enabled": true, "port": {fixed} }}"#));
+    let (mut host, _) = host(&h, dir.path());
+    let McpStatus::Listening { port } = host.apply().await else { panic!("{:?}", host.status()) };
+    assert_eq!(port, fixed);
+    let old = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    // 開いたままの接続 (Claude Code のセッション) があっても閉じられる
+    let c = client(port, &Token::load_or_create(&dir.path().join("mcp_token")).unwrap()).await;
+
+    let st = host.regenerate_token().await.unwrap();
+    assert_eq!(st, McpStatus::Listening { port: fixed }, "同じポートで開き直せる");
+    let p2 = fixed;
+    drop(c);
+    let new = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    assert_ne!(new, old);
+    assert_eq!(status_of(p2, &old).await, 401, "前の鍵は効かない");
+    assert_eq!(status_of(p2, &new).await, 200);
+
+    assert_eq!(host.set_enabled(false).await.unwrap(), McpStatus::Off);
+    assert_eq!(status_of(p2, &new).await, 0, "切ると待ち受けない (つながらない)");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("mcp.json")).unwrap()).unwrap();
+    assert_eq!(written, json!({ "enabled": false, "port": fixed }), "切ったことを残す");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_port_in_use_is_reported_and_changing_the_port_recovers() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    settings(dir.path(), &format!(r#"{{ "enabled": true, "port": {busy_port} }}"#));
+    let (mut host, _) = host(&h, dir.path());
+    let McpStatus::Failed { port, message } = host.apply().await else { panic!("開けない: {:?}", host.status()) };
+    assert_eq!(port, busy_port);
+    assert!(message.contains(&busy_port.to_string()), "{message}");
+    assert!(!message.contains(&std::fs::read_to_string(dir.path().join("mcp_token")).unwrap()), "鍵を文に載せない");
+
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    assert_eq!(host.set_port(free).await.unwrap(), McpStatus::Listening { port: free });
+    assert!(host.set_port(80).await.is_err(), "1024 未満は断る");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn broken_settings_block_listening_and_are_not_overwritten() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), r#"{ "enabled": true, "port": "secret-ish" }"#);
+    let (mut host, _) = host(&h, dir.path());
+    let McpStatus::Failed { message, .. } = host.apply().await else { panic!("待ち受けない") };
+    assert!(!message.contains("secret-ish"), "中身を文に載せない: {message}");
+    assert!(host.set_enabled(false).await.is_err(), "読めない設定には書かない");
+    assert!(host.connect_line().is_err());
+    assert_eq!(std::fs::read_to_string(dir.path().join("mcp.json")).unwrap(), r#"{ "enabled": true, "port": "secret-ish" }"#);
+}

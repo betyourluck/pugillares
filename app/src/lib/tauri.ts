@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { ArchiveEntry, ArchiveResult, Language, Note, Saved } from './types';
+import type { ArchiveEntry, ArchiveResult, Language, McpStatus, Note, Saved } from './types';
 
 export const api = {
   listNotes: () => invoke<Note[]>('list_notes'),
@@ -23,11 +23,20 @@ export const api = {
   restoreArchive: (name: string, durationMs: number) => invoke<Note>('restore_archive', { name, durationMs }),
   /** アーカイブのフォルダを OS のファイルマネージャで開く。返すのはフォルダのパス */
   openArchiveFolder: () => invoke<string>('open_archive_folder'),
+  mcpStatus: () => invoke<McpStatus>('mcp_status'),
+  setMcpEnabled: (enabled: boolean) => invoke<McpStatus>('set_mcp_enabled', { enabled }),
+  setMcpPort: (port: number) => invoke<McpStatus>('set_mcp_port', { port }),
+  regenerateMcpToken: () => invoke<McpStatus>('regenerate_mcp_token'),
+  /** Claude Code に登録する 1 行 (鍵が入る)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
+  mcpConnectLine: () => invoke<string>('mcp_connect_line'),
   benchReady: () => invoke<void>('bench_ready'),
   /** 窓を出す。窓を隠したまま起動する形 (visible: false) のとき、画面ができてから呼ぶ。出ていれば何もしない */
   showWindow: () => getCurrentWindow().show(),
   onNotesExpired: (cb: (ids: string[]) => void): Promise<UnlistenFn> =>
     listen<{ ids: string[] }>('notes_expired', (e) => cb(e.payload.ids)),
+  /** MCP の create_note がメモを足した (spec 03 D1)。タブは足すが切り替えない */
+  onNoteAdded: (cb: (note: Note) => void): Promise<UnlistenFn> => listen<{ note: Note }>('note_added', (e) => cb(e.payload.note)),
+  onMcpStatus: (cb: (s: McpStatus) => void): Promise<UnlistenFn> => listen<McpStatus>('mcp_status', (e) => cb(e.payload)),
   /** 閉じる前に呼ぶ。preventDefault しないので、終わったら窓は閉じる (capabilities の window:allow-destroy が要る) */
   onCloseRequested: (cb: () => Promise<void>): Promise<UnlistenFn> => getCurrentWindow().onCloseRequested(cb),
 };
