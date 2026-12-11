@@ -383,4 +383,29 @@ describe('App', () => {
     expect(screen.queryByTitle('右へスクロール')).toBeNull();
   });
 
+
+  it('状態欄の MCP の左にマクロのキーを出し、Shift+F1 で記録中に変わる。Ctrl+Shift+F2 で回数を聞く窓を出す (spec 01 D23)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const content = container.querySelector('.cm-content') as HTMLElement;
+    const hint = () => screen.getByRole('status', { name: 'キーマクロ' });
+    // ふだんは開始と実行のキー。キーは四角 (kbd) で囲む
+    expect(hint().textContent).toBe('マクロ開始Shift+F1マクロ実行Shift+F2');
+    expect([...hint().querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Shift+F1', 'Shift+F2']);
+    fireEvent.keyDown(content, { key: 'F1', shiftKey: true });
+    // 記録中は終了のキーと赤い「記録中」
+    await waitFor(() => expect(hint().textContent).toBe('マクロ終了Shift+F1記録中'));
+    expect(hint().querySelector('.macro-rec')?.textContent).toBe('記録中');
+    fireEvent.keyDown(content, { key: 'Delete' });
+    fireEvent.keyDown(content, { key: 'F1', shiftKey: true });
+    await waitFor(() => expect(hint().textContent).toBe('マクロ開始Shift+F1マクロ実行Shift+F2'));
+    expect(screen.getByText('キー操作を記録しました（1 手）')).toBeTruthy();
+
+    fireEvent.keyDown(content, { key: 'F2', shiftKey: true, ctrlKey: true });
+    expect(await screen.findByRole('dialog', { name: 'キー操作のリピート再生' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: '回数' }), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: '再生' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'キー操作のリピート再生' })).toBeNull());
+    expect(screen.getByText('キー操作を 2 回再生しました')).toBeTruthy();
+  });
 });

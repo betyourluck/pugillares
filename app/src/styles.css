@@ -435,6 +435,16 @@ select {
   color: var(--danger-color);
 }
 
+.btn-primary {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* 全消去は確認の窓があるので、ふだんは他と同じ色。乗せたときだけ赤 (spec 01 D21) */
 .btn-clear:hover,
 .btn-clear:hover svg {
@@ -629,6 +639,44 @@ body.resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+/* キーマクロのキーの案内 (spec 01 D23)。キーは四角で囲む (アーカイブ一覧の案内と同じ形 — spec 02 D15) */
+.macro-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.macro-hint kbd + span {
+  margin-left: 6px;
+}
+
+.macro-hint kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.macro-rec {
+  color: var(--danger-color);
+  font-weight: 600;
+}
+
+/* 狭い窓では、ふだんの案内だけ隠す (記録中は隠さない) */
+@media (max-width: 760px) {
+  .macro-hint:not(.recording) {
+    display: none;
+  }
 }
 
 /* --- 確認の窓 --- */
@@ -1118,4 +1166,29 @@ body.resizing {
 /* 状態欄の失敗の知らせ (spec 01 D17) */
 .message.error {
   color: var(--danger-color);
+}
+
+/* --- キー操作のリピート再生 (spec 01 D23) --- */
+.macro-repeat-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+
+.macro-repeat-field input {
+  width: 90px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-main);
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.macro-repeat-note {
+  width: 100%;
+  color: var(--text-dim);
+  font-size: 12px;
 }

@@ -31,6 +31,7 @@ import { tags } from '@lezer/highlight';
 import type { Language, Note, Saved } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { boxSelection } from './box';
+import { KeyMacro, type MacroInfo } from './macro';
 import { loadLanguage } from './languages';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
 
@@ -57,6 +58,12 @@ export interface HostCallbacks {
   onStats(stats: Stats): void;
   /** Ctrl+ホイール。+1 で大きく、-1 で小さく */
   onZoom(step: 1 | -1): void;
+  /** キーマクロの記録の状態が変わった (spec 01 D23) */
+  onMacro(info: MacroInfo): void;
+  /** 状態欄に出す知らせ (キーマクロから) */
+  onMessage(text: string, error: boolean): void;
+  /** Ctrl+Shift+F2: 繰り返しの回数を聞く */
+  onMacroRepeat(): void;
 }
 
 export type SaveFn = (id: string, content: string) => Promise<Saved>;
@@ -129,6 +136,7 @@ export class EditorHost {
   private readonly fontC = new Compartment();
   private readonly rulerC = new Compartment();
   private readonly langC = new Compartment();
+  private readonly macro: KeyMacro;
 
   constructor(
     private readonly parent: HTMLElement,
@@ -137,6 +145,11 @@ export class EditorHost {
     private readonly save: SaveFn,
   ) {
     this.settings = { ...settings };
+    this.macro = new KeyMacro({
+      onChange: (info) => cb.onMacro(info),
+      onMessage: (text, error) => cb.onMessage(text, error),
+      onRepeatRequest: () => cb.onMacroRepeat(),
+    });
     this.view = new EditorView({ parent, state: this.createState('') });
     parent.addEventListener('wheel', this.onWheel, { passive: false });
   }
@@ -151,6 +164,12 @@ export class EditorHost {
 
   focus(): void {
     this.view.focus();
+  }
+
+  /** キーマクロを times 回再生する (spec 01 D23)。Ctrl+Shift+F2 で回数を聞いた後に呼ぶ */
+  playMacro(times: number): boolean {
+    this.view.focus();
+    return this.macro.play(this.view, times);
   }
 
   get active(): string | null {
@@ -286,6 +305,8 @@ export class EditorHost {
         // 矩形選択は秀丸に合わせた自前の BOX 選択 (spec 01 D22)。Alt を押すと十字の形 (Alt＋ドラッグの合図)
         boxSelection(),
         crosshairCursor(),
+        // 秀丸のキーマクロ (spec 01 D23)。記録は host が 1 つ持ち、タブをまたぐ
+        this.macro.extension(),
         highlightActiveLine(),
         highlightSelectionMatches(),
         // 補完 (@codemirror/autocomplete) は入れない — IME の確定で補完が走る罠 (Kataribe #102)

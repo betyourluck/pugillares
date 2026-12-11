@@ -17,6 +17,7 @@ import {
   type Note,
 } from './lib/types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { MacroRepeat } from './ui/MacroRepeat';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
@@ -51,6 +52,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** 状態欄の知らせ。error は赤い字 (spec 01 D17) */
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  /** キーマクロ (spec 01 D23): 記録中か・回数を聞く窓を出しているか */
+  const [macroRecording, setMacroRecording] = useState(false);
+  const [askRepeat, setAskRepeat] = useState(false);
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
   const [showArchives, setShowArchives] = useState(false);
@@ -310,6 +314,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onStats: setStats,
         onZoom: (step) =>
           setPrefs((p) => ({ ...p, fontSize: zoomStep(p.fontSize, step) })),
+        onMacro: (info) => setMacroRecording(info.recording),
+        onMessage: (text, error) => (error ? fail(text) : say(text)),
+        onMacroRepeat: () => setAskRepeat(true),
       },
       (id, content) => api.updateNoteContent(id, content),
     );
@@ -582,6 +589,23 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           {languageLabel && <span>{languageLabel}</span>}
         </span>
         <span className="spacer" />
+        {/* キーマクロのキーの案内 (spec 01 D23)。記録中は終了のキーと赤い「記録中」 */}
+        <span className={`macro-hint${macroRecording ? ' recording' : ''}`} role="status" aria-label="キーマクロ">
+          {macroRecording ? (
+            <>
+              <span>マクロ終了</span>
+              <kbd>Shift+F1</kbd>
+              <span className="macro-rec">記録中</span>
+            </>
+          ) : (
+            <>
+              <span>マクロ開始</span>
+              <kbd>Shift+F1</kbd>
+              <span>マクロ実行</span>
+              <kbd>Shift+F2</kbd>
+            </>
+          )}
+        </span>
         {mcp && (
           <button className={`mcp-badge ${mcp.state}`} onClick={() => setShowMcp(true)} title={mcpTitle(mcp)}>
             ● MCP
@@ -598,6 +622,18 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <Suspense fallback={null}>
           <ArchiveList onRestore={restoreFromList} onClose={() => setShowArchives(false)} />
         </Suspense>
+      )}
+      {askRepeat && (
+        <MacroRepeat
+          onPlay={(times) => {
+            setAskRepeat(false);
+            if (hostRef.current?.playMacro(times)) say(`キー操作を ${times} 回再生しました`);
+          }}
+          onCancel={() => {
+            setAskRepeat(false);
+            hostRef.current?.focus();
+          }}
+        />
       )}
       {confirmClear && (
         <ConfirmDialog
