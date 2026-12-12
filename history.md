@@ -182,3 +182,5 @@
   CodeMirror の欄と吹き出しの z-index を窓より下に下げる形に替えた（failures #13。どちらもテストを先に赤にした）。Rust 55 本（全消去のテストを外した）・画面 85 本。
 - 2026-12-13 利用者がタブのメニュー（spec 01 D26）を実機で確かめた: 「実機で確認して大丈夫でした」。メニューがルーラーの前に出ている絵を添えて。
 - 2026-12-13 区切り: 台帳を整えて sleep（Resume Key PUGI-TABMENU-D26-20261213）。この区切りで着地したのは D21〜D26 と spec 02 D15、failures #11〜#13。残りは D25 のトレイ・✕ でしまう・サインインで起動の実機の確認と、次の Mac の確認（spec 01 D5）。
+- 2026-12-13 tailnet から MCP の口へ（spec 03 D6・data_contract v14）: 利用者が別の端末（tailnet の VM）から `tailscale serve` 経由で叩くと、鍵なしは 401・鍵ありは 403 `Host header is not allowed`（tailscale serve は Host を MagicDNS 名のまま渡す）。bind は変えず、`mcp.json` に `allowedHosts`（名前と任意の `:ポート` だけ・ワイルドカードなし・空なら書かない）を足した。公開リポジトリなので名前はソースに書かない。テストを先に赤にして作った（2 本。形の違う値の 1 本は実装の前は「知らない欄」で緑だったので、検査を常に真にする細工で赤を確かめた）。Rust 57 本・clippy 0。同じ作業で、口のポートを開けていたファイアウォールの受信規則 `pugillares`（TCP 39643・相手の制限なし）を消した（利用者が管理者の PowerShell で）。
+- 2026-12-13 tailnet からの接続を実機で確かめた: 利用者「つながったようだ」（tailnet の VM から `tailscale serve` の MagicDNS 名へ、鍵つきで。spec 03 D6）。

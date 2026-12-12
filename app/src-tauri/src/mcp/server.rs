@@ -1,7 +1,8 @@
 //! 口 (data_contract McpServer)。`127.0.0.1:<port>` で待ち受け、`/mcp` の要求を守りに通してから rmcp に渡す。
 //!
 //! 守りの順はパス (404) → 鍵 (401) → Host (403) → Origin (403) → 本文の大きさ (413)。パスと鍵はここで見て、残りは rmcp の
-//! `StreamableHttpServerConfig` (allowed_hosts の既定・enforce_origin_validation・max_request_body_bytes) が見る (NIK の server.rs と同じ作り)。
+//! `StreamableHttpServerConfig` (allowed_hosts の既定 + 設定の allowedHosts・enforce_origin_validation・max_request_body_bytes) が見る
+//! (NIK の server.rs と同じ作り。allowedHosts は spec 03 D6)。
 
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
@@ -41,12 +42,22 @@ pub struct McpServer {
 }
 
 impl McpServer {
-    /// 口を開く。開けなければ利用者に見せる文を返す (鍵は載せない)。0 を頼むと OS が選ぶ (テスト)
-    pub async fn start(port: u16, token: Token, notes: Arc<Notes>, on_added: OnAdded) -> Result<McpServer, String> {
+    /// 口を開く。開けなければ利用者に見せる文を返す (鍵は載せない)。0 を頼むと OS が選ぶ (テスト)。
+    /// `extra_hosts` は Host の検査に足す名前 (spec 03 D6)。bind は変えない — 127.0.0.1 だけ
+    pub async fn start(
+        port: u16,
+        token: Token,
+        extra_hosts: &[String],
+        notes: Arc<Notes>,
+        on_added: OnAdded,
+    ) -> Result<McpServer, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| bind_error(port, &e))?;
         let port = listener.local_addr().map_err(|e| bind_error(port, &e))?.port();
         let cancel = CancellationToken::new();
-        let config = StreamableHttpServerConfig::default()
+        let base = StreamableHttpServerConfig::default();
+        let hosts: Vec<String> = base.allowed_hosts.iter().chain(extra_hosts).cloned().collect();
+        let config = base
+            .with_allowed_hosts(hosts)
             .with_json_response(true)
             .enforce_origin_validation()
             .with_max_request_body_bytes(MAX_BODY)

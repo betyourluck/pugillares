@@ -44,7 +44,7 @@ impl Harness {
 
     async fn server(&self) -> (McpServer, Token) {
         let token = Token::generate().unwrap();
-        let server = McpServer::start(0, token.clone(), self.notes.clone(), self.on_added()).await.expect("口が開く");
+        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.on_added()).await.expect("口が開く");
         (server, token)
     }
 }
@@ -324,6 +324,43 @@ async fn broken_settings_block_listening_and_are_not_overwritten() {
     assert!(host.set_enabled(false).await.is_err(), "読めない設定には書かない");
     assert!(host.connect_line().is_err());
     assert_eq!(std::fs::read_to_string(dir.path().join("mcp.json")).unwrap(), r#"{ "enabled": true, "port": "secret-ish" }"#);
+}
+
+/// spec 03 D6: mcp.json の allowedHosts に書いた名前は Host の検査を通る (tailscale serve は Host を MagicDNS 名のまま、ポート無しで渡す)。
+/// 足していない名前は今までどおり 403、127.0.0.1 も今までどおり通る。設定を書き戻しても欄は消えない
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn allowed_hosts_in_settings_pass_the_host_check() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), r#"{ "enabled": true, "port": 0, "allowedHosts": ["box.tail0000.ts.net"] }"#);
+    let (mut host, _) = host(&h, dir.path());
+    let McpStatus::Listening { port } = host.apply().await else { panic!("待ち受ける: {:?}", host.status()) };
+    let token = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    let bearer = format!("Bearer {token}");
+    let r = post(&url(port)).header("Authorization", &bearer).header("Host", "box.tail0000.ts.net").body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 200, "足した名前は通る");
+    let r = post(&url(port)).header("Authorization", &bearer).header("Host", "other.tail0000.ts.net").body(INIT).send().await.unwrap();
+    assert_eq!(r.status(), 403, "足していない名前は今までどおり断る");
+    assert_eq!(status_of(port, &token).await, 200, "127.0.0.1 は今までどおり通る");
+
+    assert!(matches!(host.set_enabled(true).await.unwrap(), McpStatus::Listening { .. }));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("mcp.json")).unwrap()).unwrap();
+    assert_eq!(written["allowedHosts"], json!(["box.tail0000.ts.net"]), "書き戻しで消さない");
+}
+
+/// spec 03 D6: 名前でない値 (空・空白・ワイルドカード・スキーム・パス) は形が違う扱い。待ち受けず、上書きもしない
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_allowed_hosts_block_listening_and_are_not_overwritten() {
+    let h = harness();
+    for bad in [r#""""#, r#""a b.ts.net""#, r#""*.ts.net""#, r#""https://box.ts.net""#, r#""box.ts.net/mcp""#, r#""box.ts.net:http""#] {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(r#"{{ "enabled": true, "port": 0, "allowedHosts": [{bad}] }}"#);
+        settings(dir.path(), &text);
+        let (mut host, _) = host(&h, dir.path());
+        assert!(matches!(host.apply().await, McpStatus::Failed { .. }), "待ち受けない: {bad}");
+        assert!(host.set_enabled(false).await.is_err(), "読めない設定には書かない: {bad}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("mcp.json")).unwrap(), text);
+    }
 }
 
 // --- フォーム (spec 04) ---

@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 13
-  updated: 2026-12-12
+  version: 14
+  updated: 2026-12-13
   changes:
+    - "v14 (2026-12-13, spec 03 D6): McpSettings に allowedHosts (Host の検査に足す名前・既定は空) を足した。McpServer.guard の Host の行を改めた。bind は 127.0.0.1 のまま"
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
     - "v1 (2026-12-10, spec 01 rev1 — D2): RetentionPolicy.basis を created に固定し、Note.updated_at を外した (保持期間の起点に使わなくなったため)"
     - "v2 (2026-12-10, spec 01 D7): エディタ部品が CodeMirror 6 に決まったので Note.language の注記を改めた。型は変えない"
@@ -193,7 +194,7 @@ McpServer:
   port: { default: 39643, doc: "Fuseforks 39641・Lorelei 39642 の隣。使われていて開けなくても pugillares は普通に起動し、McpStatus.failed を見せる。別のポートを自分で選ばない (登録した URL が無効になる)。使用中と Windows の予約範囲 (PermissionDenied) は別の文" }
   start: "setup で非同期に開く (窓を出す道筋を待たせない — spec 03 D5)"
   stack: "rmcp 3.6 (server・macros・transport-streamable-http-server) を hyper 1 の http1 に載せる。axum は足さない"
-  guard: "パス 404 → 鍵 401 → Host 403 (rmcp の既定 — loopback だけ) → Origin 403 (付いていれば断る — CLI のクライアントは付けない) → 本文の大きさ 413 (4 MiB)"
+  guard: "パス 404 → 鍵 401 → Host 403 (rmcp の既定の loopback 3 つ + McpSettings.allowedHosts — spec 03 D6) → Origin 403 (付いていれば断る — CLI のクライアントは付けない) → 本文の大きさ 413 (4 MiB)"
   token:
     file: "{app_data_dir}/mcp_token — 32 バイトの乱数を base64url (43 字)。無い・形が違えば作り直す (前の鍵は効かなくなる)"
     never: "ログ・エラーの文・イベント・McpStatus に載せない。画面にも出さない (mcp_connect_line でコピーするだけ)"
@@ -202,7 +203,8 @@ McpServer:
 
 McpSettings:
   status: accepted   # spec 03 D3
-  file: "{app_data_dir}/mcp.json — { enabled: boolean (既定 true), port: integer (既定 39643) }"
+  file: "{app_data_dir}/mcp.json — { enabled: boolean (既定 true), port: integer (既定 39643), allowedHosts?: string[] (既定は空。空なら書かない) }"
+  allowed_hosts: "Host の検査に足す名前 (spec 03 D6。例: tailscale serve が中継するときの MagicDNS 名)。rmcp の既定の loopback 3 つ (localhost・127.0.0.1・::1) に付け足すだけで、bind は変えない。1 つずつ 英数字・ハイフン・ドットの名前、後ろに :ポート を付けてもよい (付けなければポートを問わない)。空・空白・ワイルドカード・スキーム・パスを含む値は形が違う扱い (待ち受けない・上書きしない)。画面には出さず、手で書いてから開き直す (ポートの切り替えか再起動)。公開リポジトリなので名前をソースに書かない"
   broken: "読めない・形が違うときは待ち受けず (McpStatus.failed)、上書きもしない (手で直した値を消さない — Fuseforks #70)"
 
 McpStatus:

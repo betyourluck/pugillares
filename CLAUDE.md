@@ -26,6 +26,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - メモは Rust 側（`app_data_dir/notes/` に 1 メモ 1 ファイル）。期限切れを決めるのは Rust だけ。identifier は
   `dev.pugillares.app` で変えない（spec 01 D13、形は data_contract の NoteStore）。
 - MCP は GUI のプロセスの中の Streamable HTTP（`127.0.0.1:39643/mcp`、鍵・Host・Origin を確かめる — spec 03 D2）。
+  tailnet から使うときは `tailscale serve` で中継し、`mcp.json` の `allowedHosts` に MagicDNS 名を書く（D6。bind は変えない）。
   AI は読むことと新しいタブに書くことだけ（D1）。形は data_contract の `McpServer`・`McpTools`。
 
 ## 掟

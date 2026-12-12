@@ -82,6 +82,21 @@ Fuseforks 39641・Lorelei 39642 と並べて使えるように。設定で切れ
 - 待ち受けは窓を出した後に始め、起動の道筋（入力できるまで）には載せない。足した後に、足す前の版と交互に測る（failures #5）。
 - 実行ファイルは大きくなる（rmcp・hyper のサーバ部分）。測った値は「P1・P2 の結果」。
 
+### D6 Host の検査に足す名前を設定で持つ（2026-12-13 利用者裁定「その形で直して」）
+
+- 起点: 利用者が別の端末（tailnet の VM）から `tailscale serve` 経由で口を叩きたい。`tailscale serve --bg http://127.0.0.1:39643` で
+  tailnet 限定の HTTPS を立てると、認証なしの `initialize` は 401（鍵の検査）、**鍵を付けると 403 `Host header is not allowed`** だった
+  （VM の側で確かめた）。`tailscale serve` は Host を MagicDNS 名（`<端末>.<tailnet>.ts.net`）のまま渡すため
+- 決定: `mcp.json` に `allowedHosts`（文字列の列・既定は空）を足し、rmcp の既定の loopback 3 つに付け足す。**bind は 127.0.0.1 のまま**
+  （LAN には開かない）、鍵と Origin の検査も変えない。値は名前（英数字・ハイフン・ドット）と任意の `:ポート` だけを受け、ワイルドカードは受けない
+  （`*.ts.net` を許すと tailnet の外の名前まで通る形を作りうる）。空なら書き戻さない（使わない人の `mcp.json` の形を変えない）
+- 名前をソースに書かない: このリポジトリは公開で、MagicDNS 名には tailnet 名と端末名が入る。設定は `{app_data_dir}` にだけある
+- 画面は作らない（手で書き、ポートの切り替えか再起動で効く）。使う人が出てから考える
+- 実機: 2026-12-13 に tailnet の VM から MagicDNS 名（`tailscale serve` 経由・鍵つき）でつながった（利用者が確かめた）
+- 代わりに負うもの: この版より前の pugillares は `allowedHosts` を書いた `mcp.json` を「形が違う」として読まず、待ち受けない（`deny_unknown_fields`）
+- 採らなかった案: (a) Host を書き換える中継（Caddy の `header_up Host`）を間に挟む — コードは変えずに済むが、常駐するものが 1 つ増える
+  (b) Host の検査を外す（`disable_allowed_hosts`）— DNS rebinding の守りを捨てる
+
 ## Phase
 
 - **P0（省いた）**: 「GUI の中の Streamable HTTP に Claude Code からつながるか」は Lorelei P0 と NIK で確かめ済み。残る未知（起動時間と実行ファイルの大きさ）は P1 の後に測る。
@@ -131,5 +146,5 @@ Fuseforks 39641・Lorelei 39642 と並べて使えるように。設定で切れ
 
 ## スコープ外
 
-- LAN・遠隔からの接続、TLS
+- LAN・遠隔からの接続、TLS（tailnet からは D6 の `allowedHosts` と `tailscale serve` で届く。TLS は `tailscale serve` が持つ）
 - JSON Schema からのフォーム（spec 04）

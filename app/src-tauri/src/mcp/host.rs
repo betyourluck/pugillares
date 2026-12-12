@@ -15,26 +15,50 @@ use crate::store::write_atomic;
 const SETTINGS_FILE: &str = "mcp.json";
 const TOKEN_FILE: &str = "mcp_token";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct McpSettings {
     enabled: bool,
     port: u16,
+    /// Host の検査に足す名前 (spec 03 D6 — tailscale serve が中継するときの MagicDNS 名など)。rmcp の既定の loopback 3 つに付け足す。
+    /// 空なら書かない (使わない人の mcp.json の形を変えない)。名前はソースに書かず、利用者が手で書く
+    #[serde(default, rename = "allowedHosts", skip_serializing_if = "Vec::is_empty")]
+    allowed_hosts: Vec<String>,
 }
 
 impl Default for McpSettings {
     fn default() -> Self {
-        Self { enabled: true, port: DEFAULT_PORT }
+        Self { enabled: true, port: DEFAULT_PORT, allowed_hosts: Vec::new() }
     }
 }
 
 /// 設定を読む。無ければ既定 (書かない)。読めない・形が違えば中身を載せない文で断る (Fuseforks #70 — 上書きしない)
 fn load_settings(path: &Path) -> Result<McpSettings, String> {
+    let malformed = || format!("MCP の設定 ({}) の形が違うので待ち受けません。直すか消してください", path.display());
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| format!("MCP の設定 ({}) の形が違うので待ち受けません。直すか消してください", path.display())),
+        Ok(bytes) => {
+            let s: McpSettings = serde_json::from_slice(&bytes).map_err(|_| malformed())?;
+            if s.allowed_hosts.iter().all(|h| is_host_name(h)) { Ok(s) } else { Err(malformed()) }
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(McpSettings::default()),
         Err(e) => Err(format!("MCP の設定 ({}) を読めないので待ち受けません: {e}", path.display())),
     }
+}
+
+/// allowedHosts の 1 つ (spec 03 D6)。名前 (英数字・ハイフン・ドット) と、任意の `:ポート` だけを受ける。
+/// 閉じた許容 — 空・空白・ワイルドカード・スキーム・パスはどれも名前の文字に無いので落ちる
+fn is_host_name(value: &str) -> bool {
+    let (name, port) = match value.rsplit_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (value, None),
+    };
+    let name_ok = !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with(['.', '-'])
+        && !name.ends_with(['.', '-'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0));
+    name_ok && port_ok
 }
 
 pub struct McpHost {
@@ -74,7 +98,7 @@ impl McpHost {
             Ok(s) if !s.enabled => McpStatus::Off,
             Ok(s) => match Token::load_or_create(&self.token_path()) {
                 Err(e) => McpStatus::Failed { port: s.port, message: e.message },
-                Ok(token) => match McpServer::start(s.port, token, self.notes.clone(), self.on_added.clone()).await {
+                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.on_added.clone()).await {
                     Ok(server) => {
                         let port = server.port();
                         self.server = Some(server);
