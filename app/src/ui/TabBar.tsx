@@ -3,11 +3,18 @@
 // タブ列はタイトルバーを兼ねる (spec 01 D19): 空いた所 (data-tauri-drag-region) で窓を動かし、ダブルクリックで最大化。
 // Tauri は押した要素そのものに属性があるときだけ動かすので、タブとボタンには付けない
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
+// タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, Plus, Search, Settings, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
+import { TabMenu, type TabAction } from './TabMenu';
+
+/** 長押しでメニューを出すまで */
+const LONG_PRESS_MS = 500;
+/** これより動いたら長押しにしない (px) */
+const LONG_PRESS_SLOP = 6;
 
 interface Props {
   notes: Note[];
@@ -25,6 +32,12 @@ interface Props {
   /** 設定画面が出ているか (⚙ の押された状態 — spec 01 D25) */
   settingsOn: boolean;
   onToggleSettings(): void;
+  /** タブのメニューの項目 (spec 01 D26)。id は押したタブ */
+  onTabAction(action: TabAction, id: string): void;
+  /** Ctrl+Shift+T で戻すものがあるか */
+  canReopen: boolean;
+  /** メニューが出ているか。App は Esc を先に取らないために使う */
+  onMenuOpenChange(open: boolean): void;
 }
 
 /** タブの説明。フォーム (spec 04) は今の状態を添える */
@@ -36,7 +49,23 @@ function tabTitle(n: Note, fresh: boolean): string {
   return fresh ? `${n.title}（AI が作ったメモ）` : n.title;
 }
 
-export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNew, previewOn, onTogglePreview, onSearch, settingsOn, onToggleSettings }: Props) {
+export function TabBar({
+  notes,
+  activeId,
+  fresh,
+  onSelect,
+  onClose,
+  onMove,
+  onNew,
+  previewOn,
+  onTogglePreview,
+  onSearch,
+  settingsOn,
+  onToggleSettings,
+  onTabAction,
+  canReopen,
+  onMenuOpenChange,
+}: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   /** タブがあふれているか。あふれたときだけ送りボタンを出す (spec 01 D21) */
   const [overflow, setOverflow] = useState(false);
@@ -44,6 +73,23 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
   const [canRight, setCanRight] = useState(false);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  /** 長押しでメニューを出した後の離した click で、タブを切り替えない */
+  const suppressClick = useRef(false);
+
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  const dismissMenu = useCallback(() => setMenu(null), []);
+  const menuOpen = menu !== null;
+  useEffect(() => onMenuOpenChange(menuOpen), [menuOpen, onMenuOpenChange]);
+  useEffect(() => () => cancelPress(), []);
+  // メニューの相手のタブが消えたら (期限切れ・AI の操作でなく Rust の掃除) メニューも消す
+  useEffect(() => {
+    if (menu && !notes.some((n) => n.id === menu.id)) setMenu(null);
+  }, [menu, notes]);
 
   const updateButtons = useCallback(() => {
     const el = listRef.current;
@@ -97,7 +143,41 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
               dropAt === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? 'drop-after' : 'drop-before') : '',
             ].join(' ')}
             draggable
-            onClick={() => onSelect(n.id)}
+            onClick={() => {
+              if (suppressClick.current) {
+                suppressClick.current = false;
+                return;
+              }
+              onSelect(n.id);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              cancelPress();
+              setMenu({ id: n.id, x: e.clientX, y: e.clientY });
+            }}
+            onPointerDown={(e) => {
+              suppressClick.current = false;
+              cancelPress();
+              if (e.button !== 0) return;
+              const x = e.clientX;
+              const y = e.clientY;
+              press.current = {
+                x,
+                y,
+                timer: window.setTimeout(() => {
+                  press.current = null;
+                  suppressClick.current = true;
+                  setMenu({ id: n.id, x, y });
+                }, LONG_PRESS_MS),
+              };
+            }}
+            onPointerMove={(e) => {
+              const p = press.current;
+              if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_SLOP) cancelPress();
+            }}
+            onPointerUp={cancelPress}
+            onPointerCancel={cancelPress}
+            onPointerLeave={cancelPress}
             onMouseDown={(e) => {
               if (e.button === 1) {
                 e.preventDefault();
@@ -105,6 +185,7 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
               }
             }}
             onDragStart={(e) => {
+              cancelPress();
               setDragFrom(i);
               e.dataTransfer.setData('text/plain', n.id);
               e.dataTransfer.effectAllowed = 'move';
@@ -180,6 +261,25 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
         </button>
       </div>
       <WindowControls platform={platform} />
+      {menu && (
+        <TabMenu
+          x={menu.x}
+          y={menu.y}
+          disabled={menuDisabled(notes, menu.id, canReopen)}
+          onAction={(action) => onTabAction(action, menu.id)}
+          onDismiss={dismissMenu}
+        />
+      )}
     </div>
   );
+}
+
+/** 効かないメニューの項目: タブが 1 枚なら「他のタブを閉じる」、一番右なら「右側を閉じる」、戻すものが無ければ「開き直す」 */
+function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): ReadonlySet<TabAction> {
+  const off = new Set<TabAction>();
+  const i = notes.findIndex((n) => n.id === id);
+  if (notes.length <= 1) off.add('closeOthers');
+  if (i === notes.length - 1) off.add('closeRight');
+  if (!canReopen) off.add('reopen');
+  return off;
 }

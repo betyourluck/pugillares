@@ -38,7 +38,6 @@ const { api } = vi.hoisted(() => ({
     deleteNote: vi.fn(),
     restoreNote: vi.fn(),
     reorderNotes: vi.fn(),
-    deleteAllNotes: vi.fn(),
     archiveNote: vi.fn(),
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
@@ -586,5 +585,159 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: '再生' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'キー操作のリピート再生' })).toBeNull());
     expect(screen.getByText('キー操作を 2 回再生しました')).toBeTruthy();
+  });
+
+  describe('タブのメニュー (spec 01 D26)', () => {
+    const third: Note = { ...note, id: '4f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '三つ目', content: '三つ目', order: 2 };
+    const tabNamed = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });
+    const tabNames = () => screen.getAllByRole('tab').map((t) => t.querySelector('.tab-title')?.textContent);
+    const menu = () => screen.getByRole('menu', { name: 'タブのメニュー' });
+    const item = (name: string) => within(menu()).getByRole('menuitem', { name }) as HTMLButtonElement;
+
+    beforeEach(() => {
+      api.listNotes.mockResolvedValue([note, other, third]);
+      api.deleteNote.mockImplementation(async (id: string) => {
+        calls.push(`delete:${id}`);
+      });
+      api.restoreNote.mockImplementation(async (n: Note) => {
+        calls.push(`restoreNote:${n.id}`);
+        return n;
+      });
+    });
+
+    it('全消去のボタンは無い', async () => {
+      start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      expect(screen.queryByRole('button', { name: /すべてのメモを消す|全消去/ })).toBeNull();
+      expect(screen.queryByText('全消去')).toBeNull();
+    });
+
+    it('右クリックで「閉じる・他のタブを閉じる・右側を閉じる・すべて閉じる・アーカイブにしまう・閉じたタブを開き直す」。効かないものは灰色。Esc と外を押すと消える', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.contextMenu(tabNamed('三つ目'), { clientX: 40, clientY: 12 });
+      expect(within(menu()).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label'))).toEqual([
+        '閉じる',
+        '他のタブを閉じる',
+        '右側を閉じる',
+        'すべて閉じる',
+        'アーカイブにしまう',
+        '閉じたタブを開き直す',
+      ]);
+      // 一番右のタブ・まだ何も閉じていない
+      expect(item('右側を閉じる').disabled).toBe(true);
+      expect(item('閉じたタブを開き直す').disabled).toBe(true);
+      expect(item('他のタブを閉じる').disabled).toBe(false);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+      fireEvent.contextMenu(tabNamed('見出し'), { clientX: 10, clientY: 12 });
+      expect(item('右側を閉じる').disabled).toBe(false);
+      fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(api.deleteNote).not.toHaveBeenCalled();
+    });
+
+    it('設定画面の上でメニューを Esc で消しても、設定画面は閉じない', async () => {
+      start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      fireEvent.click(screen.getByRole('button', { name: '設定' }));
+      await screen.findByRole('region', { name: '設定' });
+      fireEvent.contextMenu(tabNamed('別のメモ'));
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(screen.getByRole('region', { name: '設定' })).toBeTruthy();
+    });
+
+    it('「他のタブを閉じる」は確認なしで閉じ、Ctrl+Shift+T 1 回で全部を元の位置に戻し、閉じる前のタブを開く', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+
+      fireEvent.contextMenu(tabNamed('別のメモ'));
+      fireEvent.click(item('他のタブを閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['別のメモ']));
+      expect(calls.filter((c) => c.startsWith('delete:')).sort()).toEqual([`delete:${note.id}`, `delete:${third.id}`].sort());
+      expect(tabNamed('別のメモ').getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByText('2 枚閉じました（Ctrl+Shift+T で戻す）')).toBeTruthy();
+      expect(screen.queryByRole('menu')).toBeNull();
+
+      fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(tabNames()).toEqual(['見出し', '別のメモ', '三つ目']));
+      expect(calls.filter((c) => c.startsWith('restoreNote:'))).toEqual([`restoreNote:${note.id}`, `restoreNote:${third.id}`]);
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('「右側を閉じる」は押したタブより右だけ。開いていたタブが閉じたら押したタブを開く', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.click(tabNamed('三つ目'));
+      fireEvent.contextMenu(tabNamed('見出し'));
+      fireEvent.click(item('右側を閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['見出し']));
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('「閉じる」は押したタブを閉じ、開いているタブは変えない。「すべて閉じる」の後は空のメモが 1 枚でき、メニューの「開き直す」で戻る', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.contextMenu(tabNamed('三つ目'));
+      fireEvent.click(item('閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['見出し', '別のメモ']));
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+
+      fireEvent.contextMenu(tabNamed('見出し'));
+      fireEvent.click(item('すべて閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['無題のメモ']));
+      expect(api.createNote).toHaveBeenCalledTimes(1);
+
+      fireEvent.contextMenu(tabNamed('無題のメモ'));
+      expect(item('閉じたタブを開き直す').disabled).toBe(false);
+      fireEvent.click(item('閉じたタブを開き直す'));
+      await waitFor(() => expect(tabNames()).toEqual(['見出し', '別のメモ', '無題のメモ']));
+    });
+
+    it('戻すときに保持期間を過ぎていたものは戻さず、そう知らせる', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      api.restoreNote.mockImplementation(async (n: Note) => {
+        if (n.id === third.id) throw { code: 'expired', message: '期限切れ' };
+        return n;
+      });
+      fireEvent.contextMenu(tabNamed('見出し'));
+      fireEvent.click(item('右側を閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['見出し']));
+      fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(tabNames()).toEqual(['見出し', '別のメモ']));
+      expect(screen.getByText('1 枚は保持期間を過ぎていたので戻せません')).toBeTruthy();
+    });
+
+    it('「アーカイブにしまう」は押したタブをしまう (開いているタブでなくてよい)', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.contextMenu(tabNamed('別のメモ'));
+      fireEvent.click(item('アーカイブにしまう'));
+      await waitFor(() => expect(calls).toContain(`archive:${other.id}`));
+      await waitFor(() => expect(tabNames()).toEqual(['見出し', '三つ目']));
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('長押し (約 0.5 秒) でもメニューが出て、離してもタブは切り替わらない。動かしたら出さない', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      const t = tabNamed('三つ目');
+      fireEvent.pointerDown(t, { button: 0, clientX: 50, clientY: 10 });
+      fireEvent.pointerMove(t, { clientX: 70, clientY: 10 });
+      await new Promise((r) => setTimeout(r, 700));
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.pointerUp(t);
+
+      fireEvent.pointerDown(t, { button: 0, clientX: 50, clientY: 10 });
+      await waitFor(() => expect(screen.getByRole('menu', { name: 'タブのメニュー' })).toBeTruthy(), { timeout: 1500 });
+      fireEvent.pointerUp(t);
+      fireEvent.click(t);
+      expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+      expect(item('右側を閉じる').disabled).toBe(true);
+    });
   });
 });

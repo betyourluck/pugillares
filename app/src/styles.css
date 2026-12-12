@@ -445,12 +445,6 @@ select {
   cursor: default;
 }
 
-/* 全消去は確認の窓があるので、ふだんは他と同じ色。乗せたときだけ赤 (spec 01 D21) */
-.btn-clear:hover,
-.btn-clear:hover svg {
-  color: var(--danger-color);
-}
-
 .toolbar-sep {
   width: 1px;
   height: 20px;
@@ -522,6 +516,17 @@ select {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+/* CodeMirror の上の欄 (ルーラー・検索) は既定で z-index 300、吹き出しは 500。そのままだとアーカイブ一覧の窓 (10) や
+   タブのメニュー (20) より前に出る。本文の送り (.cm-scroller は 0) より上・窓より下に下げる。
+   .workspace を isolation で閉じ込める直し方は、起動を平均 +50 ms 遅くしたので取らない (failures #13) */
+.editor .cm-editor .cm-panels {
+  z-index: 2;
+}
+
+.editor .cm-editor .cm-tooltip {
+  z-index: 3;
 }
 
 .editor {
@@ -1391,4 +1396,56 @@ body.resizing {
   width: 100%;
   color: var(--text-dim);
   font-size: 12px;
+}
+
+/* タブのメニュー (spec 01 D26)。押した所に出す。窓 (.modal-backdrop) より上 */
+.tab-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+}
+
+.tab-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-color);
+}
+
+.tab-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tab-menu-item:hover:not(:disabled),
+.tab-menu-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.tab-menu-item:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.tab-menu-item kbd {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
 }

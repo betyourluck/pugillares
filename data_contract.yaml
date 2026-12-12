@@ -3,7 +3,7 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 12
+  version: 13
   updated: 2026-12-12
   changes:
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -13,6 +13,7 @@ meta:
     - "v4 (2026-12-10, spec 01 D11〜D13): 利用者が P1 設計 rev1 を採った。Note・Language・RetentionPolicy・NoteStore・commands・CommandError・events・BenchHook を accepted に。identifier を確定。UiPrefs は pugi.ruler だけ U7-a 待ち"
     - "v5 (2026-12-10, spec 01 D14): 桁のルーラーを残すと決まったので UiPrefs.pugi.ruler を確定した"
     - "v12 (2026-12-12, spec 01 D25): UiPrefs に書体・4 段の文字サイズ・保持期間と言語の一覧・新しいメモの既定の言語・閉じたときの動きを足し、pugi.font_size を pugi.font_level に替えた。commands に window_ready・autostart_status・set_autostart・quit_app、events に tray_new_note・quit_requested を足した"
+    - "v13 (2026-12-12, spec 01 D26): 全消去をやめ、commands から delete_all_notes を外した (タブのメニューの「すべて閉じる」は delete_note を 1 枚ずつ呼ぶ)。restore_note はまとめて閉じた分も 1 枚ずつ呼ぶ"
     - "v11 (2026-12-10, spec 01 D16・spec 02 D14): UiPrefs に pugi.split_ratio を足した。ArchiveEntry.title の作り方に、1 行目が記号だけのときのファイル名からの作り方を足した"
     - "v10 (2026-12-10, spec 04 D1〜D6): Note.form (FormState) を足した。commands に submit_form・cancel_form、McpTools に ask_form・get_form_result を足し、list_notes / read_note にフォームの項目を足した。Archive にフォームの規則を足した"
     - "v9 (2026-12-10, spec 03 D1〜D5): McpServer・McpSettings・McpTools・McpStatus を足した。commands に mcp_* を、events に note_added・mcp_status を足した"
@@ -150,9 +151,8 @@ commands:
   set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
   set_note_language: { args: { id: string, language: Language }, returns: Note }
   delete_note: { args: { id: string }, returns: null }
-  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
+  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。まとめて閉じたとき (spec 01 D26) は画面が元の並びの順に 1 枚ずつ呼ぶ。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
   reorder_notes: { args: { ids: "string[]" }, returns: null }
-  delete_all_notes: { args: {}, returns: null, doc: "脇に置いた壊れたファイル (NoteStore.broken) も消す" }
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけなら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }

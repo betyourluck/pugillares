@@ -250,7 +250,7 @@ export class EditorHost {
     this.emitText(true);
   }
 
-  /** メモを忘れる (閉じた・期限切れ・全消去)。書きかけの保存も捨てる */
+  /** メモを忘れる (閉じた・期限切れ・アーカイブ)。書きかけの保存も捨てる */
   forget(id: string): void {
     const t = this.timers.get(id);
     if (t) clearTimeout(t);
@@ -258,11 +258,6 @@ export class EditorHost {
     this.states.delete(id);
     this.languages.delete(id);
     if (this.activeId === id) this.activeId = null;
-  }
-
-  forgetAll(): void {
-    for (const id of [...this.states.keys()]) this.forget(id);
-    this.activeId = null;
   }
 
   /** 書きかけの保存をすぐ呼ぶ */

@@ -1,6 +1,6 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Archive, Copy, List, Ruler, Trash2 } from 'lucide-react';
+import { Archive, Copy, List, Ruler } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
@@ -16,11 +16,11 @@ import {
   type McpStatus,
   type Note,
 } from './lib/types';
-import { ConfirmDialog } from './ui/ConfirmDialog';
 import { MacroRepeat } from './ui/MacroRepeat';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
+import type { TabAction } from './ui/TabMenu';
 import type { SettingsSection } from './ui/SettingsPage';
 
 const Preview = lazy(() => import('./preview/Preview'));
@@ -32,7 +32,8 @@ const ArchiveList = lazy(() => import('./ui/ArchiveList'));
 const SettingsPage = lazy(() => import('./ui/SettingsPage'));
 
 /** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
-type Closed = { kind: 'note'; note: Note } | { kind: 'archive'; name: string; durationMs: number };
+/** Ctrl+Shift+T で戻すもの。まとめて閉じたら、まとめて戻す (spec 01 D26)。activeId は閉じる前に開いていたタブ */
+type Closed = { kind: 'notes'; notes: Note[]; activeId: string | null } | { kind: 'archive'; name: string; durationMs: number };
 
 const MESSAGE_MS = 3000;
 
@@ -59,12 +60,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [stats, setStats] = useState<Stats>({ line: 1, col: 1, lines: 1, chars: 0 });
   /** 状態欄の知らせ。error は赤い字 (spec 01 D17) */
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
   /** キーマクロ (spec 01 D23): 記録中か・回数を聞く窓を出しているか */
   const [macroRecording, setMacroRecording] = useState(false);
   const [askRepeat, setAskRepeat] = useState(false);
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
+  /** 戻すものがあるか (タブのメニューの「開き直す」を灰色にするか — spec 01 D26) */
+  const [canReopen, setCanReopen] = useState(false);
+  const setClosed = useCallback((c: Closed | null) => {
+    closedRef.current = c;
+    setCanReopen(c !== null);
+  }, []);
+  /** タブのメニューが出ているか。Esc はメニューが先に受ける */
+  const [tabMenuOpen, setTabMenuOpen] = useState(false);
   const [showArchives, setShowArchives] = useState(false);
   /** 設定画面 (spec 01 D25)。出ている間はエディタの所と入れ替わる */
   const [showSettings, setShowSettings] = useState(false);
@@ -77,9 +85,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   showArchivesRef.current = showArchives;
   const showSettingsRef = useRef(showSettings);
   showSettingsRef.current = showSettings;
-  /** 窓 (一覧・回数・全消去の確かめ) が出ているか。Esc は窓が先に受ける */
+  /** 窓 (一覧・回数・タブのメニュー) が出ているか。Esc は窓が先に受ける */
   const modalRef = useRef(false);
-  modalRef.current = showArchives || askRepeat || confirmClear;
+  modalRef.current = showArchives || askRepeat || tabMenuOpen;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
@@ -171,42 +179,46 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     [newNote, switchTo],
   );
 
-  const closeNote = useCallback(
-    async (id: string) => {
-      const meta = notesRef.current.find((n) => n.id === id);
-      if (!meta) return;
-      const content = hostRef.current?.textOf(id) ?? meta.content;
-      try {
-        await api.deleteNote(id);
-      } catch (e) {
-        fail(errorText(e));
-        return;
+  /** タブを閉じる (メモを消す)。まとめて閉じても確認しない — Ctrl+Shift+T 1 回で全部戻る (spec 01 D26、棚卸し #6) */
+  const closeNotes = useCallback(
+    async (ids: string[]) => {
+      const metas = notesRef.current.filter((n) => ids.includes(n.id));
+      if (metas.length === 0) return;
+      const wasActive = activeRef.current;
+      // 閉じた分は、アプリを閉じるまでメモリに持つ (書きかけも含める)
+      const snap = metas.map((m) => ({ ...m, content: hostRef.current?.textOf(m.id) ?? m.content }));
+      const results = await Promise.allSettled(metas.map((m) => api.deleteNote(m.id)));
+      const closed = snap.filter((_, i) => results[i].status === 'fulfilled');
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (closed.length > 0) {
+        setClosed({ kind: 'notes', notes: closed, activeId: wasActive });
+        removeLocal(closed.map((n) => n.id));
       }
-      // 直前に閉じた 1 枚だけ、アプリを閉じるまでメモリに持つ (Ctrl+Shift+T で戻す — 棚卸し #6)
-      closedRef.current = { kind: 'note', note: { ...meta, content } };
-      removeLocal([id]);
+      if (failed) fail(errorText(failed.reason));
+      else if (closed.length > 1) say(`${closed.length} 枚閉じました（Ctrl+Shift+T で戻す）`);
     },
-    [fail, removeLocal],
+    [fail, removeLocal, say, setClosed],
   );
+  const closeNote = useCallback((id: string) => closeNotes([id]), [closeNotes]);
 
   /** アーカイブを期限付きのタブに戻し、末尾に足して開く (spec 02 D9・D10)。失敗は呼んだ側へ投げる */
   const restoreArchive = useCallback(
     async (name: string, durationMs: number) => {
       const n = await api.restoreArchive(name, durationMs);
       const c = closedRef.current;
-      if (c?.kind === 'archive' && c.name === name) closedRef.current = null;
+      if (c?.kind === 'archive' && c.name === name) setClosed(null);
       const list = [...notesRef.current, n];
       notesRef.current = list;
       setNotes(list);
       switchTo(n);
     },
-    [switchTo],
+    [setClosed, switchTo],
   );
 
   const restoreClosed = useCallback(async () => {
     const closed = closedRef.current;
     if (!closed) return;
-    closedRef.current = null;
+    setClosed(null);
     if (closed.kind === 'archive') {
       try {
         await restoreArchive(closed.name, closed.durationMs);
@@ -215,16 +227,30 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       }
       return;
     }
-    try {
-      const n = await api.restoreNote(closed.note);
-      const list = notesRef.current.slice();
-      list.splice(Math.min(n.order, list.length), 0, n);
-      setNotes(renumber(list));
-      switchTo(n);
-    } catch (e) {
-      fail(isCommandError(e) && e.code === 'expired' ? '保持期間を過ぎていたので戻せません' : errorText(e));
+    // 元の並びの順に 1 枚ずつ戻す (Rust は note.order の位置に差し込む)
+    const back: Note[] = [];
+    let expired = 0;
+    let error: string | null = null;
+    for (const n of [...closed.notes].sort((a, b) => a.order - b.order)) {
+      try {
+        back.push(await api.restoreNote(n));
+      } catch (e) {
+        if (isCommandError(e) && e.code === 'expired') expired += 1;
+        else error = errorText(e);
+      }
     }
-  }, [fail, restoreArchive, switchTo]);
+    if (back.length > 0) {
+      const list = notesRef.current.slice();
+      for (const n of back) list.splice(Math.min(n.order, list.length), 0, n);
+      const next = renumber(list);
+      notesRef.current = next;
+      setNotes(next);
+      switchTo(back.find((n) => n.id === closed.activeId) ?? back[0]);
+    }
+    if (error) fail(error);
+    else if (expired > 0)
+      fail(closed.notes.length === 1 ? '保持期間を過ぎていたので戻せません' : `${expired} 枚は保持期間を過ぎていたので戻せません`);
+  }, [fail, restoreArchive, setClosed, switchTo]);
 
   const moveTab = useCallback(
     async (from: number, to: number) => {
@@ -271,22 +297,21 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
-  /** 開いているメモをアーカイブにしまう (spec 02 D8)。書きかけを先に保存してから Rust に書かせ、書けたらタブから外す */
-  const archiveActive = useCallback(async () => {
-    const id = activeRef.current;
+  /** メモをアーカイブにしまう (spec 02 D8。タブのメニューからは開いていないタブも — spec 01 D26)。書きかけを先に保存してから Rust に書かせ、書けたらタブから外す */
+  const archiveNote = useCallback(async (id: string | null) => {
     const host = hostRef.current;
     const meta = notesRef.current.find((n) => n.id === id);
     if (!id || !host || !meta) return;
     try {
       await host.flush(id);
       const r = await api.archiveNote(id);
-      closedRef.current = { kind: 'archive', name: r.name, durationMs: meta.duration_ms };
+      setClosed({ kind: 'archive', name: r.name, durationMs: meta.duration_ms });
       removeLocal([id]);
       say(`アーカイブしました: ${r.name}（Ctrl+Shift+T で戻す）`);
     } catch (e) {
       fail(`アーカイブできません: ${errorText(e)}`);
     }
-  }, [fail, removeLocal, say]);
+  }, [fail, removeLocal, say, setClosed]);
 
   /** 一覧から戻す。保持期間は新しいタブと同じく、いま開いているタブの長さを継ぐ (spec 02 D9) */
   const restoreFromList = async (name: string) => {
@@ -306,21 +331,17 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
-  const clearAll = async () => {
-    setConfirmClear(false);
-    try {
-      await api.deleteAllNotes();
-    } catch (e) {
-      fail(errorText(e));
-      return;
-    }
-    hostRef.current?.forgetAll();
-    closedRef.current = null;
-    notesRef.current = [];
-    activeRef.current = null;
-    setNotes([]);
-    setActiveId(null);
-    await newNote();
+  /** タブのメニュー (spec 01 D26)。id は押したタブ */
+  const onTabAction = (action: TabAction, id: string) => {
+    const ids = notesRef.current.map((n) => n.id);
+    const i = ids.indexOf(id);
+    if (i < 0) return;
+    if (action === 'close') void closeNotes([id]);
+    else if (action === 'closeOthers') void closeNotes(ids.filter((x) => x !== id));
+    else if (action === 'closeRight') void closeNotes(ids.slice(i + 1));
+    else if (action === 'closeAll') void closeNotes(ids);
+    else if (action === 'archive') void archiveNote(id);
+    else void restoreClosed();
   };
 
   // --- 起動: エディタを作り、一覧を読み、最初のメモを開く ---
@@ -503,7 +524,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         if (activeRef.current) void closeNote(activeRef.current);
       } else if (mod && k === 's') {
         e.preventDefault();
-        if (!e.repeat) void archiveActive();
+        if (!e.repeat) void archiveNote(activeRef.current);
       } else if (!import.meta.env.DEV && ((mod && (k === 'r' || k === 'p')) || e.key === 'F5')) {
         // WebView の再読み込みと印刷を止める (印刷は落とした — spec 01 D12)
         e.preventDefault();
@@ -511,7 +532,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [archiveActive, closeNote, newNote, restoreClosed]);
+  }, [archiveNote, closeNote, newNote, restoreClosed]);
 
   const active = notes.find((n) => n.id === activeId);
   /** 右のペイン (プレビュー・フォーム) が出ているか */
@@ -552,6 +573,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         }}
         settingsOn={showSettings}
         onToggleSettings={() => (showSettings ? setShowSettings(false) : openSettings(null))}
+        onTabAction={onTabAction}
+        canReopen={canReopen}
+        onMenuOpenChange={setTabMenuOpen}
       />
       {!showSettings && (
         <div className="toolbar">
@@ -599,7 +623,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             </span>
           </label>
           <span className="spacer" />
-          <button className="btn" onClick={() => void archiveActive()} title="タブをファイルにしまう (Ctrl+S)">
+          <button className="btn" onClick={() => void archiveNote(activeRef.current)} title="タブをファイルにしまう (Ctrl+S)">
             <Archive size={14} aria-hidden="true" />
             <span className="label">アーカイブ</span>
           </button>
@@ -629,10 +653,6 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               ダーク
             </button>
           </div>
-          <button className="btn btn-clear" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
-            <Trash2 size={14} aria-hidden="true" />
-            <span className="label">全消去</span>
-          </button>
         </div>
       )}
       {showSettings && (
@@ -727,15 +747,6 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             setAskRepeat(false);
             hostRef.current?.focus();
           }}
-        />
-      )}
-      {confirmClear && (
-        <ConfirmDialog
-          title="すべてのメモを消す"
-          body="すべてのメモを消します。この操作は取り消せません。"
-          confirmLabel="全部消す"
-          onConfirm={() => void clearAll()}
-          onCancel={() => setConfirmClear(false)}
         />
       )}
     </div>

@@ -1,0 +1,7 @@
+"app","run","cold","timed_out","t_window_ms","t_main_ms","t_ready_ms","exe_bytes"
+"app-before","1","True","False","194.8","146","1102","15960064"
+"app-before","2","False","False","78.2","30","1144","15960064"
+"app-before","3","False","False","155.3","33","1039","15960064"
+"app-before","4","False","False","86.7","36","1038","15960064"
+"app-before","5","False","False","79.3","29","1030","15960064"
+"app-before","6","False","False","82.9","34","1078","15960064"

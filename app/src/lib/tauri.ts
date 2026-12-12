@@ -15,7 +15,6 @@ export const api = {
   deleteNote: (id: string) => invoke<void>('delete_note', { id }),
   restoreNote: (note: Note) => invoke<Note>('restore_note', { note }),
   reorderNotes: (ids: string[]) => invoke<void>('reorder_notes', { ids }),
-  deleteAllNotes: () => invoke<void>('delete_all_notes'),
   /** メモをアーカイブにしまう (spec 02 D8)。ファイルに書けたらメモは消える。呼ぶ前に書きかけを保存しておく */
   archiveNote: (id: string) => invoke<ArchiveResult>('archive_note', { id }),
   listArchives: () => invoke<ArchiveEntry[]>('list_archives'),

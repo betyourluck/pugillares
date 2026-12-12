@@ -113,11 +113,6 @@ fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), Com
 }
 
 #[tauri::command]
-fn delete_all_notes(state: State<'_, AppState>) -> Result<(), CommandError> {
-    state.notes.store().delete_all()
-}
-
-#[tauri::command]
 fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult, CommandError> {
     let dir = state.notes.archive_dir()?;
     let r = state.notes.store().archive(system_now_ms(), &id, &dir, &chrono::Local)?;
@@ -313,7 +308,6 @@ pub fn run() {
             delete_note,
             restore_note,
             reorder_notes,
-            delete_all_notes,
             archive_note,
             list_archives,
             restore_archive,

@@ -309,19 +309,6 @@ impl NoteStore {
         self.apply_order(ids)
     }
 
-    /// 全消去。脇に置いた壊れたファイルも消す
-    pub fn delete_all(&mut self) -> Result<(), CommandError> {
-        let ids: Vec<String> = self.notes.keys().cloned().collect();
-        for id in ids {
-            remove_if_exists(&self.note_path(&id)).map_err(|e| CommandError::io("メモを消せません", &e))?;
-            self.notes.remove(&id);
-        }
-        for path in self.broken_files() {
-            let _ = remove_if_exists(&path);
-        }
-        Ok(())
-    }
-
     // --- 内側 ---
 
     /// 末尾に新しいメモを足す (create と restore_archive)
@@ -642,17 +629,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_all_removes_notes_and_broken_files() {
-        let (_tmp, mut s) = fresh();
-        s.create(T0, None, None).unwrap();
-        s.create(T0, None, None).unwrap();
-        std::fs::write(s.dir().join(format!("0f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6{BROKEN_SUFFIX}")), b"x").unwrap();
-        s.delete_all().unwrap();
-        assert!(files(s.dir()).is_empty());
-        assert!(s.list(T0).is_empty());
-    }
-
-    #[test]
     fn write_atomic_replaces_existing_file_and_leaves_no_tmp() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("a.json");
@@ -711,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn same_title_gets_numbered_and_archives_survive_expiry_and_delete_all() {
+    fn same_title_gets_numbered_and_archives_survive_expiry_and_delete() {
         let (tmp, mut s) = fresh();
         let dir = archive_dir(&tmp);
         let mut names = Vec::new();
@@ -724,9 +700,10 @@ mod tests {
         let base = names[2].trim_end_matches(".md").to_string();
         assert_eq!(names, vec![format!("{base} (2).md"), format!("{base} (3).md"), format!("{base}.md")]);
         let other = s.create(T0, None, Some(3_600_000)).unwrap();
+        let kept = s.create(T0, None, None).unwrap();
         s.sweep(other.expires_at_ms());
-        s.delete_all().unwrap();
-        assert_eq!(files(&dir).len(), 3, "期限切れ・全消去はアーカイブに触らない");
+        s.delete(&kept.id).unwrap();
+        assert_eq!(files(&dir).len(), 3, "期限切れ・閉じるはアーカイブに触らない");
     }
 
     #[test]
