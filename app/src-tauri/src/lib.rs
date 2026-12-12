@@ -343,6 +343,26 @@ mod tests {
     }
 
     #[test]
+    fn every_platform_config_leaves_main_window_to_create_main_window() {
+        // OS ごとの設定 (tauri.macos.conf.json など) は windows の配列を丸ごと置き換える。そこで create: false が抜けると、
+        // 設定から見える窓が先にでき、サインインで起動したときに隠したまま作る形 (spec 01 D25) が効かない
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut checked = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("tauri.") && name.ends_with(".conf.json")) {
+                continue;
+            }
+            let conf: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(&name)).unwrap()).unwrap();
+            let Some(windows) = conf.pointer("/app/windows").and_then(|w| w.as_array()) else { continue };
+            let main = windows.iter().find(|w| w["label"] == "main").unwrap_or_else(|| panic!("{name}: main の窓が無い"));
+            assert_eq!(main["create"], serde_json::json!(false), "{name}: main は create: false (create_main_window が作る)");
+            checked.push(name);
+        }
+        assert!(checked.contains(&"tauri.conf.json".to_owned()) && checked.contains(&"tauri.macos.conf.json".to_owned()), "{checked:?}");
+    }
+
+    #[test]
     fn watcher_sleeps_until_nearest_expiry_but_not_longer_than_cap() {
         assert_eq!(watch_sleep(None, 0), WATCH_MAX_SLEEP);
         assert_eq!(watch_sleep(Some(10_000), 0), Duration::from_millis(10_005));

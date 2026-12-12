@@ -3,6 +3,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "pugillares",
         "width": 1100,
         "height": 720,

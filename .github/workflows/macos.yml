@@ -1,0 +1,90 @@
+# spec 01 D5: Mac は GitHub Actions の macOS ランナーで確かめる (利用者は Mac を持っていない)。
+# 確かめられるのは ビルド・自動テスト・起動して入力できるまでの時間 (参考値)・窓の配置の写真 まで。
+# 手ざわり (キー操作・日本語入力) は誰も確かめられない — Mac 版の品質をそれ以上だと言わない。
+name: macos
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'bench/app-startup/**'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - run: npm ci
+
+      - name: 画面の型
+        run: npm run typecheck
+
+      - name: 画面のテスト
+        run: npm test
+
+      - name: Rust のテスト
+        working-directory: app/src-tauri
+        run: cargo test
+
+      - name: clippy
+        working-directory: app/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: ビルド (製品の設定)
+        run: npx tauri build --no-bundle
+
+      # 計測用の identifier で作り直す (利用者のメモの identifier とは分ける — bench/app-startup/build.ps1 と同じ)
+      - name: ビルド (計測用)
+        run: |
+          npx tauri build --no-bundle --config ../bench/app-startup/conf/visible.json
+          cp src-tauri/target/release/pugillares "$RUNNER_TEMP/app-visible"
+
+      - name: 起動時間 (参考値 — D5)
+        working-directory: .
+        run: pwsh -File bench/app-startup/measure-mac.ps1 -Exe "$RUNNER_TEMP/app-visible" -OutDir "$RUNNER_TEMP/startup"
+
+      # D19 の Mac のタイトルバー (OS の赤・黄・緑とタブ列) の配置を見るための 1 枚。手ざわりは分からない
+      - name: 窓の写真
+        working-directory: .
+        run: |
+          "$RUNNER_TEMP/app-visible" &
+          pid=$!
+          sleep 10
+          screencapture -x "$RUNNER_TEMP/startup/window.png" || echo "写真を撮れなかった"
+          kill "$pid" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-startup
+          path: ${{ runner.temp }}/startup
+          if-no-files-found: warn
