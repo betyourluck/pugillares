@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampFontSize, clampSplit, loadPrefs, savePrefs, zoomStep } from './prefs';
+import { DEFAULT_PREFS, clampSplit, fontPx, loadPrefs, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -16,21 +16,97 @@ function memoryStorage(): Storage {
 }
 
 describe('prefs', () => {
-  it('何も無ければ前身と同じ既定 (ダーク・14px・ルーラーあり)', () => {
-    expect(loadPrefs(memoryStorage())).toEqual(DEFAULT_PREFS);
+  it('何も無ければ既定 (ダーク・中 14px・ルーラーあり・一覧は全部・閉じるとトレイ)', () => {
+    const p = loadPrefs(memoryStorage());
+    expect(p).toEqual(DEFAULT_PREFS);
+    expect(fontPx(p)).toBe(14);
+    expect(p.fontLevels).toEqual([11, 12, 14, 18]);
+    expect(p.durations).toHaveLength(6);
+    expect(p.languages).toHaveLength(10);
+    expect(p.defaultLanguage).toBe('markdown');
+    expect(p.closeAction).toBe('tray');
+    expect(p.fontFamily).toBe('');
   });
   it('書いて読める', () => {
     const s = memoryStorage();
-    savePrefs({ theme: 'light', fontSize: 20, ruler: false, preview: 'split', splitRatio: 0.35 }, s);
-    expect(loadPrefs(s)).toEqual({ theme: 'light', fontSize: 20, ruler: false, preview: 'split', splitRatio: 0.35 });
+    const p = {
+      ...DEFAULT_PREFS,
+      theme: 'light' as const,
+      fontLevel: 3,
+      fontLevels: [10, 13, 15, 22] as [number, number, number, number],
+      fontFamily: 'BIZ UDGothic',
+      ruler: false,
+      preview: 'split' as const,
+      splitRatio: 0.35,
+      durations: [3_600_000, 604_800_000],
+      languages: ['python' as const, 'sql' as const],
+      defaultLanguage: 'sql' as const,
+      closeAction: 'quit' as const,
+    };
+    savePrefs(p, s);
+    expect(loadPrefs(s)).toEqual(p);
+    expect(fontPx(loadPrefs(s))).toBe(22);
   });
   it('壊れた値は既定か範囲内に寄せる', () => {
     const s = memoryStorage();
-    s.setItem('pugi.font_size', '999');
     s.setItem('pugi.theme', 'purple');
-    expect(loadPrefs(s).fontSize).toBe(32);
-    expect(loadPrefs(s).theme).toBe('dark');
-    expect(clampFontSize(Number.NaN)).toBe(14);
+    s.setItem('pugi.font_level', '9');
+    s.setItem('pugi.font_levels', '11,abc,14');
+    s.setItem('pugi.durations', '5,6');
+    s.setItem('pugi.languages', 'cobol');
+    s.setItem('pugi.default_language', 'cobol');
+    s.setItem('pugi.close_action', 'explode');
+    const p = loadPrefs(s);
+    expect(p.theme).toBe('dark');
+    expect(p.fontLevel).toBe(3);
+    expect(p.fontLevels).toEqual([11, 12, 14, 18]);
+    expect(p.durations).toEqual(DEFAULT_PREFS.durations);
+    expect(p.languages).toEqual(DEFAULT_PREFS.languages);
+    expect(p.defaultLanguage).toBe('markdown');
+    expect(p.closeAction).toBe('tray');
+    s.setItem('pugi.font_levels', '2,12,14,99');
+    expect(loadPrefs(s).fontLevels).toEqual([8, 12, 14, 48]);
+  });
+  it('今の版の px (pugi.font_size) は一番近い段に寄せる (spec 01 D25)', () => {
+    const s = memoryStorage();
+    s.setItem('pugi.font_size', '20');
+    expect(loadPrefs(s).fontLevel).toBe(3);
+    s.setItem('pugi.font_size', '13');
+    expect(loadPrefs(s).fontLevel).toBe(1);
+    s.setItem('pugi.font_level', '0');
+    expect(loadPrefs(s).fontLevel).toBe(0);
+  });
+  it('一覧は決まった並びにそろえ、既定の言語が一覧に無ければ一覧の先頭', () => {
+    const s = memoryStorage();
+    s.setItem('pugi.durations', '604800000,3600000,3600000');
+    s.setItem('pugi.languages', 'sql,python');
+    s.setItem('pugi.default_language', 'markdown');
+    const p = loadPrefs(s);
+    expect(p.durations).toEqual([3_600_000, 604_800_000]);
+    expect(p.languages).toEqual(['python', 'sql']);
+    expect(p.defaultLanguage).toBe('python');
+  });
+  it('欄に出す選択肢: 一覧に無くても、いまのタブの値は出す', () => {
+    const all = [1, 2, 3, 4];
+    expect(visibleChoices(all, [2, 4], 4)).toEqual([2, 4]);
+    expect(visibleChoices(all, [2, 4], 3)).toEqual([2, 3, 4]);
+  });
+  it('既定に戻すのは書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・プレビュー・仕切りは残す', () => {
+    const p = {
+      ...DEFAULT_PREFS,
+      theme: 'light' as const,
+      ruler: false,
+      preview: 'split' as const,
+      splitRatio: 0.3,
+      fontLevel: 0,
+      fontLevels: [9, 10, 11, 12] as [number, number, number, number],
+      fontFamily: 'Meiryo',
+      durations: [3_600_000],
+      languages: ['sql' as const],
+      defaultLanguage: 'sql' as const,
+      closeAction: 'quit' as const,
+    };
+    expect(resetPrefs(p)).toEqual({ ...DEFAULT_PREFS, theme: 'light', ruler: false, preview: 'split', splitRatio: 0.3 });
   });
   it('仕切りの位置は 0.2〜0.8 に寄せ、読めなければ半分 (spec 01 D16)', () => {
     const s = memoryStorage();
@@ -43,12 +119,10 @@ describe('prefs', () => {
     expect(loadPrefs(s).splitRatio).toBe(0.5);
     expect(clampSplit(Number.NaN)).toBe(0.5);
   });
-  it('Ctrl+ホイールは段の次の大きさへ。スライダーで段の間 (17px) にいても段を飛ばさない (spec 01 D21)', () => {
-    expect(zoomStep(14, 1)).toBe(16);
-    expect(zoomStep(14, -1)).toBe(13);
-    expect(zoomStep(17, 1)).toBe(18);
-    expect(zoomStep(17, -1)).toBe(16);
-    expect(zoomStep(32, 1)).toBe(32);
-    expect(zoomStep(11, -1)).toBe(11);
+  it('Ctrl+ホイールは 4 段を 1 つずつ。端で止まる (spec 01 D25)', () => {
+    expect(zoomStep(2, 1)).toBe(3);
+    expect(zoomStep(2, -1)).toBe(1);
+    expect(zoomStep(3, 1)).toBe(3);
+    expect(zoomStep(0, -1)).toBe(0);
   });
 });

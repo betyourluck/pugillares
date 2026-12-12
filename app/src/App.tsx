@@ -4,7 +4,7 @@ import { Archive, Copy, List, Ruler, Trash2 } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
-import { MAX_FONT, MIN_FONT, clampFontSize, savePrefs, zoomStep, type Prefs, type Theme } from './lib/prefs';
+import { FONT_LEVEL_LABELS, clampLevel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs, type Theme } from './lib/prefs';
 import {
   DEFAULT_DURATION_MS,
   DURATIONS,
@@ -21,20 +21,28 @@ import { MacroRepeat } from './ui/MacroRepeat';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
+import type { SettingsSection } from './ui/SettingsPage';
 
 const Preview = lazy(() => import('./preview/Preview'));
 // フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
 const FormPane = lazy(() => import('./form/FormPane'));
 // 一覧の窓は開くときに読む (spec 02 D12)
 const ArchiveList = lazy(() => import('./ui/ArchiveList'));
-const McpSettings = lazy(() => import('./ui/McpSettings'));
+// 設定画面は開くときに読む (spec 01 D25)
+const SettingsPage = lazy(() => import('./ui/SettingsPage'));
 
 /** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
 type Closed = { kind: 'note'; note: Note } | { kind: 'archive'; name: string; durationMs: number };
 
 const MESSAGE_MS = 3000;
 
-/** 状態欄の「● MCP」の説明 (設定の窓の部品は lazy なので、ここに持つ) */
+/** 新しいメモの保持期間: 開いているタブと同じ。一覧に無ければ 24 時間、それも無ければ一覧の先頭 (spec 01 D25) */
+function newDuration(current: number | undefined, shown: readonly number[]): number {
+  if (current !== undefined && shown.includes(current)) return current;
+  return shown.includes(DEFAULT_DURATION_MS) ? DEFAULT_DURATION_MS : shown[0];
+}
+
+/** 状態欄の「● MCP」の説明 (設定画面の部品は lazy なので、ここに持つ) */
 function mcpTitle(s: McpStatus): string {
   if (s.state === 'listening') return `MCP: 待ち受け中 (127.0.0.1:${s.port})。押すと設定`;
   if (s.state === 'off') return 'MCP: 止めています。押すと設定';
@@ -58,13 +66,22 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
   const [showArchives, setShowArchives] = useState(false);
-  const [showMcp, setShowMcp] = useState(false);
+  /** 設定画面 (spec 01 D25)。出ている間はエディタの所と入れ替わる */
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; nonce: number } | null>(null);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const showArchivesRef = useRef(showArchives);
-  // 窓 (一覧・MCP の設定) を開いている間は、裏のタブを動かすキーを効かせない
-  showArchivesRef.current = showArchives || showMcp;
+  // 一覧の窓を開いている間は、裏のタブを動かすキーを効かせない
+  showArchivesRef.current = showArchives;
+  const showSettingsRef = useRef(showSettings);
+  showSettingsRef.current = showSettings;
+  /** 窓 (一覧・回数・全消去の確かめ) が出ているか。Esc は窓が先に受ける */
+  const modalRef = useRef(false);
+  modalRef.current = showArchives || askRepeat || confirmClear;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
 
   // イベントの受け口から最新の値を読むため
   const notesRef = useRef(notes);
@@ -81,31 +98,38 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   }, [message]);
 
   // --- 設定 ---
+  useEffect(() => savePrefs(prefs), [prefs]);
   useEffect(() => {
-    savePrefs(prefs);
     document.documentElement.dataset.theme = prefs.theme;
     hostRef.current?.setTheme(prefs.theme);
-  }, [prefs.theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prefs.theme]);
+  const px = fontPx(prefs);
   useEffect(() => {
-    savePrefs(prefs);
-    hostRef.current?.setFontSize(prefs.fontSize);
-  }, [prefs.fontSize]); // eslint-disable-line react-hooks/exhaustive-deps
+    hostRef.current?.setFont(px, prefs.fontFamily);
+  }, [px, prefs.fontFamily]);
   useEffect(() => {
-    savePrefs(prefs);
     hostRef.current?.setRuler(prefs.ruler);
-  }, [prefs.ruler]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prefs.ruler]);
   useEffect(() => {
-    savePrefs(prefs);
     hostRef.current?.setTextListener(prefs.preview === 'split' ? setPreviewText : null);
-  }, [prefs.preview]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prefs.preview]);
+  // 設定画面から戻ったら、エディタに打てるようにする
+  const settingsWasOpen = useRef(false);
   useEffect(() => {
-    savePrefs(prefs);
-  }, [prefs.splitRatio]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (settingsWasOpen.current && !showSettings) hostRef.current?.focus();
+    settingsWasOpen.current = showSettings;
+  }, [showSettings]);
+  const openSettings = useCallback((section: SettingsSection | null) => {
+    setShowSettings(true);
+    if (section) setSettingsFocus((f) => ({ section, nonce: (f?.nonce ?? 0) + 1 }));
+  }, []);
 
   // --- メモの操作 ---
   const switchTo = useCallback((note: Note) => {
     const host = hostRef.current;
     if (!host) return;
+    // タブを開くと設定画面からエディタに戻る (spec 01 D25)
+    setShowSettings(false);
     host.open(note);
     setActiveId(note.id);
     host.focus();
@@ -120,7 +144,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const newNote = useCallback(async () => {
     const current = notesRef.current.find((n) => n.id === activeRef.current);
     try {
-      const n = await api.createNote('markdown', current?.duration_ms ?? DEFAULT_DURATION_MS);
+      const p = prefsRef.current;
+      const n = await api.createNote(p.defaultLanguage, newDuration(current?.duration_ms, p.durations));
       setNotes((ns) => [...ns, n]);
       switchTo(n);
     } catch (e) {
@@ -303,7 +328,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     let cancelled = false;
     const host = new EditorHost(
       editorEl.current!,
-      { theme: initialPrefs.theme, fontSize: initialPrefs.fontSize, ruler: initialPrefs.ruler },
+      { theme: initialPrefs.theme, fontSize: fontPx(initialPrefs), fontFamily: initialPrefs.fontFamily, ruler: initialPrefs.ruler },
       {
         onSaved: (id, saved) =>
           setNotes((ns) => ns.map((n) => (n.id === id && n.title !== saved.title ? { ...n, title: saved.title } : n))),
@@ -313,7 +338,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         },
         onStats: setStats,
         onZoom: (step) =>
-          setPrefs((p) => ({ ...p, fontSize: zoomStep(p.fontSize, step) })),
+          setPrefs((p) => ({ ...p, fontLevel: zoomStep(p.fontLevel, step) })),
         onMacro: (info) => setMacroRecording(info.recording),
         onMessage: (text, error) => (error ? fail(text) : say(text)),
         onMacroRepeat: () => setAskRepeat(true),
@@ -326,7 +351,10 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     (async () => {
       let list = await api.listNotes();
       if (cancelled) return;
-      if (list.length === 0) list = [await api.createNote('markdown', DEFAULT_DURATION_MS)];
+      if (list.length === 0) {
+        const p = prefsRef.current;
+        list = [await api.createNote(p.defaultLanguage, newDuration(undefined, p.durations))];
+      }
       if (cancelled) return;
       setNotes(list);
       notesRef.current = list;
@@ -334,8 +362,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       host.open(first);
       setActiveId(first.id);
       host.focus();
-      // 窓を隠したまま起動する形では、ここで初めて窓が出る。出てから「入力できる」を知らせる
-      await api.showWindow().catch(() => {});
+      // 窓を隠したまま起動する形では、ここで初めて窓が出る (サインインで起動したときは出さない)。出てから「入力できる」を知らせる
+      await api.windowReady().catch(() => {});
       if (cancelled) return;
       // 入力できるようになった時点の知らせ (PUGI_BENCH_OUT があるときだけ Rust が書く — spec 01 D9)
       requestAnimationFrame(() => requestAnimationFrame(() => !cancelled && void api.benchReady()));
@@ -397,8 +425,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     api
-      .onCloseRequested(async () => {
+      .onCloseRequested(async (e) => {
+        // 既定は窓を隠してトレイに残す。終えるのはトレイの「終了」(spec 01 D25)
+        const toTray = prefsRef.current.closeAction === 'tray';
+        if (toTray) e.preventDefault();
         await hostRef.current?.flushAll();
+        if (toTray) await api.hideWindow().catch(() => {});
       })
       .then((u) => (cancelled ? u() : (unlisten = u)))
       .catch(() => {});
@@ -414,10 +446,41 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
   }, []);
 
+  // --- トレイのメニュー (spec 01 D25) ---
+  const newNoteRef = useRef(newNote);
+  newNoteRef.current = newNote;
+  useEffect(() => {
+    let cancelled = false;
+    const offs: (() => void)[] = [];
+    const keep = (u: () => void) => (cancelled ? u() : offs.push(u));
+    api
+      .onTrayNewNote(() => void newNoteRef.current())
+      .then(keep)
+      .catch(() => {});
+    api
+      .onQuitRequested(() => {
+        void (async () => {
+          await hostRef.current?.flushAll().catch(() => {});
+          await api.quitApp();
+        })();
+      })
+      .then(keep)
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      offs.forEach((u) => u());
+    };
+  }, []);
+
   // --- キー (前身と同じ: Ctrl+T 新規・Ctrl+W 閉じる。足したのは Ctrl+Shift+T、Ctrl+S のアーカイブ・Ctrl+O の一覧 — spec 02 D7・D12) ---
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Escape' && showSettingsRef.current && !modalRef.current) {
+        e.preventDefault();
+        setShowSettings(false);
+        return;
+      }
       if (!mod && e.key !== 'F5') return;
       const k = e.key.toLowerCase();
       if (mod && k === 'o') {
@@ -426,6 +489,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       } else if (showArchivesRef.current) {
         // 一覧の窓を開いている間は、裏のタブを動かすキーを効かせない (窓が自分のキーを持つ)
         if (mod) e.preventDefault();
+      } else if (showSettingsRef.current && mod && (k === 'w' || k === 's')) {
+        // 設定画面の間は、見えていないタブを閉じる・しまうキーを効かせない
+        e.preventDefault();
       } else if (mod && k === 't' && e.shiftKey) {
         e.preventDefault();
         void restoreClosed();
@@ -453,7 +519,17 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
   const setTheme = (theme: Theme) => setPrefs((p) => (p.theme === theme ? p : { ...p, theme }));
   /** スライダーの塗りの長さ (0〜100%) */
-  const fontPct = ((prefs.fontSize - MIN_FONT) / (MAX_FONT - MIN_FONT)) * 100;
+  const fontPct = (prefs.fontLevel / 3) * 100;
+  const durationChoices = visibleChoices(
+    DURATIONS,
+    DURATIONS.filter((d) => prefs.durations.includes(d.ms)),
+    DURATIONS.find((d) => d.ms === active?.duration_ms),
+  );
+  const languageChoices = visibleChoices(
+    LANGUAGES,
+    LANGUAGES.filter((l) => prefs.languages.includes(l.value)),
+    LANGUAGES.find((l) => l.value === active?.language),
+  );
 
   return (
     <div className="app">
@@ -470,86 +546,109 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onNew={() => void newNote()}
         previewOn={prefs.preview === 'split'}
         onTogglePreview={() => setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }))}
-        onSearch={() => hostRef.current?.toggleSearch()}
+        onSearch={() => {
+          setShowSettings(false);
+          hostRef.current?.toggleSearch();
+        }}
+        settingsOn={showSettings}
+        onToggleSettings={() => (showSettings ? setShowSettings(false) : openSettings(null))}
       />
-      <div className="toolbar">
-        <label className="field" title="保持期間 (作成時刻から数える)">
-          <span>保持</span>
-          <select value={active?.duration_ms ?? DEFAULT_DURATION_MS} onChange={(e) => void setDuration(Number(e.target.value))}>
-            {DURATIONS.map((d) => (
-              <option key={d.ms} value={d.ms}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {active && <Countdown expiresAt={expiresAt(active)} />}
-        <label className="field" title="言語の色分け">
-          <span>言語</span>
-          <select
-            value={active?.language ?? 'markdown'}
-            disabled={!!active?.form}
-            onChange={(e) => void setLanguage(e.target.value as Language)}
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field" title="文字サイズ (Ctrl+ホイールでも変わる)">
-          <span>文字</span>
-          <input
-            type="range"
-            className="font-slider"
-            aria-label="文字サイズ"
-            min={MIN_FONT}
-            max={MAX_FONT}
-            step={1}
-            value={prefs.fontSize}
-            style={{ '--pct': `${fontPct}%` } as CSSProperties}
-            onChange={(e) => setPrefs((p) => ({ ...p, fontSize: clampFontSize(Number(e.target.value)) }))}
-          />
-          <span className="font-value">{prefs.fontSize}px</span>
-        </label>
-        <span className="spacer" />
-        <button className="btn" onClick={() => void archiveActive()} title="タブをファイルにしまう (Ctrl+S)">
-          <Archive size={14} aria-hidden="true" />
-          <span className="label">アーカイブ</span>
-        </button>
-        <button className="btn" onClick={() => setShowArchives(true)} title="アーカイブから戻す (Ctrl+O)">
-          <List size={14} aria-hidden="true" />
-          <span className="label">アーカイブ一覧</span>
-        </button>
-        <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
-          <Copy size={14} aria-hidden="true" />
-          <span className="label">コピー</span>
-        </button>
-        <button
-          className={`btn ${prefs.ruler ? 'active' : ''}`}
-          onClick={() => setPrefs((p) => ({ ...p, ruler: !p.ruler }))}
-          title="桁のルーラー"
-          aria-pressed={prefs.ruler}
-        >
-          <Ruler size={14} aria-hidden="true" />
-          <span className="label">ルーラー</span>
-        </button>
-        <span className="toolbar-sep" aria-hidden="true" />
-        <div className="segmented" role="group" aria-label="テーマ">
-          <button className={prefs.theme === 'light' ? 'on' : ''} aria-pressed={prefs.theme === 'light'} onClick={() => setTheme('light')}>
-            ライト
+      {!showSettings && (
+        <div className="toolbar">
+          <label className="field" title="保持期間 (作成時刻から数える)">
+            <span>保持</span>
+            <select value={active?.duration_ms ?? DEFAULT_DURATION_MS} onChange={(e) => void setDuration(Number(e.target.value))}>
+              {durationChoices.map((d) => (
+                <option key={d.ms} value={d.ms}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {active && <Countdown expiresAt={expiresAt(active)} />}
+          <label className="field" title="言語の色分け">
+            <span>言語</span>
+            <select
+              value={active?.language ?? 'markdown'}
+              disabled={!!active?.form}
+              onChange={(e) => void setLanguage(e.target.value as Language)}
+            >
+              {languageChoices.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field" title="文字サイズ (Ctrl+ホイールでも変わる)">
+            <span>文字</span>
+            <input
+              type="range"
+              className="font-slider"
+              aria-label="文字サイズ"
+              min={0}
+              max={3}
+              step={1}
+              value={prefs.fontLevel}
+              aria-valuetext={`${FONT_LEVEL_LABELS[prefs.fontLevel]} ${px}px`}
+              style={{ '--pct': `${fontPct}%` } as CSSProperties}
+              onChange={(e) => setPrefs((p) => ({ ...p, fontLevel: clampLevel(Number(e.target.value)) }))}
+            />
+            <span className="font-value">
+              {FONT_LEVEL_LABELS[prefs.fontLevel]} {px}px
+            </span>
+          </label>
+          <span className="spacer" />
+          <button className="btn" onClick={() => void archiveActive()} title="タブをファイルにしまう (Ctrl+S)">
+            <Archive size={14} aria-hidden="true" />
+            <span className="label">アーカイブ</span>
           </button>
-          <button className={prefs.theme === 'dark' ? 'on' : ''} aria-pressed={prefs.theme === 'dark'} onClick={() => setTheme('dark')}>
-            ダーク
+          <button className="btn" onClick={() => setShowArchives(true)} title="アーカイブから戻す (Ctrl+O)">
+            <List size={14} aria-hidden="true" />
+            <span className="label">アーカイブ一覧</span>
+          </button>
+          <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
+            <Copy size={14} aria-hidden="true" />
+            <span className="label">コピー</span>
+          </button>
+          <button
+            className={`btn ${prefs.ruler ? 'active' : ''}`}
+            onClick={() => setPrefs((p) => ({ ...p, ruler: !p.ruler }))}
+            title="桁のルーラー"
+            aria-pressed={prefs.ruler}
+          >
+            <Ruler size={14} aria-hidden="true" />
+            <span className="label">ルーラー</span>
+          </button>
+          <span className="toolbar-sep" aria-hidden="true" />
+          <div className="segmented" role="group" aria-label="テーマ">
+            <button className={prefs.theme === 'light' ? 'on' : ''} aria-pressed={prefs.theme === 'light'} onClick={() => setTheme('light')}>
+              ライト
+            </button>
+            <button className={prefs.theme === 'dark' ? 'on' : ''} aria-pressed={prefs.theme === 'dark'} onClick={() => setTheme('dark')}>
+              ダーク
+            </button>
+          </div>
+          <button className="btn btn-clear" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
+            <Trash2 size={14} aria-hidden="true" />
+            <span className="label">全消去</span>
           </button>
         </div>
-        <button className="btn btn-clear" onClick={() => setConfirmClear(true)} title="すべてのメモを消す">
-          <Trash2 size={14} aria-hidden="true" />
-          <span className="label">全消去</span>
-        </button>
-      </div>
+      )}
+      {showSettings && (
+        <Suspense fallback={<div className="settings" />}>
+          <SettingsPage
+            prefs={prefs}
+            onPrefs={setPrefs}
+            mcp={mcp}
+            onMcpStatus={setMcp}
+            focus={settingsFocus}
+            onClose={() => setShowSettings(false)}
+          />
+        </Suspense>
+      )}
       <main
+        hidden={showSettings}
         ref={workspaceEl}
         className={`workspace ${paneOpen ? 'split' : ''}`}
         style={{ '--split': String(prefs.splitRatio) } as CSSProperties}
@@ -607,17 +706,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           )}
         </span>
         {mcp && (
-          <button className={`mcp-badge ${mcp.state}`} onClick={() => setShowMcp(true)} title={mcpTitle(mcp)}>
+          <button className={`mcp-badge ${mcp.state}`} onClick={() => openSettings('mcp')} title={mcpTitle(mcp)}>
             ● MCP
           </button>
         )}
         {message && <span className={`message${message.error ? ' error' : ''}`}>{message.text}</span>}
       </footer>
-      {showMcp && mcp && (
-        <Suspense fallback={null}>
-          <McpSettings status={mcp} onStatus={setMcp} onClose={() => setShowMcp(false)} />
-        </Suspense>
-      )}
       {showArchives && (
         <Suspense fallback={null}>
           <ArchiveList onRestore={restoreFromList} onClose={() => setShowArchives(false)} />

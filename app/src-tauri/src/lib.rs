@@ -9,6 +9,7 @@ mod mcp;
 mod note;
 mod notes;
 mod store;
+mod tray;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -233,19 +234,34 @@ fn window_state_flags() -> StateFlags {
     StateFlags::all() - StateFlags::VISIBLE - StateFlags::DECORATIONS
 }
 
+/// 主窓を作る。tauri.conf.json の main は create: false で、ここで作る。
+/// サインインで起動したときは隠したまま作る (spec 01 D25)。設定から作ると見える窓が先に出て、隠すまで約 0.5 秒見えていた (2026-12-12 計測)。
+/// 計測用の設定 (bench/app-startup/conf/hidden.json) が窓を作る形で上書きしたときは、もうあるので作らない
+fn create_main_window(app: &tauri::AppHandle, hidden: bool) -> tauri::Result<()> {
+    if app.get_webview_window("main").is_some() {
+        return Ok(());
+    }
+    let Some(conf) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+        return Ok(());
+    };
+    let visible = conf.visible && !hidden;
+    tauri::WebviewWindowBuilder::from_config(app, &conf)?.visible(visible).build()?;
+    Ok(())
+}
+
 pub fn run() {
     bench::mark_main();
     tauri::Builder::default()
         // 1 つだけ動かす。2 つ目は既存の窓を前に出して終わる。最初に登録する (spec 01 D12)
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).build())
+        // サインインで起動 (spec 01 D25)。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ
+        .plugin(tauri_plugin_autostart::Builder::new().args([tray::AUTOSTART_ARG]).build())
+        .manage(tray::Launch::new(tray::launched_by_autostart(std::env::args())))
         .setup(|app| {
+            create_main_window(app.handle(), app.state::<tray::Launch>().hidden)?;
+            // トレイの絵は画面ができてから作る (window_ready)。画面が来なくても、窓を出す保険と同じ頃には作る
+            tray::build_tray_later(app.handle(), SHOW_WINDOW_FALLBACK);
             let dir = app.path().app_data_dir()?.join("notes");
             let (mut store, report) = NoteStore::open(dir)?;
             for p in &report.broken {
@@ -277,7 +293,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<AppState>().mcp.lock().await.apply().await;
             });
-            if let Some(w) = app.get_webview_window("main") {
+            let hidden = app.state::<tray::Launch>().hidden;
+            if let (Some(w), false) = (app.get_webview_window("main"), hidden) {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(SHOW_WINDOW_FALLBACK).await;
                     if !w.is_visible().unwrap_or(true) {
@@ -308,6 +325,10 @@ pub fn run() {
             set_mcp_port,
             regenerate_mcp_token,
             mcp_connect_line,
+            tray::window_ready,
+            tray::quit_app,
+            tray::autostart_status,
+            tray::set_autostart,
             bench::bench_ready,
         ])
         .run(context())

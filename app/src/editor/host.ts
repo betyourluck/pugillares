@@ -29,7 +29,7 @@ import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, searchKey
 import { oneDark } from '@codemirror/theme-one-dark';
 import { tags } from '@lezer/highlight';
 import type { Language, Note, Saved } from '../lib/types';
-import type { Theme } from '../lib/prefs';
+import { cssFontFamily, type Theme } from '../lib/prefs';
 import { boxSelection } from './box';
 import { KeyMacro, type MacroInfo } from './macro';
 import { loadLanguage } from './languages';
@@ -37,7 +37,6 @@ import { LINE_PAD_LEFT, rulerExtension } from './ruler';
 
 export const SAVE_DELAY_MS = 300;
 const TEXT_LISTENER_DELAY_MS = 150;
-const FONT_FAMILY = "'Fira Code', 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace";
 
 export interface Stats {
   line: number;
@@ -49,6 +48,8 @@ export interface Stats {
 export interface EditorSettings {
   theme: Theme;
   fontSize: number;
+  /** 書体。空なら既定の並び (spec 01 D25) */
+  fontFamily: string;
   ruler: boolean;
 }
 
@@ -70,7 +71,7 @@ export type SaveFn = (id: string, content: string) => Promise<Saved>;
 
 const baseTheme = EditorView.theme({
   '&': { height: '100%' },
-  '.cm-scroller': { fontFamily: FONT_FAMILY, overflow: 'auto' },
+  '.cm-scroller': { overflow: 'auto' },
   '.cm-content': { padding: '12px 0 16px' },
   '.cm-line': { padding: `0 2px 0 ${LINE_PAD_LEFT}px` },
   '&.cm-focused': { outline: 'none' },
@@ -108,10 +109,10 @@ function themeExtension(theme: Theme): Extension {
     : [syntaxHighlighting(defaultHighlightStyle, { fallback: true }), Prec.highest(lightSurface), Prec.highest(syntaxHighlighting(marks))];
 }
 
-function fontExtension(px: number): Extension {
+function fontExtension(px: number, family: string): Extension {
   return EditorView.theme({
     '&': { fontSize: `${px}px` },
-    '.cm-scroller': { lineHeight: '1.57' },
+    '.cm-scroller': { lineHeight: '1.57', fontFamily: cssFontFamily(family) },
   });
 }
 
@@ -197,7 +198,7 @@ export class EditorHost {
     this.view.dispatch({
       effects: [
         this.themeC.reconfigure(themeExtension(this.settings.theme)),
-        this.fontC.reconfigure(fontExtension(this.settings.fontSize)),
+        this.fontC.reconfigure(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.reconfigure(this.settings.ruler ? rulerExtension() : []),
       ],
     });
@@ -221,9 +222,11 @@ export class EditorHost {
     this.view.dispatch({ effects: this.themeC.reconfigure(themeExtension(theme)) });
   }
 
-  setFontSize(px: number): void {
+  setFont(px: number, family: string): void {
+    if (this.settings.fontSize === px && this.settings.fontFamily === family) return;
     this.settings.fontSize = px;
-    this.view.dispatch({ effects: this.fontC.reconfigure(fontExtension(px)) });
+    this.settings.fontFamily = family;
+    this.view.dispatch({ effects: this.fontC.reconfigure(fontExtension(px, family)) });
   }
 
   setRuler(on: boolean): void {
@@ -314,7 +317,7 @@ export class EditorHost {
         EditorView.lineWrapping,
         baseTheme,
         this.themeC.of(themeExtension(this.settings.theme)),
-        this.fontC.of(fontExtension(this.settings.fontSize)),
+        this.fontC.of(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.of(this.settings.ruler ? rulerExtension() : []),
         this.langC.of([]),
         EditorView.updateListener.of((u) => {

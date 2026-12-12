@@ -1,42 +1,106 @@
 // 画面の設定 (data_contract UiPrefs)。localStorage に置く — 起動直後に同期で読めるので、最初の描画から正しいテーマで出せる
 
+import { DURATIONS, LANGUAGES, type Language } from './types';
+
 export type Theme = 'dark' | 'light';
 export type PreviewMode = 'off' | 'split';
+/** ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか (spec 01 D25) */
+export type CloseAction = 'tray' | 'quit';
+export type FontLevels = [number, number, number, number];
 
 export interface Prefs {
   theme: Theme;
-  fontSize: number;
+  /** 文字サイズの段。0〜3 = 極小・小・中・大 (spec 01 D25) */
+  fontLevel: number;
+  /** 各段の px。設定画面で数字で決める */
+  fontLevels: FontLevels;
+  /** 書体。空なら既定の並び */
+  fontFamily: string;
   ruler: boolean;
   preview: PreviewMode;
   /** エディタの幅の割合 (右のペインがあるとき)。0.2〜0.8 (spec 01 D16) */
   splitRatio: number;
+  /** 保持期間の欄に出す ms。DURATIONS の並び、1 つ以上 */
+  durations: number[];
+  /** 言語の欄に出すもの。LANGUAGES の並び、1 つ以上 */
+  languages: Language[];
+  /** 新しいメモの言語。languages のうちの 1 つ */
+  defaultLanguage: Language;
+  closeAction: CloseAction;
 }
 
-export const FONT_SIZES = [11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32] as const;
-export const MIN_FONT = 11;
-export const MAX_FONT = 32;
+export const FONT_LEVEL_LABELS = ['極小', '小', '中', '大'] as const;
+export const MIN_FONT = 8;
+export const MAX_FONT = 48;
+/** 既定の書体の並び。Fira Code は合字で |---| が線の絵になる */
+export const DEFAULT_FONT_FAMILY = "'Fira Code', 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace";
 
 const KEYS = {
   theme: 'pugi.theme',
+  /** v12 で廃止。pugi.font_level が無いときだけ読む */
   fontSize: 'pugi.font_size',
+  fontLevel: 'pugi.font_level',
+  fontLevels: 'pugi.font_levels',
+  fontFamily: 'pugi.font_family',
   ruler: 'pugi.ruler',
   preview: 'pugi.preview',
   splitRatio: 'pugi.split_ratio',
+  durations: 'pugi.durations',
+  languages: 'pugi.languages',
+  defaultLanguage: 'pugi.default_language',
+  closeAction: 'pugi.close_action',
 } as const;
 
-export const DEFAULT_PREFS: Prefs = { theme: 'dark', fontSize: 14, ruler: true, preview: 'off', splitRatio: 0.5 };
+export const DEFAULT_PREFS: Prefs = {
+  theme: 'dark',
+  fontLevel: 2,
+  fontLevels: [11, 12, 14, 18],
+  fontFamily: '',
+  ruler: true,
+  preview: 'off',
+  splitRatio: 0.5,
+  durations: DURATIONS.map((d) => d.ms),
+  languages: LANGUAGES.map((l) => l.value),
+  defaultLanguage: 'markdown',
+  closeAction: 'tray',
+};
 export const MIN_SPLIT = 0.2;
 export const MAX_SPLIT = 0.8;
 
+/** 書体の名前を CSS の font-family にする。空なら既定の並び。名前 1 つなら引用し、等幅を後ろに足す。, や引用符があればそのまま */
+export function cssFontFamily(name: string): string {
+  const n = name.trim();
+  if (!n) return DEFAULT_FONT_FAMILY;
+  if (/[,'"]/.test(n)) return n;
+  return `'${n}', monospace`;
+}
+
+export function fontPx(p: Pick<Prefs, 'fontLevel' | 'fontLevels'>): number {
+  return p.fontLevels[clampLevel(p.fontLevel)];
+}
+
 export function clampFontSize(n: number): number {
-  if (!Number.isFinite(n)) return DEFAULT_PREFS.fontSize;
+  if (!Number.isFinite(n)) return 14;
   return Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(n)));
 }
 
-/** Ctrl+ホイールの 1 段。今より大きい (小さい) 次の段へ。スライダーで段の間にいても段を飛ばさない (spec 01 D21) */
-export function zoomStep(current: number, step: 1 | -1): number {
-  const next = step > 0 ? FONT_SIZES.find((s) => s > current) : [...FONT_SIZES].reverse().find((s) => s < current);
-  return clampFontSize(next ?? current);
+export function clampLevel(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_PREFS.fontLevel;
+  return Math.min(3, Math.max(0, Math.round(n)));
+}
+
+/** Ctrl+ホイールの 1 段。4 段を 1 つずつ、端で止まる (spec 01 D25) */
+export function zoomStep(level: number, step: 1 | -1): number {
+  return clampLevel(level + step);
+}
+
+/** px に一番近い段。同じ近さなら小さい方 */
+function nearestLevel(px: number, levels: FontLevels): number {
+  let best = 0;
+  levels.forEach((l, i) => {
+    if (Math.abs(l - px) < Math.abs(levels[best] - px)) best = i;
+  });
+  return best;
 }
 
 /** 仕切りの位置を 0.2〜0.8 に寄せ、小数 2 桁に丸める。読めなければ半分 */
@@ -45,25 +109,93 @@ export function clampSplit(n: number): number {
   return Math.round(Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, n)) * 100) / 100;
 }
 
+function parseLevels(raw: string | null): FontLevels {
+  if (raw === null) return [...DEFAULT_PREFS.fontLevels];
+  const parts = raw.split(',').map((x) => x.trim());
+  // 空の文字列は Number で 0 になるので、数字だけのものを受ける
+  if (parts.length !== 4 || parts.some((x) => !/^\d+$/.test(x))) return [...DEFAULT_PREFS.fontLevels];
+  return parts.map((x) => clampFontSize(Number(x))) as FontLevels;
+}
+
+/** 決まった並び (all) のうち、picked にあるものだけ。1 つも無ければ全部 */
+function pickIn<T>(all: readonly T[], picked: readonly T[]): T[] {
+  const out = all.filter((x) => picked.includes(x));
+  return out.length > 0 ? out : [...all];
+}
+
+function parseList<T>(raw: string | null, all: readonly T[], parse: (s: string) => T): T[] {
+  if (raw === null) return [...all];
+  return pickIn(all, raw.split(',').map((s) => parse(s.trim())));
+}
+
+/** 欄に出す選択肢。一覧 (shown) に無くても、いまのタブの値 (current) は出す。並びは all のまま */
+export function visibleChoices<T>(all: readonly T[], shown: readonly T[], current: T | undefined): T[] {
+  return all.filter((x) => shown.includes(x) || x === current);
+}
+
+/** 一覧と既定の言語を整える (設定画面で変えたときも通す) */
+export function normalizePrefs(p: Prefs): Prefs {
+  const durations = pickIn(DEFAULT_PREFS.durations, p.durations);
+  const languages = pickIn(DEFAULT_PREFS.languages, p.languages);
+  const defaultLanguage = languages.includes(p.defaultLanguage) ? p.defaultLanguage : languages[0];
+  return {
+    ...p,
+    fontLevel: clampLevel(p.fontLevel),
+    fontLevels: p.fontLevels.map(clampFontSize) as FontLevels,
+    fontFamily: p.fontFamily.trim(),
+    durations,
+    languages,
+    defaultLanguage,
+  };
+}
+
+/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・プレビュー・仕切りは残す (spec 01 D25) */
+export function resetPrefs(p: Prefs): Prefs {
+  return { ...DEFAULT_PREFS, theme: p.theme, ruler: p.ruler, preview: p.preview, splitRatio: p.splitRatio };
+}
+
 export function loadPrefs(storage: Storage = localStorage): Prefs {
   const theme = storage.getItem(KEYS.theme);
-  const font = storage.getItem(KEYS.fontSize);
+  const level = storage.getItem(KEYS.fontLevel);
+  const oldSize = storage.getItem(KEYS.fontSize);
   const ruler = storage.getItem(KEYS.ruler);
   const preview = storage.getItem(KEYS.preview);
   const split = storage.getItem(KEYS.splitRatio);
-  return {
+  const close = storage.getItem(KEYS.closeAction);
+  const fontLevels = parseLevels(storage.getItem(KEYS.fontLevels));
+  const fontLevel =
+    level !== null
+      ? clampLevel(Number.parseInt(level, 10))
+      : oldSize !== null && Number.isFinite(Number.parseInt(oldSize, 10))
+        ? nearestLevel(Number.parseInt(oldSize, 10), fontLevels)
+        : DEFAULT_PREFS.fontLevel;
+  const languages = parseList(storage.getItem(KEYS.languages), DEFAULT_PREFS.languages, (s) => s as Language);
+  return normalizePrefs({
     theme: theme === 'light' ? 'light' : 'dark',
-    fontSize: font === null ? DEFAULT_PREFS.fontSize : clampFontSize(Number.parseInt(font, 10)),
+    fontLevel,
+    fontLevels,
+    fontFamily: storage.getItem(KEYS.fontFamily) ?? '',
     ruler: ruler !== 'false',
     preview: preview === 'split' ? 'split' : 'off',
     splitRatio: split === null ? DEFAULT_PREFS.splitRatio : clampSplit(Number.parseFloat(split)),
-  };
+    durations: parseList(storage.getItem(KEYS.durations), DEFAULT_PREFS.durations, Number),
+    languages,
+    defaultLanguage: (storage.getItem(KEYS.defaultLanguage) as Language | null) ?? DEFAULT_PREFS.defaultLanguage,
+    closeAction: close === 'quit' ? 'quit' : 'tray',
+  });
 }
 
 export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.theme, p.theme);
-  storage.setItem(KEYS.fontSize, String(p.fontSize));
+  storage.setItem(KEYS.fontLevel, String(p.fontLevel));
+  storage.setItem(KEYS.fontLevels, p.fontLevels.join(','));
+  storage.setItem(KEYS.fontFamily, p.fontFamily);
+  storage.removeItem(KEYS.fontSize);
   storage.setItem(KEYS.ruler, p.ruler ? 'true' : 'false');
   storage.setItem(KEYS.preview, p.preview);
   storage.setItem(KEYS.splitRatio, String(p.splitRatio));
+  storage.setItem(KEYS.durations, p.durations.join(','));
+  storage.setItem(KEYS.languages, p.languages.join(','));
+  storage.setItem(KEYS.defaultLanguage, p.defaultLanguage);
+  storage.setItem(KEYS.closeAction, p.closeAction);
 }

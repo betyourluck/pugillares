@@ -17,9 +17,11 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 # JS の @tauri-apps/api (package.json で 2.13.0 に固定) とマイナーまで揃える (NIK #22 の罠)
-tauri = { version = "~2.13", features = [] }
+tauri = { version = "~2.13", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
+# サインインで起動 (spec 01 D25)。Windows はログオン時の起動 (レジストリの Run)、Mac は LaunchAgent
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }

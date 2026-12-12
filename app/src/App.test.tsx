@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import type { ArchiveEntry, McpStatus, Note } from './lib/types';
 
@@ -44,9 +44,15 @@ const { api } = vi.hoisted(() => ({
     restoreArchive: vi.fn(),
     openArchiveFolder: vi.fn(),
     benchReady: vi.fn(async () => {}),
-    showWindow: vi.fn(async () => {}),
+    windowReady: vi.fn(async () => {}),
+    hideWindow: vi.fn(async () => {}),
+    quitApp: vi.fn(async () => {}),
+    autostartStatus: vi.fn(async () => false),
+    setAutostart: vi.fn(async (on: boolean) => on),
+    onTrayNewNote: vi.fn(),
+    onQuitRequested: vi.fn(),
     onNotesExpired: vi.fn(async () => () => {}),
-    onCloseRequested: vi.fn(async () => () => {}),
+    onCloseRequested: vi.fn(),
     mcpStatus: vi.fn(),
     setMcpEnabled: vi.fn(),
     setMcpPort: vi.fn(),
@@ -66,6 +72,11 @@ const { api } = vi.hoisted(() => ({
 
 /** Rust が出す note_added の代わり。画面が登録した受け手を持っておき、テストから呼ぶ */
 let noteAdded: ((n: Note) => void) | null = null;
+/** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
+let closeRequested: ((e: { preventDefault(): void }) => Promise<void>) | null = null;
+let trayNewNote: (() => void) | null = null;
+let quitRequested: (() => void) | null = null;
+const LANGS_TO_DROP = ['JavaScript', 'TypeScript', 'Rust', 'HTML', 'CSS', 'JSON', 'Plain Text', 'Markdown'];
 const LISTENING: McpStatus = { state: 'listening', port: 39643 };
 vi.mock('./lib/tauri', () => ({ api }));
 
@@ -94,6 +105,27 @@ beforeEach(() => {
     };
   });
   api.mcpStatus.mockResolvedValue(LISTENING);
+  api.onCloseRequested.mockImplementation(async (cb: typeof closeRequested) => {
+    closeRequested = cb;
+    return () => {};
+  });
+  api.onTrayNewNote.mockImplementation(async (cb: () => void) => {
+    trayNewNote = cb;
+    return () => {};
+  });
+  api.onQuitRequested.mockImplementation(async (cb: () => void) => {
+    quitRequested = cb;
+    return () => {};
+  });
+  api.createNote.mockImplementation(async (language: string, durationMs: number) => ({
+    ...note,
+    id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6',
+    title: '無題のメモ',
+    content: '',
+    language,
+    duration_ms: durationMs,
+    order: 5,
+  }));
   api.restoreArchive.mockImplementation(async (name: string, durationMs: number) => {
     calls.push(`restore:${name}:${durationMs}`);
     return restored(name, durationMs);
@@ -199,7 +231,7 @@ describe('App', () => {
     expect(tab.querySelector('.tab-fresh')).toBeNull();
   });
 
-  it('状態欄の「● MCP」で設定の窓が開き、登録コマンドはクリップボードへ書くだけで画面に出さない (spec 03 D4)', async () => {
+  it('状態欄の「● MCP」で設定画面の MCP の所が開き、登録コマンドはクリップボードへ書くだけで画面に出さない (spec 03 D4・spec 01 D25)', async () => {
     const line = 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer abc123"';
     api.mcpConnectLine.mockResolvedValue(line);
     const writeText = vi.fn(async () => {});
@@ -207,13 +239,15 @@ describe('App', () => {
     api.setMcpEnabled.mockResolvedValue({ state: 'off' });
     start();
     fireEvent.click(await screen.findByRole('button', { name: '● MCP' }));
+    expect(await screen.findByRole('region', { name: '設定' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByText('待ち受け中: 127.0.0.1:39643')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '登録コマンドをコピー' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(line));
     expect(document.body.textContent).not.toContain('abc123');
 
-    // 窓を開いている間は Ctrl+S が裏のタブをアーカイブしない (アーカイブは保存を待ってから呼ぶので、確かめるのは後の待ちの後)
+    // 設定画面の間は Ctrl+S が見えていないタブをアーカイブしない (アーカイブは保存を待ってから呼ぶので、確かめるのは後の待ちの後)
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
 
     fireEvent.click(screen.getByRole('checkbox', { name: '待ち受ける' }));
@@ -225,6 +259,163 @@ describe('App', () => {
     expect(screen.getByText(/つながらなくなります/)).toBeTruthy();
     expect(api.archiveNote).not.toHaveBeenCalled();
     expect(screen.getAllByRole('tab')).toHaveLength(2);
+  });
+
+  it('⚙ で設定画面に切り替わり (タブ列は残る)、もう一度 ⚙・Esc・タブを押すとエディタに戻る (spec 01 D25)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const cog = screen.getByRole('button', { name: '設定' });
+    expect(cog.closest('.tabbar')).not.toBeNull();
+    expect(cog.previousElementSibling?.getAttribute('aria-label')).toBe('プレビュー');
+    expect(cog.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(cog);
+    expect(await screen.findByRole('region', { name: '設定' })).toBeTruthy();
+    expect(cog.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('.toolbar')).toBeNull();
+    expect((container.querySelector('.workspace') as HTMLElement).hidden).toBe(true);
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+
+    fireEvent.click(cog);
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+    fireEvent.click(cog);
+    await screen.findByRole('region', { name: '設定' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+    fireEvent.click(cog);
+    await screen.findByRole('region', { name: '設定' });
+    fireEvent.click(screen.getByRole('tab', { name: /別のメモ/ }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+    expect((container.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('設定画面の右上の「戻る」は Esc と同じく閉じ、開いていたタブのまま戻る (spec 01 D25)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const region = await screen.findByRole('region', { name: '設定' });
+    const back = within(region).getByRole('button', { name: 'エディタに戻る' });
+    expect(back.getAttribute('title')).toContain('Esc');
+
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+    expect((container.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: '設定' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('文字サイズは 極小・小・中・大 の 4 段。px は設定画面で数字で決める (spec 01 D25)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const slider = screen.getByRole('slider', { name: '文字サイズ' }) as HTMLInputElement;
+    expect(slider.min).toBe('0');
+    expect(slider.max).toBe('3');
+    expect(slider.value).toBe('2');
+    expect(screen.getByText('中 14px')).toBeTruthy();
+    fireEvent.change(slider, { target: { value: '3' } });
+    expect(await screen.findByText('大 18px')).toBeTruthy();
+    await waitFor(() => expect(localStorage.getItem('pugi.font_level')).toBe('3'));
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const big = (await screen.findByRole('spinbutton', { name: '大 (px)' })) as HTMLInputElement;
+    expect(big.value).toBe('18');
+    fireEvent.change(big, { target: { value: '20' } });
+    await waitFor(() => expect(localStorage.getItem('pugi.font_levels')).toBe('11,12,14,20'));
+
+    const family = screen.getByRole('combobox', { name: '書体' }) as HTMLInputElement;
+    fireEvent.change(family, { target: { value: 'BIZ UDGothic' } });
+    await waitFor(() => expect(localStorage.getItem('pugi.font_family')).toBe('BIZ UDGothic'));
+    expect((screen.getByTestId('font-sample') as HTMLElement).style.fontFamily).toContain('BIZ UDGothic');
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    expect(await screen.findByText('大 20px')).toBeTruthy();
+  });
+
+  it('保持期間と言語は、チェックした物だけを欄に出す。1 つは残す。いまのタブの値は外れていても出す。新しいメモは既定の言語 (spec 01 D25)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    const durations = screen.getByRole('group', { name: '保持期間の一覧' });
+    for (const label of ['1時間', '6時間', '12時間', '24時間', '7日間']) {
+      fireEvent.click(within(durations).getByRole('checkbox', { name: label }));
+    }
+    // 残った 3日間 は外せない
+    const last = within(durations).getByRole('checkbox', { name: '3日間' }) as HTMLInputElement;
+    expect(last.checked).toBe(true);
+    expect(last.disabled).toBe(true);
+    await waitFor(() => expect(localStorage.getItem('pugi.durations')).toBe('259200000'));
+
+    const languages = screen.getByRole('group', { name: '言語の一覧' });
+    for (const l of LANGS_TO_DROP) fireEvent.click(within(languages).getByRole('checkbox', { name: l }));
+    fireEvent.change(screen.getByRole('combobox', { name: '新しいメモの言語' }), { target: { value: 'python' } });
+    await waitFor(() => expect(localStorage.getItem('pugi.default_language')).toBe('python'));
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => expect(container.querySelector('.toolbar')).not.toBeNull());
+    // いまのタブ (1時間・Markdown) は一覧から外したが、このタブでは出す
+    const [dur, lang] = Array.from(container.querySelectorAll('.toolbar select')) as HTMLSelectElement[];
+    expect(Array.from(dur.options).map((o) => o.textContent)).toEqual(['1時間', '3日間']);
+    expect(Array.from(lang.options).map((o) => o.textContent)).toEqual(['Markdown', 'Python', 'SQL']);
+
+    fireEvent.click(screen.getByRole('tab', { name: /別のメモ/ }));
+    await waitFor(() => expect(Array.from(dur.options).map((o) => o.textContent)).toEqual(['3日間']));
+
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true });
+    await waitFor(() => expect(api.createNote).toHaveBeenCalledWith('python', 259_200_000));
+  });
+
+  it('✕ は既定で窓を隠してトレイに残す (書きかけを保存してから)。「終了する」を選ぶと閉じる (spec 01 D25)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(closeRequested).not.toBeNull());
+    typeInto(container, 'X');
+    const ev = { preventDefault: vi.fn() };
+    await closeRequested!(ev);
+    expect(ev.preventDefault).toHaveBeenCalled();
+    expect(calls).toContain('save:# 見出し\n\n本文X');
+    expect(api.hideWindow).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    fireEvent.click(await screen.findByRole('radio', { name: '終了する' }));
+    await waitFor(() => expect(localStorage.getItem('pugi.close_action')).toBe('quit'));
+    const ev2 = { preventDefault: vi.fn() };
+    vi.mocked(api.hideWindow).mockClear();
+    await closeRequested!(ev2);
+    expect(ev2.preventDefault).not.toHaveBeenCalled();
+    expect(api.hideWindow).not.toHaveBeenCalled();
+  });
+
+  it('トレイの「新しいメモ」はメモを足して開き、「終了」は書きかけを保存してから終える (spec 01 D25)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(trayNewNote && quitRequested).toBeTruthy());
+    trayNewNote!();
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    expect(screen.getByRole('tab', { name: /無題のメモ/ }).getAttribute('aria-selected')).toBe('true');
+
+    typeInto(container, 'Y');
+    quitRequested!();
+    await waitFor(() => expect(api.quitApp).toHaveBeenCalled());
+    expect(calls).toContain('save:Y');
+  });
+
+  it('サインインで起動は OS の登録を読み、押すと登録する。既定に戻すは画面の好みだけ戻す (spec 01 D25)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const auto = (await screen.findByRole('checkbox', { name: 'サインインしたら起動する' })) as HTMLInputElement;
+    await waitFor(() => expect(api.autostartStatus).toHaveBeenCalled());
+    expect(auto.checked).toBe(false);
+    fireEvent.click(auto);
+    await waitFor(() => expect(api.setAutostart).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(auto.checked).toBe(true));
+
+    fireEvent.click(screen.getByRole('radio', { name: '終了する' }));
+    await waitFor(() => expect(localStorage.getItem('pugi.close_action')).toBe('quit'));
+    fireEvent.click(screen.getByRole('button', { name: '既定に戻す' }));
+    await waitFor(() => expect(localStorage.getItem('pugi.close_action')).toBe('tray'));
+    expect(api.setAutostart).toHaveBeenCalledTimes(1);
   });
 
   it('AI のフォームは切り替えずに足し、開くと右がフォーム・左は Schema を読むだけ。完了で答えを Rust に渡す (spec 04 D1)', async () => {
@@ -362,18 +553,6 @@ describe('App', () => {
     expect(light.getAttribute('aria-pressed')).toBe('true');
     expect(dark.getAttribute('aria-pressed')).toBe('false');
     expect(localStorage.getItem('pugi.theme')).toBe('light');
-  });
-
-  it('文字サイズはスライダーで 1px ずつ変わり、数字を見せて覚える (spec 01 D21)', async () => {
-    start();
-    await screen.findByRole('tab', { name: /見出し/ });
-    const slider = screen.getByRole('slider', { name: '文字サイズ' }) as HTMLInputElement;
-    expect(slider.min).toBe('11');
-    expect(slider.max).toBe('32');
-    expect(slider.value).toBe('14');
-    fireEvent.change(slider, { target: { value: '17' } });
-    expect(await screen.findByText('17px')).toBeTruthy();
-    await waitFor(() => expect(localStorage.getItem('pugi.font_size')).toBe('17'));
   });
 
   it('タブがあふれていないときは、左右の送りボタンを出さない (spec 01 D21)', async () => {

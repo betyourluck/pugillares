@@ -33,8 +33,19 @@ export const api = {
   /** Claude Code に登録する 1 行 (鍵が入る)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
   mcpConnectLine: () => invoke<string>('mcp_connect_line'),
   benchReady: () => invoke<void>('bench_ready'),
-  /** 窓を出す。窓を隠したまま起動する形 (visible: false) のとき、画面ができてから呼ぶ。出ていれば何もしない */
-  showWindow: () => getCurrentWindow().show(),
+  /** 画面ができた。窓を出す (隠したまま起動する形のとき)。サインインで起動したときは出さずトレイで待つ (spec 01 D25) */
+  windowReady: () => invoke<void>('window_ready'),
+  /** 窓を隠す。✕ で閉じたときの動きが tray のとき (spec 01 D25)。トレイの絵で戻る */
+  hideWindow: () => getCurrentWindow().hide(),
+  /** アプリを終える。呼ぶ前に書きかけを保存しておく */
+  quitApp: () => invoke<void>('quit_app'),
+  /** サインインで起動するよう OS に登録されているか */
+  autostartStatus: () => invoke<boolean>('autostart_status'),
+  setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
+  /** トレイのメニューの「新しいメモ」。Rust が窓を出してから送る */
+  onTrayNewNote: (cb: () => void): Promise<UnlistenFn> => listen('tray_new_note', () => cb()),
+  /** トレイのメニューの「終了」。書きかけを保存して quitApp を呼ぶ */
+  onQuitRequested: (cb: () => void): Promise<UnlistenFn> => listen('quit_requested', () => cb()),
   /** 画面側のタイトルバーの窓のボタン (spec 01 D19)。閉じるは onCloseRequested を通る (書きかけを保存してから閉じる) */
   minimizeWindow: () => getCurrentWindow().minimize(),
   toggleMaximizeWindow: () => getCurrentWindow().toggleMaximize(),
@@ -47,8 +58,10 @@ export const api = {
   /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。タブは足すが切り替えない */
   onNoteAdded: (cb: (note: Note) => void): Promise<UnlistenFn> => listen<{ note: Note }>('note_added', (e) => cb(e.payload.note)),
   onMcpStatus: (cb: (s: McpStatus) => void): Promise<UnlistenFn> => listen<McpStatus>('mcp_status', (e) => cb(e.payload)),
-  /** 閉じる前に呼ぶ。preventDefault しないので、終わったら窓は閉じる (capabilities の window:allow-destroy が要る) */
-  onCloseRequested: (cb: () => Promise<void>): Promise<UnlistenFn> => getCurrentWindow().onCloseRequested(cb),
+  /** 閉じる前に呼ぶ。preventDefault しなければ、終わったら窓は閉じる (capabilities の window:allow-destroy が要る)。
+   *  preventDefault すると閉じない (トレイにしまうとき — spec 01 D25) */
+  onCloseRequested: (cb: (e: { preventDefault(): void }) => Promise<void>): Promise<UnlistenFn> =>
+    getCurrentWindow().onCloseRequested(cb),
 };
 
 export type Api = typeof api;

@@ -4,7 +4,7 @@
 // Tauri は押した要素そのものに属性があるときだけ動かすので、タブとボタンには付けない
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Plus, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Plus, Search, Settings, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
@@ -22,6 +22,9 @@ interface Props {
   previewOn: boolean;
   onTogglePreview(): void;
   onSearch(): void;
+  /** 設定画面が出ているか (⚙ の押された状態 — spec 01 D25) */
+  settingsOn: boolean;
+  onToggleSettings(): void;
 }
 
 /** タブの説明。フォーム (spec 04) は今の状態を添える */
@@ -33,7 +36,7 @@ function tabTitle(n: Note, fresh: boolean): string {
   return fresh ? `${n.title}（AI が作ったメモ）` : n.title;
 }
 
-export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNew, previewOn, onTogglePreview, onSearch }: Props) {
+export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNew, previewOn, onTogglePreview, onSearch, settingsOn, onToggleSettings }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   /** タブがあふれているか。あふれたときだけ送りボタンを出す (spec 01 D21) */
   const [overflow, setOverflow] = useState(false);
@@ -165,6 +168,15 @@ export function TabBar({ notes, activeId, fresh, onSelect, onClose, onMove, onNe
           aria-pressed={previewOn}
         >
           <Eye size={17} aria-hidden="true" />
+        </button>
+        <button
+          className={`tb-btn${settingsOn ? ' pressed' : ''}`}
+          onClick={onToggleSettings}
+          title="設定"
+          aria-label="設定"
+          aria-pressed={settingsOn}
+        >
+          <Settings size={16} aria-hidden="true" />
         </button>
       </div>
       <WindowControls platform={platform} />

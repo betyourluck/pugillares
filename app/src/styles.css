@@ -376,7 +376,7 @@ select {
 }
 
 .font-value {
-  min-width: 34px;
+  min-width: 64px;
   color: var(--text-main);
   font-variant-numeric: tabular-nums;
 }
@@ -960,23 +960,18 @@ body.resizing {
   color: var(--danger-color);
 }
 
-.modal.mcp-settings {
-  width: min(560px, 92vw);
+.mcp-settings {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.modal.mcp-settings h2 {
-  margin: 0;
-}
-
-.modal .mcp-state {
+.mcp-settings .mcp-state {
   margin: 0;
   color: var(--text-main);
 }
 
-.modal .mcp-state.failed {
+.mcp-settings .mcp-state.failed {
   color: var(--danger-color);
 }
 
@@ -1002,7 +997,7 @@ body.resizing {
   font: inherit;
 }
 
-.modal .mcp-hint {
+.mcp-settings .mcp-hint {
   margin: 6px 0 0;
   color: var(--text-dim);
   font-size: 12px;
@@ -1017,14 +1012,219 @@ body.resizing {
   font-size: 12px;
 }
 
-.modal .mcp-error {
+.mcp-settings .mcp-error {
   margin: 0;
   color: var(--danger-color);
 }
 
-.modal .mcp-note {
+.mcp-settings .mcp-note {
   margin: 0;
   color: var(--accent-hover);
+}
+
+/* --- 設定画面 (spec 01 D25)。エディタの所と入れ替わる。左に見出し、右に中身 --- */
+.workspace[hidden] {
+  display: none;
+}
+
+.settings {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* 右上の「戻る」(Esc と同じ)。本文が送られても右上に残る。右は縦の送り棒の分あける */
+.settings-back {
+  position: absolute;
+  top: 12px;
+  right: 24px;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.settings-back:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.settings-back:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.settings-nav {
+  flex: none;
+  width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px;
+  background: var(--bg-toolbar);
+  border-right: 1px solid var(--border-color);
+}
+
+.settings-nav-item {
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.settings-body {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 8px 32px 32px;
+}
+
+.settings-section {
+  max-width: 640px;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scroll-margin-top: 8px;
+}
+
+.settings-section h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.settings-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger-color);
+}
+
+.settings-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.settings-choice input {
+  accent-color: var(--accent-primary);
+  margin: 0;
+}
+
+.settings-choice input:disabled + span {
+  color: var(--text-muted);
+}
+
+.settings-input {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  max-width: 320px;
+}
+
+.settings-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+.settings-sample {
+  max-width: 560px;
+  padding: 10px 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-levels {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.settings-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.settings-px {
+  width: 64px;
+}
+
+.settings-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px 16px;
+}
+
+.settings-foot {
+  max-width: 640px;
+  padding-top: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .settings-nav {
+    display: none;
+  }
+  .settings-body {
+    padding: 8px 16px 24px;
+  }
 }
 
 /* --- フォームのタブ (spec 04 D1)。部品 (rjsf) の素の HTML に、アプリの色を当てる --- */
