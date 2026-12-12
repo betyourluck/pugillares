@@ -106,7 +106,7 @@ Windows のメモ帳はバグが多く機能が少ない。
   まとめて閉じても確認せず、Ctrl+Shift+T 1 回でまとめて戻す。`delete_all_notes` は外した（data_contract v13）。ルーラーがメニューや一覧の窓の前に出ていたのを直した（failures #13 —
   `isolation` で閉じ込めると起動が約 +50 ms 遅くなったので、CodeMirror の欄の z-index を下げる形）。Rust 55 本・画面 85 本。起動時間は差が見分けられない。利用者が実機で確かめた（2026-12-13）。
 - 窓は起動してすぐ出す（spec 01 D15）。
-- GitHub に公開して push 済み（main、2026-12-12 の `7d40ed9` まで）。**次は Mac の確認**（spec 01 D5: GitHub Actions の macOS ランナーでビルド・自動テスト・起動時間。D19 の Mac のタイトルバーもそこで見る）。
+- GitHub に公開して push 済み（main、2026-12-13 の `ffd74c3` まで）。**次は Mac の確認**（spec 01 D5: GitHub Actions の macOS ランナーでビルド・自動テスト・起動時間。D19 の Mac のタイトルバーもそこで見る）。
 
 ## コマンド
 
