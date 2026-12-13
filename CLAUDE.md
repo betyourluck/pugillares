@@ -113,6 +113,7 @@ Windows のメモ帳はバグが多く機能が少ない。
   同じランナーで P0 の `blank` と交互に測ると、製品は `blank` より約 1.4 秒遅い。起動の各段に時刻を打つと（data_contract v16 の BenchHook.marks）、大半は
   画面から Rust を呼ぶ 2 回（`window_ready` 816 ms・`list_notes` 236 ms。Windows では 36・21 ms）。async にしても縮まなかった（「メインスレッドで待つ」の推定は外れ、同期に戻した — data_contract v18）。窓の写真で D19 の配置（左に赤・黄・緑）を見た。
   Mac の窓の設定に `create: false` が抜けていたのを直した（failures #14）。結果は spec 01「P1 の結果 — Mac」。
+- **テーマの切り替えをタイトルバーの太陽と月のトグルにした**（spec 01 D27）: 目と ⚙ の間、今のテーマの絵（ダークは月）。道具の帯の「ライト｜ダーク」は外した。画面 86 本。起動時間は差が見分けられない。
 - GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で `window_ready`・`list_notes` が遅い理由（IPC そのものか中身か — spec 01「P1 の結果 — Mac」の内訳）。
 
 ## コマンド

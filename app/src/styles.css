@@ -445,49 +445,6 @@ select {
   cursor: default;
 }
 
-.toolbar-sep {
-  width: 1px;
-  height: 20px;
-  background: var(--border-color);
-  margin: 0 4px;
-  flex: none;
-}
-
-/* テーマの 2 つ並び。いま表示している側が on (spec 01 D21) */
-.segmented {
-  display: inline-flex;
-  height: 28px;
-  padding: 2px;
-  gap: 2px;
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background: var(--bg-tertiary);
-  flex: none;
-}
-
-.segmented button {
-  border: none;
-  border-radius: 5px;
-  background: none;
-  padding: 0 12px;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-
-.segmented button:hover {
-  color: var(--text-main);
-}
-
-.segmented button.on {
-  background: var(--bg-secondary);
-  color: var(--text-main);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
-}
-
-:root[data-theme='dark'] .segmented button.on {
-  background: var(--bg-active);
-}
-
 .countdown {
   font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;

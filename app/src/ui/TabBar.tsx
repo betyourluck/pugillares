@@ -5,8 +5,9 @@
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Plus, Search, Settings, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
+import type { Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
 import { TabMenu, type TabAction } from './TabMenu';
@@ -29,6 +30,9 @@ interface Props {
   previewOn: boolean;
   onTogglePreview(): void;
   onSearch(): void;
+  /** 今のテーマ。⚙ の左のトグルは今のテーマの絵を出す (ダークは月 — spec 01 D27) */
+  theme: Theme;
+  onToggleTheme(): void;
   /** 設定画面が出ているか (⚙ の押された状態 — spec 01 D25) */
   settingsOn: boolean;
   onToggleSettings(): void;
@@ -60,6 +64,8 @@ export function TabBar({
   previewOn,
   onTogglePreview,
   onSearch,
+  theme,
+  onToggleTheme,
   settingsOn,
   onToggleSettings,
   onTabAction,
@@ -249,6 +255,9 @@ export function TabBar({
           aria-pressed={previewOn}
         >
           <Eye size={17} aria-hidden="true" />
+        </button>
+        <button className="tb-btn" onClick={onToggleTheme} title={theme === 'dark' ? 'ライトにする' : 'ダークにする'} aria-label="テーマ">
+          {theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
         </button>
         <button
           className={`tb-btn${settingsOn ? ' pressed' : ''}`}

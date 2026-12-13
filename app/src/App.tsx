@@ -4,7 +4,7 @@ import { Archive, Copy, List, Ruler } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
-import { FONT_LEVEL_LABELS, clampLevel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs, type Theme } from './lib/prefs';
+import { FONT_LEVEL_LABELS, clampLevel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs } from './lib/prefs';
 import {
   DEFAULT_DURATION_MS,
   DURATIONS,
@@ -544,7 +544,6 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** 右のペイン (プレビュー・フォーム) が出ているか */
   const paneOpen = prefs.preview === 'split' || !!active?.form;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
-  const setTheme = (theme: Theme) => setPrefs((p) => (p.theme === theme ? p : { ...p, theme }));
   /** スライダーの塗りの長さ (0〜100%) */
   const fontPct = (prefs.fontLevel / 3) * 100;
   const durationChoices = visibleChoices(
@@ -577,6 +576,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           setShowSettings(false);
           hostRef.current?.toggleSearch();
         }}
+        theme={prefs.theme}
+        onToggleTheme={() => setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
         settingsOn={showSettings}
         onToggleSettings={() => (showSettings ? setShowSettings(false) : openSettings(null))}
         onTabAction={onTabAction}
@@ -650,15 +651,6 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             <Ruler size={14} aria-hidden="true" />
             <span className="label">ルーラー</span>
           </button>
-          <span className="toolbar-sep" aria-hidden="true" />
-          <div className="segmented" role="group" aria-label="テーマ">
-            <button className={prefs.theme === 'light' ? 'on' : ''} aria-pressed={prefs.theme === 'light'} onClick={() => setTheme('light')}>
-              ライト
-            </button>
-            <button className={prefs.theme === 'dark' ? 'on' : ''} aria-pressed={prefs.theme === 'dark'} onClick={() => setTheme('dark')}>
-              ダーク
-            </button>
-          </div>
         </div>
       )}
       {showSettings && (

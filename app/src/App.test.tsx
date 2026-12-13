@@ -275,7 +275,9 @@ describe('App', () => {
     await screen.findByRole('tab', { name: /見出し/ });
     const cog = screen.getByRole('button', { name: '設定' });
     expect(cog.closest('.tabbar')).not.toBeNull();
-    expect(cog.previousElementSibling?.getAttribute('aria-label')).toBe('プレビュー');
+    // 並びは 目・テーマ・⚙ (spec 01 D27 でテーマを ⚙ の左に入れた)
+    expect(cog.previousElementSibling?.getAttribute('aria-label')).toBe('テーマ');
+    expect(cog.previousElementSibling?.previousElementSibling?.getAttribute('aria-label')).toBe('プレビュー');
     expect(cog.getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.click(cog);
@@ -550,18 +552,22 @@ describe('App', () => {
     await waitFor(() => expect(container.querySelector('.cm-search')).toBeNull());
   });
 
-  it('テーマはいま表示している側が押されている。ライトを押すとライトになる (spec 01 D21)', async () => {
+  it('テーマはタイトルバーの ⚙ の左のトグル。今のテーマの絵 (ダークは月) を出し、押すとライト (太陽) になる。帯の 2 つ並びは無い (spec 01 D27)', async () => {
     start();
     await screen.findByRole('tab', { name: /見出し/ });
-    const light = screen.getByRole('button', { name: 'ライト' });
-    const dark = screen.getByRole('button', { name: 'ダーク' });
-    expect(dark.getAttribute('aria-pressed')).toBe('true');
-    expect(light.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(light);
+    expect(screen.queryByRole('button', { name: 'ライト' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ダーク' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'テーマ' });
+    expect(toggle.nextElementSibling?.getAttribute('aria-label')).toBe('設定');
+    expect(toggle.querySelector('svg.lucide-moon')).not.toBeNull();
+    expect(toggle.getAttribute('title')).toBe('ライトにする');
+    fireEvent.click(toggle);
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
-    expect(light.getAttribute('aria-pressed')).toBe('true');
-    expect(dark.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle.querySelector('svg.lucide-sun')).not.toBeNull();
+    expect(toggle.getAttribute('title')).toBe('ダークにする');
     expect(localStorage.getItem('pugi.theme')).toBe('light');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
   });
 
   it('タブがあふれていないときは、左右の送りボタンを出さない (spec 01 D21)', async () => {
