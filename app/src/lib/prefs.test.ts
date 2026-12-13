@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampSplit, fontPx, loadPrefs, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
+import { DEFAULT_PREFS, clampSplit, fontPx, levelPxs, loadPrefs, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -16,11 +16,12 @@ function memoryStorage(): Storage {
 }
 
 describe('prefs', () => {
-  it('何も無ければ既定 (ダーク・中 14px・ルーラーあり・一覧は全部・閉じるとトレイ)', () => {
+  it('何も無ければ既定 (ダーク・標準 14px・ルーラーあり・一覧は全部・閉じるとトレイ)', () => {
     const p = loadPrefs(memoryStorage());
     expect(p).toEqual(DEFAULT_PREFS);
     expect(fontPx(p)).toBe(14);
-    expect(p.fontLevels).toEqual([11, 12, 14, 18]);
+    expect(p.fontBase).toBe(14);
+    expect(p.fontLevel).toBe(2);
     expect(p.durations).toHaveLength(6);
     expect(p.languages).toHaveLength(10);
     expect(p.defaultLanguage).toBe('markdown');
@@ -32,8 +33,8 @@ describe('prefs', () => {
     const p = {
       ...DEFAULT_PREFS,
       theme: 'light' as const,
-      fontLevel: 3,
-      fontLevels: [10, 13, 15, 22] as [number, number, number, number],
+      fontLevel: 4,
+      fontBase: 16,
       fontFamily: 'BIZ UDGothic',
       ruler: false,
       preview: 'split' as const,
@@ -45,32 +46,55 @@ describe('prefs', () => {
     };
     savePrefs(p, s);
     expect(loadPrefs(s)).toEqual(p);
-    expect(fontPx(loadPrefs(s))).toBe(22);
+    expect(fontPx(loadPrefs(s))).toBe(24);
   });
   it('壊れた値は既定か範囲内に寄せる', () => {
     const s = memoryStorage();
     s.setItem('pugi.theme', 'purple');
     s.setItem('pugi.font_level', '9');
-    s.setItem('pugi.font_levels', '11,abc,14');
+    s.setItem('pugi.font_base', 'abc');
     s.setItem('pugi.durations', '5,6');
     s.setItem('pugi.languages', 'cobol');
     s.setItem('pugi.default_language', 'cobol');
     s.setItem('pugi.close_action', 'explode');
     const p = loadPrefs(s);
     expect(p.theme).toBe('dark');
-    expect(p.fontLevel).toBe(3);
-    expect(p.fontLevels).toEqual([11, 12, 14, 18]);
+    expect(p.fontLevel).toBe(4);
+    expect(p.fontBase).toBe(14);
     expect(p.durations).toEqual(DEFAULT_PREFS.durations);
     expect(p.languages).toEqual(DEFAULT_PREFS.languages);
     expect(p.defaultLanguage).toBe('markdown');
     expect(p.closeAction).toBe('tray');
-    s.setItem('pugi.font_levels', '2,12,14,99');
-    expect(loadPrefs(s).fontLevels).toEqual([8, 12, 14, 48]);
+    s.setItem('pugi.font_base', '99');
+    expect(loadPrefs(s).fontBase).toBe(48);
+    s.setItem('pugi.font_base', '2');
+    expect(loadPrefs(s).fontBase).toBe(8);
+  });
+  it('5 段の px は標準 × 0.75・0.875・1・1.25・1.5 を四捨五入し、8〜48 に寄せる (spec 01 D28)', () => {
+    expect(levelPxs(14)).toEqual([11, 12, 14, 18, 21]);
+    expect(levelPxs(16)).toEqual([12, 14, 16, 20, 24]);
+    expect(levelPxs(40)).toEqual([30, 35, 40, 48, 48]);
+    expect(levelPxs(8)).toEqual([8, 8, 8, 10, 12]);
+    expect(fontPx({ fontLevel: 4, fontBase: 14 })).toBe(21);
+  });
+  it('D25 の 4 段の px (pugi.font_levels) は、3 つ目 (中) を標準として読み、書くときに消す。段の番号はそのまま (spec 01 D28)', () => {
+    const s = memoryStorage();
+    s.setItem('pugi.font_levels', '10,13,15,22');
+    s.setItem('pugi.font_level', '3');
+    const p = loadPrefs(s);
+    expect(p.fontBase).toBe(15);
+    expect(p.fontLevel).toBe(3);
+    savePrefs(p, s);
+    expect(s.getItem('pugi.font_levels')).toBeNull();
+    expect(s.getItem('pugi.font_base')).toBe('15');
+    // font_base があれば font_levels は見ない
+    s.setItem('pugi.font_levels', '10,13,30,22');
+    expect(loadPrefs(s).fontBase).toBe(15);
   });
   it('今の版の px (pugi.font_size) は一番近い段に寄せる (spec 01 D25)', () => {
     const s = memoryStorage();
     s.setItem('pugi.font_size', '20');
-    expect(loadPrefs(s).fontLevel).toBe(3);
+    expect(loadPrefs(s).fontLevel).toBe(4);
     s.setItem('pugi.font_size', '13');
     expect(loadPrefs(s).fontLevel).toBe(1);
     s.setItem('pugi.font_level', '0');
@@ -99,7 +123,7 @@ describe('prefs', () => {
       preview: 'split' as const,
       splitRatio: 0.3,
       fontLevel: 0,
-      fontLevels: [9, 10, 11, 12] as [number, number, number, number],
+      fontBase: 20,
       fontFamily: 'Meiryo',
       durations: [3_600_000],
       languages: ['sql' as const],
@@ -119,10 +143,11 @@ describe('prefs', () => {
     expect(loadPrefs(s).splitRatio).toBe(0.5);
     expect(clampSplit(Number.NaN)).toBe(0.5);
   });
-  it('Ctrl+ホイールは 4 段を 1 つずつ。端で止まる (spec 01 D25)', () => {
+  it('Ctrl+ホイールは 5 段を 1 つずつ。端で止まる (spec 01 D25・D28)', () => {
     expect(zoomStep(2, 1)).toBe(3);
     expect(zoomStep(2, -1)).toBe(1);
-    expect(zoomStep(3, 1)).toBe(3);
+    expect(zoomStep(3, 1)).toBe(4);
+    expect(zoomStep(4, 1)).toBe(4);
     expect(zoomStep(0, -1)).toBe(0);
   });
 });

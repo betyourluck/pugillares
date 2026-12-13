@@ -315,23 +315,25 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: '設定' }).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('文字サイズは 極小・小・中・大 の 4 段。px は設定画面で数字で決める (spec 01 D25)', async () => {
+  it('文字サイズは 極小・小・標準・大・特大 の 5 段で、標準の px からの比率。設定画面は標準の px だけ (spec 01 D28)', async () => {
     start();
     await screen.findByRole('tab', { name: /見出し/ });
     const slider = screen.getByRole('slider', { name: '文字サイズ' }) as HTMLInputElement;
     expect(slider.min).toBe('0');
-    expect(slider.max).toBe('3');
+    expect(slider.max).toBe('4');
     expect(slider.value).toBe('2');
-    expect(screen.getByText('中 14px')).toBeTruthy();
-    fireEvent.change(slider, { target: { value: '3' } });
-    expect(await screen.findByText('大 18px')).toBeTruthy();
-    await waitFor(() => expect(localStorage.getItem('pugi.font_level')).toBe('3'));
+    expect(screen.getByText('標準 14px')).toBeTruthy();
+    fireEvent.change(slider, { target: { value: '4' } });
+    expect(await screen.findByText('特大 21px')).toBeTruthy();
+    await waitFor(() => expect(localStorage.getItem('pugi.font_level')).toBe('4'));
 
     fireEvent.click(screen.getByRole('button', { name: '設定' }));
-    const big = (await screen.findByRole('spinbutton', { name: '大 (px)' })) as HTMLInputElement;
-    expect(big.value).toBe('18');
-    fireEvent.change(big, { target: { value: '20' } });
-    await waitFor(() => expect(localStorage.getItem('pugi.font_levels')).toBe('11,12,14,20'));
+    const base = (await screen.findByRole('spinbutton', { name: '標準 (px)' })) as HTMLInputElement;
+    expect(screen.queryByRole('spinbutton', { name: '大 (px)' })).toBeNull();
+    expect(base.value).toBe('14');
+    fireEvent.change(base, { target: { value: '16' } });
+    await waitFor(() => expect(localStorage.getItem('pugi.font_base')).toBe('16'));
+    expect(screen.getByText('極小 12・小 14・標準 16・大 20・特大 24 px')).toBeTruthy();
 
     const family = screen.getByRole('combobox', { name: '書体' }) as HTMLInputElement;
     fireEvent.change(family, { target: { value: 'BIZ UDGothic' } });
@@ -339,7 +341,7 @@ describe('App', () => {
     expect((screen.getByTestId('font-sample') as HTMLElement).style.fontFamily).toContain('BIZ UDGothic');
 
     fireEvent.click(screen.getByRole('button', { name: '設定' }));
-    expect(await screen.findByText('大 20px')).toBeTruthy();
+    expect(await screen.findByText('特大 24px')).toBeTruthy();
   });
 
   it('保持期間と言語は、チェックした物だけを欄に出す。1 つは残す。いまのタブの値は外れていても出す。新しいメモは既定の言語 (spec 01 D25)', async () => {

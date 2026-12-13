@@ -10,9 +10,9 @@ import {
   MIN_FONT,
   cssFontFamily,
   fontPx,
+  levelPxs,
   normalizePrefs,
   resetPrefs,
-  type FontLevels,
   type Prefs,
 } from '../lib/prefs';
 import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus } from '../lib/types';
@@ -174,21 +174,11 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             </div>
           </div>
           <div className="settings-field">
-            <span className="settings-label">文字サイズ (エディタの帯のスライダーの 4 段)</span>
+            <span className="settings-label">標準の文字サイズ (エディタの帯のスライダーは、ここからの比率の 5 段)</span>
             <div className="settings-levels">
-              {FONT_LEVEL_LABELS.map((label, i) => (
-                <LevelInput
-                  key={label}
-                  label={label}
-                  value={prefs.fontLevels[i]}
-                  onCommit={(px) => {
-                    const fontLevels = [...prefs.fontLevels] as FontLevels;
-                    fontLevels[i] = px;
-                    patch({ fontLevels });
-                  }}
-                />
-              ))}
+              <LevelInput label="標準" value={prefs.fontBase} onCommit={(px) => patch({ fontBase: px })} />
             </div>
+            <p className="settings-hint">{levelPxs(prefs.fontBase).map((px, i) => `${FONT_LEVEL_LABELS[i]} ${px}`).join('・')} px</p>
             <p className="settings-hint">
               {MIN_FONT}〜{MAX_FONT} px。Ctrl+ホイールでも段が変わります。
             </p>

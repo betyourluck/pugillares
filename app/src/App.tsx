@@ -545,7 +545,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const paneOpen = prefs.preview === 'split' || !!active?.form;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
   /** スライダーの塗りの長さ (0〜100%) */
-  const fontPct = (prefs.fontLevel / 3) * 100;
+  const fontPct = (prefs.fontLevel / (FONT_LEVEL_LABELS.length - 1)) * 100;
   const durationChoices = visibleChoices(
     DURATIONS,
     DURATIONS.filter((d) => prefs.durations.includes(d.ms)),
@@ -618,7 +618,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               className="font-slider"
               aria-label="文字サイズ"
               min={0}
-              max={3}
+              max={FONT_LEVEL_LABELS.length - 1}
               step={1}
               value={prefs.fontLevel}
               aria-valuetext={`${FONT_LEVEL_LABELS[prefs.fontLevel]} ${px}px`}

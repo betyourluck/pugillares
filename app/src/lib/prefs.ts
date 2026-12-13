@@ -6,14 +6,13 @@ export type Theme = 'dark' | 'light';
 export type PreviewMode = 'off' | 'split';
 /** ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか (spec 01 D25) */
 export type CloseAction = 'tray' | 'quit';
-export type FontLevels = [number, number, number, number];
 
 export interface Prefs {
   theme: Theme;
-  /** 文字サイズの段。0〜3 = 極小・小・中・大 (spec 01 D25) */
+  /** 文字サイズの段。0〜4 = 極小・小・標準・大・特大 (spec 01 D28) */
   fontLevel: number;
-  /** 各段の px。設定画面で数字で決める */
-  fontLevels: FontLevels;
+  /** 標準の文字サイズ (px)。各段は ここ × FONT_RATIOS。設定画面で数字で決める */
+  fontBase: number;
   /** 書体。空なら既定の並び */
   fontFamily: string;
   ruler: boolean;
@@ -29,7 +28,10 @@ export interface Prefs {
   closeAction: CloseAction;
 }
 
-export const FONT_LEVEL_LABELS = ['極小', '小', '中', '大'] as const;
+export const FONT_LEVEL_LABELS = ['極小', '小', '標準', '大', '特大'] as const;
+/** 各段の比率 (spec 01 D28 — 利用者が選んだ。標準 14 で 11・12・14・18・21) */
+export const FONT_RATIOS = [0.75, 0.875, 1, 1.25, 1.5] as const;
+const MAX_LEVEL = FONT_LEVEL_LABELS.length - 1;
 export const MIN_FONT = 8;
 export const MAX_FONT = 48;
 /** 既定の書体の並び。Fira Code は合字で |---| が線の絵になる */
@@ -40,6 +42,8 @@ const KEYS = {
   /** v12 で廃止。pugi.font_level が無いときだけ読む */
   fontSize: 'pugi.font_size',
   fontLevel: 'pugi.font_level',
+  fontBase: 'pugi.font_base',
+  /** v19 で廃止 (D25 の 4 段の px)。pugi.font_base が無いときだけ 3 つ目 (中) を標準として読む */
   fontLevels: 'pugi.font_levels',
   fontFamily: 'pugi.font_family',
   ruler: 'pugi.ruler',
@@ -54,7 +58,7 @@ const KEYS = {
 export const DEFAULT_PREFS: Prefs = {
   theme: 'dark',
   fontLevel: 2,
-  fontLevels: [11, 12, 14, 18],
+  fontBase: 14,
   fontFamily: '',
   ruler: true,
   preview: 'off',
@@ -75,8 +79,13 @@ export function cssFontFamily(name: string): string {
   return `'${n}', monospace`;
 }
 
-export function fontPx(p: Pick<Prefs, 'fontLevel' | 'fontLevels'>): number {
-  return p.fontLevels[clampLevel(p.fontLevel)];
+/** 標準の px から 5 段の px。四捨五入して 8〜48 に寄せる */
+export function levelPxs(base: number): number[] {
+  return FONT_RATIOS.map((r) => clampFontSize(base * r));
+}
+
+export function fontPx(p: Pick<Prefs, 'fontLevel' | 'fontBase'>): number {
+  return levelPxs(p.fontBase)[clampLevel(p.fontLevel)];
 }
 
 export function clampFontSize(n: number): number {
@@ -86,16 +95,16 @@ export function clampFontSize(n: number): number {
 
 export function clampLevel(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_PREFS.fontLevel;
-  return Math.min(3, Math.max(0, Math.round(n)));
+  return Math.min(MAX_LEVEL, Math.max(0, Math.round(n)));
 }
 
-/** Ctrl+ホイールの 1 段。4 段を 1 つずつ、端で止まる (spec 01 D25) */
+/** Ctrl+ホイールの 1 段。5 段を 1 つずつ、端で止まる (spec 01 D25・D28) */
 export function zoomStep(level: number, step: 1 | -1): number {
   return clampLevel(level + step);
 }
 
 /** px に一番近い段。同じ近さなら小さい方 */
-function nearestLevel(px: number, levels: FontLevels): number {
+function nearestLevel(px: number, levels: number[]): number {
   let best = 0;
   levels.forEach((l, i) => {
     if (Math.abs(l - px) < Math.abs(levels[best] - px)) best = i;
@@ -109,12 +118,13 @@ export function clampSplit(n: number): number {
   return Math.round(Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, n)) * 100) / 100;
 }
 
-function parseLevels(raw: string | null): FontLevels {
-  if (raw === null) return [...DEFAULT_PREFS.fontLevels];
-  const parts = raw.split(',').map((x) => x.trim());
+/** 標準の px。pugi.font_base が無ければ、D25 の 4 段の px (pugi.font_levels) の 3 つ目 (中) を読む (spec 01 D28) */
+function parseBase(base: string | null, oldLevels: string | null): number {
   // 空の文字列は Number で 0 になるので、数字だけのものを受ける
-  if (parts.length !== 4 || parts.some((x) => !/^\d+$/.test(x))) return [...DEFAULT_PREFS.fontLevels];
-  return parts.map((x) => clampFontSize(Number(x))) as FontLevels;
+  if (base !== null) return /^\d+$/.test(base.trim()) ? clampFontSize(Number(base)) : DEFAULT_PREFS.fontBase;
+  const parts = oldLevels?.split(',').map((x) => x.trim()) ?? [];
+  if (parts.length === 4 && /^\d+$/.test(parts[2])) return clampFontSize(Number(parts[2]));
+  return DEFAULT_PREFS.fontBase;
 }
 
 /** 決まった並び (all) のうち、picked にあるものだけ。1 つも無ければ全部 */
@@ -141,7 +151,7 @@ export function normalizePrefs(p: Prefs): Prefs {
   return {
     ...p,
     fontLevel: clampLevel(p.fontLevel),
-    fontLevels: p.fontLevels.map(clampFontSize) as FontLevels,
+    fontBase: clampFontSize(p.fontBase),
     fontFamily: p.fontFamily.trim(),
     durations,
     languages,
@@ -162,18 +172,18 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
   const preview = storage.getItem(KEYS.preview);
   const split = storage.getItem(KEYS.splitRatio);
   const close = storage.getItem(KEYS.closeAction);
-  const fontLevels = parseLevels(storage.getItem(KEYS.fontLevels));
+  const fontBase = parseBase(storage.getItem(KEYS.fontBase), storage.getItem(KEYS.fontLevels));
   const fontLevel =
     level !== null
       ? clampLevel(Number.parseInt(level, 10))
       : oldSize !== null && Number.isFinite(Number.parseInt(oldSize, 10))
-        ? nearestLevel(Number.parseInt(oldSize, 10), fontLevels)
+        ? nearestLevel(Number.parseInt(oldSize, 10), levelPxs(fontBase))
         : DEFAULT_PREFS.fontLevel;
   const languages = parseList(storage.getItem(KEYS.languages), DEFAULT_PREFS.languages, (s) => s as Language);
   return normalizePrefs({
     theme: theme === 'light' ? 'light' : 'dark',
     fontLevel,
-    fontLevels,
+    fontBase,
     fontFamily: storage.getItem(KEYS.fontFamily) ?? '',
     ruler: ruler !== 'false',
     preview: preview === 'split' ? 'split' : 'off',
@@ -188,7 +198,8 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
 export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.theme, p.theme);
   storage.setItem(KEYS.fontLevel, String(p.fontLevel));
-  storage.setItem(KEYS.fontLevels, p.fontLevels.join(','));
+  storage.setItem(KEYS.fontBase, String(p.fontBase));
+  storage.removeItem(KEYS.fontLevels);
   storage.setItem(KEYS.fontFamily, p.fontFamily);
   storage.removeItem(KEYS.fontSize);
   storage.setItem(KEYS.ruler, p.ruler ? 'true' : 'false');
