@@ -22,6 +22,7 @@ import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
 import type { TabAction } from './ui/TabMenu';
 import type { SettingsSection } from './ui/SettingsPage';
+import { collectMarks, mark } from './lib/bench';
 
 const Preview = lazy(() => import('./preview/Preview'));
 // フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
@@ -347,6 +348,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   // --- 起動: エディタを作り、一覧を読み、最初のメモを開く ---
   useEffect(() => {
     let cancelled = false;
+    mark('app_effect');
     const host = new EditorHost(
       editorEl.current!,
       { theme: initialPrefs.theme, fontSize: fontPx(initialPrefs), fontFamily: initialPrefs.fontFamily, ruler: initialPrefs.ruler },
@@ -367,6 +369,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       (id, content) => api.updateNoteContent(id, content),
     );
     hostRef.current = host;
+    mark('host_created');
     if (initialPrefs.preview === 'split') host.setTextListener(setPreviewText);
 
     (async () => {
@@ -377,17 +380,20 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         list = [await api.createNote(p.defaultLanguage, newDuration(undefined, p.durations))];
       }
       if (cancelled) return;
+      mark('notes_listed');
       setNotes(list);
       notesRef.current = list;
       const first = list[0];
       host.open(first);
       setActiveId(first.id);
       host.focus();
+      mark('opened');
       // 窓を隠したまま起動する形では、ここで初めて窓が出る (サインインで起動したときは出さない)。出てから「入力できる」を知らせる
       await api.windowReady().catch(() => {});
       if (cancelled) return;
+      mark('window_ready');
       // 入力できるようになった時点の知らせ (PUGI_BENCH_OUT があるときだけ Rust が書く — spec 01 D9)
-      requestAnimationFrame(() => requestAnimationFrame(() => !cancelled && void api.benchReady()));
+      requestAnimationFrame(() => requestAnimationFrame(() => !cancelled && void api.benchReady(collectMarks())));
     })().catch((e) => fail(errorText(e)));
 
     return () => {

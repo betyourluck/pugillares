@@ -86,6 +86,11 @@ jobs:
         working-directory: .
         run: pwsh -File bench/app-startup/measure-mac.ps1 -Exe "$RUNNER_TEMP/app-visible" -Blank "$RUNNER_TEMP/p0-blank" -OutDir "$RUNNER_TEMP/startup"
 
+      # 起動の各段の中央値 (data_contract BenchHook.marks — spec 01 D5 の内訳)
+      - name: 起動の内訳
+        working-directory: .
+        run: pwsh -File bench/app-startup/marks.ps1 -Dir "$RUNNER_TEMP/startup"
+
       # D19 の Mac のタイトルバー (OS の赤・黄・緑とタブ列) の配置を見るための 1 枚。手ざわりは分からない
       - name: 窓の写真
         working-directory: .

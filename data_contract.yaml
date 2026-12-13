@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 15
+  version: 16
   updated: 2026-12-13
   changes:
+    - "v16 (2026-12-13, spec 01 D5 の内訳): BenchHook の行に marks (起動の各段の UNIX ミリ秒) を足し、bench_ready に引数 marks を足した。P0 の行にも nav_start・script を足した。台本 marks.ps1"
     - "v15 (2026-12-13, spec 01 D5): BenchHook.measure に Mac の台本 (measure-mac.ps1 — t_ready だけ) を足した。形は変えない"
     - "v14 (2026-12-13, spec 03 D6): McpSettings に allowedHosts (Host の検査に足す名前・既定は空) を足した。McpServer.guard の Host の行を改めた。bind は 127.0.0.1 のまま"
     - "v0 (2026-12-10, spec 01 rev0): 起票。前身 TrashNote の保存の形を観測として書き、Note と RetentionPolicy を draft で置いた"
@@ -170,7 +171,7 @@ commands:
   autostart_status: { args: {}, returns: boolean, doc: "spec 01 D25。サインインで起動するよう OS に登録されているか (Windows はログオン時の起動、Mac は LaunchAgent)" }
   set_autostart: { args: { enabled: boolean }, returns: boolean, doc: "OS の自動起動に登録する / 外す。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ。返すのは登録し直した後の状態。できなければ io" }
   quit_app: { args: {}, returns: null, doc: "spec 01 D25。アプリを終える。画面は書きかけを保存してから呼ぶ (トレイの「終了」・閉じたときが quit のとき)" }
-  bench_ready: { args: {}, returns: null, doc: "BenchHook。画面が入力できるようになった時点で 1 回呼ぶ。環境変数が無ければ何もしない" }
+  bench_ready: { args: { marks: "{ [名前]: UNIX ミリ秒 } — 画面の側の起動の各段 (BenchHook.marks)" }, returns: null, doc: "BenchHook。画面が入力できるようになった時点で 1 回呼ぶ。環境変数が無ければ何もしない" }
 
 CommandError:
   status: accepted
@@ -250,5 +251,18 @@ BenchHook:
     PUGI_BENCH_OUT: "追記する先のファイル"
     PUGI_BENCH_RUN: "行に入れる回の名前 (台本が付ける)"
     PUGI_BENCH_EXIT: "'1' なら書いた後に終わる"
-  line: "{ variant: 'app', run, pid, main_unix_ms, ready_unix_ms } — bench/p0-startup の ready.jsonl からメモリの 2 つ (mem_tree_bytes・proc_count) を除いた形"
-  measure: "bench/app-startup/build.ps1 と measure.ps1 (計測用の identifier dev.pugillares.bench.<形> でビルドし、利用者のメモに触らない)。Mac は .github/workflows/macos.yml が計測用の版を作り measure-mac.ps1 で測る (t_ready だけ — spec 01 D5)"
+  line: "{ variant: 'app', run, pid, main_unix_ms, ready_unix_ms, marks } — bench/p0-startup の ready.jsonl からメモリの 2 つ (mem_tree_bytes・proc_count) を除き、marks を足した形"
+  marks: # 起動の各段の UNIX ミリ秒 (spec 01 D5 の内訳 — Mac のランナーで製品が blank より約 1.5 秒遅い理由を測る)。取れなかった段は書かない
+    setup_start: "Rust: setup の始め (プラグインを組み込んだ後)"
+    window_built: "Rust: 主窓を作った (create_main_window の後)"
+    setup_end: "Rust: setup の終わり"
+    nav_start: "画面: performance.timeOrigin (WebKit / WebView2 がページを開き始めた)"
+    script: "画面: 束ねた JS の最初のモジュールを評価した (JS を読み終えた)"
+    main_eval: "画面: main.tsx の本文 (全モジュールを評価した — React の描画の前)"
+    app_effect: "画面: 起動の effect の始め (React の最初の描画の後)"
+    host_created: "画面: EditorHost (CodeMirror) ができた"
+    notes_listed: "画面: list_notes が返った (無ければ create_note の後)"
+    opened: "画面: 最初のメモを開いて focus した"
+    window_ready: "画面: window_ready が返った"
+  p0_line: "bench/p0-startup の行にも nav_start_unix_ms・script_unix_ms を足した (同じ意味。blank と区間を並べるため)"
+  measure: "bench/app-startup/build.ps1 と measure.ps1 (計測用の identifier dev.pugillares.bench.<形> でビルドし、利用者のメモに触らない)。Mac は .github/workflows/macos.yml が計測用の版を作り measure-mac.ps1 で測る (t_ready だけ — spec 01 D5)。区間の中央値は marks.ps1 (どちらの OS でも)"

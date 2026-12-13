@@ -254,7 +254,9 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().args([tray::AUTOSTART_ARG]).build())
         .manage(tray::Launch::new(tray::launched_by_autostart(std::env::args())))
         .setup(|app| {
+            bench::mark("setup_start");
             create_main_window(app.handle(), app.state::<tray::Launch>().hidden)?;
+            bench::mark("window_built");
             // トレイの絵は画面ができてから作る (window_ready)。画面が来なくても、窓を出す保険と同じ頃には作る
             tray::build_tray_later(app.handle(), SHOW_WINDOW_FALLBACK);
             let dir = app.path().app_data_dir()?.join("notes");
@@ -297,6 +299,7 @@ pub fn run() {
                     }
                 });
             }
+            bench::mark("setup_end");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

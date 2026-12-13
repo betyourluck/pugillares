@@ -31,7 +31,7 @@ export const api = {
   regenerateMcpToken: () => invoke<McpStatus>('regenerate_mcp_token'),
   /** Claude Code に登録する 1 行 (鍵が入る)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
   mcpConnectLine: () => invoke<string>('mcp_connect_line'),
-  benchReady: () => invoke<void>('bench_ready'),
+  benchReady: (marks: Record<string, number>) => invoke<void>('bench_ready', { marks }),
   /** 画面ができた。窓を出す (隠したまま起動する形のとき)。サインインで起動したときは出さずトレイで待つ (spec 01 D25) */
   windowReady: () => invoke<void>('window_ready'),
   /** 窓を隠す。✕ で閉じたときの動きが tray のとき (spec 01 D25)。トレイの絵で戻る */

@@ -42,7 +42,7 @@ const { api } = vi.hoisted(() => ({
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
     openArchiveFolder: vi.fn(),
-    benchReady: vi.fn(async () => {}),
+    benchReady: vi.fn(async (_marks: Record<string, number>) => {}),
     windowReady: vi.fn(async () => {}),
     hideWindow: vi.fn(async () => {}),
     quitApp: vi.fn(async () => {}),
@@ -150,6 +150,16 @@ function typeInto(container: HTMLElement, text: string) {
 }
 
 describe('App', () => {
+  it('入力できるの知らせに起動の各段の時刻を添える。段は起きた順 (data_contract BenchHook.marks — spec 01 D5 の内訳)', async () => {
+    start();
+    await waitFor(() => expect(api.benchReady).toHaveBeenCalled());
+    const marks = api.benchReady.mock.calls[0][0];
+    const order = ['nav_start', 'app_effect', 'host_created', 'notes_listed', 'opened', 'window_ready'];
+    expect(Object.keys(marks)).toEqual(expect.arrayContaining(order));
+    const times = order.map((k) => marks[k]);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+  });
+
   it('Ctrl+S は書きかけを保存してからアーカイブし、タブを外す。Ctrl+Shift+T で元の保持期間で戻る (spec 02 D8・D13)', async () => {
     const { container } = start();
     await screen.findByRole('tab', { name: /見出し/ });

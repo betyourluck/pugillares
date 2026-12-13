@@ -44,7 +44,7 @@ fn memory_of_tree() -> (u64, usize) {
 }
 
 #[tauri::command]
-fn p0_ready(app: tauri::AppHandle, variant: String) {
+fn p0_ready(app: tauri::AppHandle, variant: String, nav_start: Option<f64>, script: Option<f64>) {
     let ready_unix_ms = now_unix_ms();
     let Ok(out) = std::env::var("PUGI_P0_OUT") else { return };
     let (mem_tree_bytes, proc_count) = memory_of_tree();
@@ -54,6 +54,9 @@ fn p0_ready(app: tauri::AppHandle, variant: String) {
         "pid": std::process::id(),
         "main_unix_ms": MAIN_UNIX_MS.get().copied().unwrap_or(0) as u64,
         "ready_unix_ms": ready_unix_ms as u64,
+        // 画面の側の 2 つ (製品の BenchHook.marks の nav_start・script と同じ意味)。古い画面からは来ない
+        "nav_start_unix_ms": nav_start.map(|t| t.round() as u64),
+        "script_unix_ms": script.map(|t| t.round() as u64),
         "mem_tree_bytes": mem_tree_bytes,
         "proc_count": proc_count,
     });
