@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import type { ArchiveEntry, McpStatus, Note, ReplaceRequest } from './lib/types';
+import type { ArchiveEntry, McpStatus, Note, ReplaceRequest, RunOutput, RunResult } from './lib/types';
 
 // Tauri との境界だけを差し替える (Lorelei #14)
 const note: Note = {
@@ -62,6 +62,13 @@ const { api } = vi.hoisted(() => ({
     onNoteAdded: vi.fn(),
     onReplaceRequested: vi.fn(),
     answerReplace: vi.fn(async () => {}),
+    runCode: vi.fn(),
+    stopRun: vi.fn(async () => {}),
+    runSettings: vi.fn(),
+    setRunSettings: vi.fn(),
+    checkRuntime: vi.fn(),
+    onRunOutput: vi.fn(),
+    onRunFinished: vi.fn(),
     onMcpStatus: vi.fn(async () => () => {}),
     submitForm: vi.fn(),
     cancelForm: vi.fn(),
@@ -77,11 +84,16 @@ const { api } = vi.hoisted(() => ({
 let noteAdded: ((n: Note) => void) | null = null;
 /** Rust が出す replace_requested の代わり (spec 03 D9) */
 let replaceRequested: ((r: ReplaceRequest) => void) | null = null;
+/** Rust が出す run_output・run_finished の代わり (spec 05 D3) */
+let runOutput: ((o: RunOutput) => void) | null = null;
+let runFinished: ((r: RunResult) => void) | null = null;
+const py: Note = { ...note, id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'print(1)', content: 'print(1)', language: 'python', order: 2 };
+const SETTINGS = { python: 'python', lean: 'lean', lake: 'lake', lean_project: '' };
 /** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
 let closeRequested: ((e: { preventDefault(): void }) => Promise<void>) | null = null;
 let trayNewNote: (() => void) | null = null;
 let quitRequested: (() => void) | null = null;
-const LANGS_TO_DROP = ['JavaScript', 'TypeScript', 'Rust', 'HTML', 'CSS', 'JSON', 'Plain Text', 'Markdown'];
+const LANGS_TO_DROP = ['JavaScript', 'TypeScript', 'Rust', 'HTML', 'CSS', 'JSON', 'Plain Text', 'Lean', 'Markdown'];
 const LISTENING: McpStatus = { state: 'listening', port: 39643 };
 vi.mock('./lib/tauri', () => ({ api }));
 
@@ -117,6 +129,19 @@ beforeEach(() => {
       if (replaceRequested === cb) replaceRequested = null;
     };
   });
+  runOutput = null;
+  runFinished = null;
+  api.onRunOutput.mockImplementation(async (cb: (o: RunOutput) => void) => {
+    runOutput = cb;
+    return () => {};
+  });
+  api.onRunFinished.mockImplementation(async (cb: (r: RunResult) => void) => {
+    runFinished = cb;
+    return () => {};
+  });
+  api.runCode.mockResolvedValue({ run_id: 'run-1' });
+  api.runSettings.mockResolvedValue(SETTINGS);
+  api.setRunSettings.mockImplementation(async (s: typeof SETTINGS) => s);
   api.mcpStatus.mockResolvedValue(LISTENING);
   api.onCloseRequested.mockImplementation(async (cb: typeof closeRequested) => {
     closeRequested = cb;
@@ -295,6 +320,88 @@ describe('App', () => {
     );
     replaceRequested!({ request_id: 'r4', id: '9f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', pattern: 'a', replacement: 'b', flags: 'g' });
     await waitFor(() => expect(api.answerReplace).toHaveBeenCalledWith('r4', { error: expect.objectContaining({ code: 'not_found' }) }));
+  });
+
+  it('Python と Lean のタブにだけ、アーカイブの左に ▶ 実行が出る (spec 05 D2)', async () => {
+    api.listNotes.mockResolvedValue([note, py]);
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    expect(screen.queryByRole('button', { name: '実行' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /print/ }));
+    const run = await screen.findByRole('button', { name: '実行' });
+    const buttons = [...document.querySelectorAll('.toolbar button')];
+    expect(buttons.indexOf(run)).toBe(buttons.indexOf(screen.getByRole('button', { name: 'アーカイブ' })) - 1);
+  });
+
+  it('▶ でエディタの今の本文を実行し、右のペインに出力が流れ、■ で止める。終わると終了コードと時間 (spec 05 D2・D3)', async () => {
+    api.listNotes.mockResolvedValue([py, note]);
+    const { container } = start();
+    await screen.findByRole('tab', { name: /print/ });
+    await waitFor(() => expect(runOutput && runFinished).toBeTruthy());
+    typeInto(container, "\nprint('あ')");
+    fireEvent.click(await screen.findByRole('button', { name: '実行' }));
+    await waitFor(() => expect(api.runCode).toHaveBeenCalledWith(py.id, 'python', "print(1)\nprint('あ')"));
+
+    const pane = await screen.findByRole('region', { name: '出力' });
+    expect(within(pane).getByText('実行中…')).toBeTruthy();
+    runOutput!({ run_id: 'run-1', stream: 'stdout', text: '1\n' });
+    runOutput!({ run_id: 'run-1', stream: 'stderr', text: 'Traceback\n' });
+    runOutput!({ run_id: 'run-1', stream: 'stdout', text: 'あ\n' });
+    await waitFor(() => expect(pane.querySelector('pre')?.textContent).toBe('1\nTraceback\nあ\n'));
+    expect(pane.querySelector('.run-stderr')?.textContent).toBe('Traceback\n');
+
+    const stop = screen.getByRole('button', { name: '止める' });
+    fireEvent.click(stop);
+    await waitFor(() => expect(api.stopRun).toHaveBeenCalledWith('run-1'));
+    runFinished!({ run_id: 'run-1', id: py.id, exit_code: null, duration_ms: 1234, killed: true, truncated: false });
+    await within(pane).findByText('止めました · 1.23 秒');
+    expect(screen.getByRole('button', { name: '実行' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '実行' }));
+    await waitFor(() => expect(api.runCode).toHaveBeenCalledTimes(2));
+    runFinished!({ run_id: 'run-1', id: py.id, exit_code: 1, duration_ms: 50, killed: false, truncated: true });
+    await within(pane).findByText('終了コード 1 · 0.05 秒（1 MB を超えた分は捨てました）');
+    expect(pane.querySelector('pre')?.textContent).toBe(''); // 前の出力は消える
+
+    fireEvent.click(within(pane).getByRole('button', { name: '出力を閉じる' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '出力' })).toBeNull());
+  });
+
+  it('起こせなかったら出力のペインに理由。実行中のタブを閉じると止める。ほかのタブの ▶ は押せない (spec 05 D5・D8)', async () => {
+    const py2: Note = { ...py, id: '6f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'two', content: 'two', order: 3 };
+    api.listNotes.mockResolvedValue([py, py2]);
+    api.runCode.mockRejectedValueOnce({ code: 'io', message: 'python が見つかりません。設定画面の「実行」で道を書いてください' });
+    start();
+    await screen.findByRole('tab', { name: /print/ });
+    fireEvent.click(await screen.findByRole('button', { name: '実行' }));
+    const pane = await screen.findByRole('region', { name: '出力' });
+    await within(pane).findByText('python が見つかりません。設定画面の「実行」で道を書いてください');
+
+    fireEvent.click(screen.getByRole('button', { name: '実行' }));
+    await screen.findByRole('button', { name: '止める' });
+    fireEvent.click(screen.getByRole('tab', { name: /two/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: '実行' }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.queryByRole('region', { name: '出力' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: /print/ }));
+    fireEvent.click(within(screen.getByRole('tab', { name: /print/ })).getByRole('button', { name: /閉じる/ }));
+    await waitFor(() => expect(api.stopRun).toHaveBeenCalledWith('run-1'));
+  });
+
+  it('設定画面の「実行」で Python・Lean・Lake の道と Lean のプロジェクトを書き、確かめる (spec 05 D5)', async () => {
+    api.checkRuntime.mockResolvedValue({ version: 'Python 3.13.1' });
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const python = (await screen.findByLabelText('Python の道')) as HTMLInputElement;
+    await waitFor(() => expect(python.value).toBe('python'));
+    expect(screen.getByLabelText('Lean のプロジェクト (Lake)')).toBeTruthy();
+    fireEvent.change(python, { target: { value: 'C:/Py/python.exe' } });
+    fireEvent.blur(python);
+    await waitFor(() => expect(api.setRunSettings).toHaveBeenCalledWith({ ...SETTINGS, python: 'C:/Py/python.exe' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Python を確かめる' }));
+    await screen.findByText('Python 3.13.1');
+    expect(api.checkRuntime).toHaveBeenCalledWith('python');
   });
 
   it('既定では AI が足したタブへ切り替える。印は付けず、窓は前に出さない。設定画面は閉じない (spec 03 D7)', async () => {

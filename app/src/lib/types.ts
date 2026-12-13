@@ -10,7 +10,8 @@ export type Language =
   | 'css'
   | 'json'
   | 'sql'
-  | 'plaintext';
+  | 'plaintext'
+  | 'lean';
 
 export interface Note {
   v: number;
@@ -70,7 +71,11 @@ export const LANGUAGES: readonly { value: Language; label: string }[] = [
   { value: 'json', label: 'JSON' },
   { value: 'sql', label: 'SQL' },
   { value: 'plaintext', label: 'Plain Text' },
+  { value: 'lean', label: 'Lean' },
 ];
+
+/** ▶ で実行できる言語 (spec 05 D2) */
+export const RUNNABLE: readonly Language[] = ['python', 'lean'];
 
 export const DURATIONS: readonly { ms: number; label: string }[] = [
   { ms: 3_600_000, label: '1時間' },
@@ -88,6 +93,33 @@ export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms'>): numbe
 }
 
 /** MCP の待ち受けの状態 (data_contract McpStatus — spec 03 D4) */
+/** 実行に使うものの道 (data_contract RunSettings — spec 05 D5) */
+export interface RunSettings {
+  python: string;
+  lean: string;
+  lake: string;
+  lean_project: string;
+}
+
+/** data_contract events.run_output */
+export interface RunOutput {
+  run_id: string;
+  /** warning は Lean の警告 (spec 05 D9) */
+  stream: 'stdout' | 'stderr' | 'warning';
+  text: string;
+}
+
+/** data_contract RunResult */
+export interface RunResult {
+  run_id: string;
+  id: string;
+  exit_code: number | null;
+  duration_ms: number;
+  killed: boolean;
+  truncated: boolean;
+  error?: string;
+}
+
 /** MCP の replace_in_note の頼み (data_contract events.replace_requested — spec 03 D9) */
 export interface ReplaceRequest {
   request_id: string;

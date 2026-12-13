@@ -17,14 +17,16 @@ import {
 } from '../lib/prefs';
 import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus } from '../lib/types';
 import McpSettings from './McpSettings';
+import RunSettings from './RunSettings';
 
-export type SettingsSection = 'general' | 'display' | 'durations' | 'languages' | 'mcp';
+export type SettingsSection = 'general' | 'display' | 'durations' | 'languages' | 'run' | 'mcp';
 
 const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
   { id: 'general', label: '一般' },
   { id: 'display', label: '表示' },
   { id: 'durations', label: '保持期間' },
   { id: 'languages', label: '言語' },
+  { id: 'run', label: '実行' },
   { id: 'mcp', label: 'MCP' },
 ];
 
@@ -246,6 +248,11 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
               ))}
             </select>
           </div>
+        </section>
+
+        <section id="settings-run" className="settings-section">
+          <h2>実行（Python・Lean）</h2>
+          <RunSettings />
         </section>
 
         <section id="settings-mcp" className="settings-section">

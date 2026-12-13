@@ -34,6 +34,8 @@ pub enum Language {
     Json,
     Sql,
     Plaintext,
+    /// spec 05 D1 (data_contract v23)
+    Lean,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,5 +183,7 @@ mod tests {
         assert_eq!(s, "\"typescript\"");
         let l: Language = serde_json::from_str("\"plaintext\"").unwrap();
         assert_eq!(l, Language::Plaintext);
+        let l: Language = serde_json::from_str("\"lean\"").unwrap();
+        assert_eq!(l, Language::Lean, "spec 05 D1");
     }
 }

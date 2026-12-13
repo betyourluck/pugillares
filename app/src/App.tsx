@@ -1,6 +1,6 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Archive, Copy, List, Ruler } from 'lucide-react';
+import { Archive, Copy, List, Play, Ruler, Square } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
@@ -9,6 +9,7 @@ import {
   DEFAULT_DURATION_MS,
   DURATIONS,
   LANGUAGES,
+  RUNNABLE,
   errorText,
   expiresAt,
   isCommandError,
@@ -23,6 +24,7 @@ import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
 import type { TabAction } from './ui/TabMenu';
 import type { SettingsSection } from './ui/SettingsPage';
+import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
 
 const Preview = lazy(() => import('./preview/Preview'));
@@ -32,6 +34,8 @@ const FormPane = lazy(() => import('./form/FormPane'));
 const ArchiveList = lazy(() => import('./ui/ArchiveList'));
 // 設定画面は開くときに読む (spec 01 D25)
 const SettingsPage = lazy(() => import('./ui/SettingsPage'));
+// 実行の出力は実行したときに読む (spec 05 D6)
+const RunPane = lazy(() => import('./ui/RunPane'));
 
 /** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
 /** Ctrl+Shift+T で戻すもの。まとめて閉じたら、まとめて戻す (spec 01 D26)。activeId は閉じる前に開いていたタブ */
@@ -82,6 +86,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  /** タブごとの実行の出力 (spec 05 D3)。保存しない */
+  const [runs, setRuns] = useState<ReadonlyMap<string, RunView>>(new Map());
+  /** 動いている実行 (同時に 1 つ — spec 05 D2)。run_id は run_code が返すまで null (その間の出力もこのタブのもの) */
+  const [running, setRunning] = useState<{ noteId: string; runId: string | null } | null>(null);
+  const runningRef = useRef(running);
+  runningRef.current = running;
   const showArchivesRef = useRef(showArchives);
   // 一覧の窓を開いている間は、裏のタブを動かすキーを効かせない
   showArchivesRef.current = showArchives;
@@ -168,6 +178,10 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     (ids: string[]) => {
       const host = hostRef.current;
       for (const id of ids) host?.forget(id);
+      // 実行中のタブを閉じた・しまった・期限で消えたら止める (spec 05 D8)
+      const run = runningRef.current;
+      if (run && ids.includes(run.noteId) && run.runId) void api.stopRun(run.runId).catch(() => {});
+      setRuns((m) => (ids.some((id) => m.has(id)) ? new Map([...m].filter(([id]) => !ids.includes(id))) : m));
       const remaining = notesRef.current.filter((n) => !ids.includes(n.id));
       setNotes(remaining);
       notesRef.current = remaining;
@@ -463,6 +477,40 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       })
       .then(keep)
       .catch(() => {});
+    /** この実行の知らせか (run_id がまだ分からない間は、動いている実行のもの) */
+    const mine = (runId: string) => {
+      const r = runningRef.current;
+      return r && (r.runId === null || r.runId === runId) ? r : null;
+    };
+    api
+      .onRunOutput((o) => {
+        const r = mine(o.run_id);
+        if (!r) return;
+        setRuns((m) => {
+          const v = m.get(r.noteId);
+          if (!v) return m;
+          const chunks = [...v.chunks];
+          const last = chunks[chunks.length - 1];
+          if (last && last.stream === o.stream) chunks[chunks.length - 1] = { stream: o.stream, text: last.text + o.text };
+          else chunks.push({ stream: o.stream, text: o.text });
+          return new Map(m).set(r.noteId, { ...v, chunks });
+        });
+      })
+      .then(keep)
+      .catch(() => {});
+    api
+      .onRunFinished((result) => {
+        const r = mine(result.run_id);
+        if (!r) return;
+        runningRef.current = null;
+        setRunning(null);
+        setRuns((m) => {
+          const v = m.get(r.noteId);
+          return v ? new Map(m).set(r.noteId, { ...v, result }) : m;
+        });
+      })
+      .then(keep)
+      .catch(() => {});
     api.onMcpStatus(setMcp).then(keep).catch(() => {});
     api
       .mcpStatus()
@@ -567,9 +615,41 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, [archiveNote, closeNote, newNote, restoreClosed]);
 
+  /** ▶: エディタの今の本文を実行する (spec 05 D2)。出力は右のペイン */
+  const runActive = useCallback(async () => {
+    const n = notesRef.current.find((x) => x.id === activeRef.current);
+    const host = hostRef.current;
+    if (!n || !host || n.form || !RUNNABLE.includes(n.language) || runningRef.current) return;
+    const content = host.textOf(n.id) ?? n.content;
+    const started = { noteId: n.id, runId: null };
+    runningRef.current = started;
+    setRunning(started);
+    setRuns((m) => new Map(m).set(n.id, { chunks: [], result: null, error: null }));
+    try {
+      const { run_id } = await api.runCode(n.id, n.language, content);
+      // 終わりの知らせが先に来ていれば、もう動いていない
+      if (runningRef.current === started) {
+        const known = { noteId: n.id, runId: run_id };
+        runningRef.current = known;
+        setRunning(known);
+      }
+    } catch (e) {
+      runningRef.current = null;
+      setRunning(null);
+      setRuns((m) => new Map(m).set(n.id, { chunks: [], result: null, error: errorText(e) }));
+    }
+  }, []);
+
+  const stopRun = useCallback(() => {
+    const r = runningRef.current;
+    if (r?.runId) void api.stopRun(r.runId).catch(() => {});
+  }, []);
+
   const active = notes.find((n) => n.id === activeId);
-  /** 右のペイン (プレビュー・フォーム) が出ているか */
-  const paneOpen = prefs.preview === 'split' || !!active?.form;
+  const activeRun = active && !active.form ? runs.get(active.id) : undefined;
+  const runnable = !!active && !active.form && RUNNABLE.includes(active.language);
+  /** 右のペイン (プレビュー・フォーム・出力) が出ているか */
+  const paneOpen = prefs.preview === 'split' || !!active?.form || !!activeRun;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
   /** スライダーの塗りの長さ (0〜100%) */
   const fontPct = (prefs.fontLevel / (FONT_LEVEL_LABELS.length - 1)) * 100;
@@ -657,6 +737,23 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             </span>
           </label>
           <span className="spacer" />
+          {runnable &&
+            (running?.noteId === active.id ? (
+              <button className="btn run-btn running" onClick={stopRun} title="実行を止める">
+                <Square size={13} aria-hidden="true" />
+                <span className="label">止める</span>
+              </button>
+            ) : (
+              <button
+                className="btn run-btn"
+                onClick={() => void runActive()}
+                disabled={!!running}
+                title={running ? 'ほかのタブで実行中' : '表示しているコードを実行する'}
+              >
+                <Play size={13} aria-hidden="true" />
+                <span className="label">実行</span>
+              </button>
+            ))}
           <button className="btn" onClick={() => void archiveNote(activeRef.current)} title="タブをファイルにしまう (Ctrl+S)">
             <Archive size={14} aria-hidden="true" />
             <span className="label">アーカイブ</span>
@@ -712,6 +809,20 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
                 answerForm(() => api.submitForm(active.id, answer), '送信しました — AI に答えが渡ります')
               }
               onCancel={() => answerForm(() => api.cancelForm(active.id), 'やめました — AI には「断った」と伝わります')}
+            />
+          </Suspense>
+        ) : activeRun ? (
+          <Suspense fallback={<div className="preview" />}>
+            <RunPane
+              view={activeRun}
+              onClose={() => {
+                if (running?.noteId === active?.id) stopRun();
+                setRuns((m) => {
+                  const next = new Map(m);
+                  if (active) next.delete(active.id);
+                  return next;
+                });
+              }}
             />
           </Suspense>
         ) : (

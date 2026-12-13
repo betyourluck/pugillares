@@ -1770,3 +1770,76 @@ body.resizing {
   font-size: 12px;
   color: var(--text-dim);
 }
+
+/* 実行の出力 (spec 05 D3)。右のペイン — 見出しは止まり、出力だけが送られる */
+.preview.run-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+}
+.run-title {
+  font-weight: 600;
+}
+.run-status {
+  flex: 1;
+  color: var(--text-muted);
+}
+.run-status.running {
+  color: var(--accent-primary);
+}
+.run-head .btn-icon {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 6px;
+  border-color: transparent;
+}
+.run-error {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--danger-soft);
+  color: var(--danger-color);
+  font-size: 12px;
+}
+.run-out {
+  flex: 1;
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-stderr {
+  color: var(--danger-color);
+}
+/* Lean の警告 (spec 05 D9) */
+.run-warning {
+  color: #d97706;
+}
+:root[data-theme='dark'] .run-warning {
+  color: #fbbf24;
+}
+
+/* 設定画面の「実行」(spec 05 D5) */
+.run-settings-row {
+  display: flex;
+  gap: 8px;
+}
+.run-settings-row .settings-input {
+  flex: 1;
+  min-width: 0;
+}
+.run-btn.running {
+  color: var(--danger-color);
+}

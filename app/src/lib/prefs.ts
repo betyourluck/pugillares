@@ -57,6 +57,7 @@ const KEYS = {
   splitRatio: 'pugi.split_ratio',
   durations: 'pugi.durations',
   languages: 'pugi.languages',
+  languagesKnown: 'pugi.languages_known',
   defaultLanguage: 'pugi.default_language',
   closeAction: 'pugi.close_action',
   previewZoom: 'pugi.preview_zoom',
@@ -154,6 +155,9 @@ function parseBase(base: string | null, oldLevels: string | null): number {
 }
 
 /** 決まった並び (all) のうち、picked にあるものだけ。1 つも無ければ全部 */
+/** pugi.languages_known が無いとき — 前身と同じ 10 種を知っていた (data_contract v23) */
+const PREDECESSOR_LANGUAGES = ['markdown', 'javascript', 'typescript', 'python', 'rust', 'html', 'css', 'json', 'sql', 'plaintext'];
+
 function pickIn<T>(all: readonly T[], picked: readonly T[]): T[] {
   const out = all.filter((x) => picked.includes(x));
   return out.length > 0 ? out : [...all];
@@ -216,7 +220,11 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
       : oldSize !== null && Number.isFinite(Number.parseInt(oldSize, 10))
         ? nearestLevel(Number.parseInt(oldSize, 10), levelPxs(fontBase))
         : DEFAULT_PREFS.fontLevel;
-  const languages = parseList(storage.getItem(KEYS.languages), DEFAULT_PREFS.languages, (s) => s as Language);
+  const known = storage.getItem(KEYS.languagesKnown)?.split(',') ?? PREDECESSOR_LANGUAGES;
+  // 前に書いた一覧に、そのとき知らなかった言語 (後から足した — Lean は v23) を足す (spec 05 D8)
+  const stored = storage.getItem(KEYS.languages);
+  const added = DEFAULT_PREFS.languages.filter((l) => !known.includes(l));
+  const languages = pickIn(DEFAULT_PREFS.languages, [...parseList(stored, DEFAULT_PREFS.languages, (s) => s as Language), ...added]);
   return normalizePrefs({
     theme: theme === 'light' ? 'light' : 'dark',
     fontLevel,
@@ -247,6 +255,7 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.splitRatio, String(p.splitRatio));
   storage.setItem(KEYS.durations, p.durations.join(','));
   storage.setItem(KEYS.languages, p.languages.join(','));
+  storage.setItem(KEYS.languagesKnown, DEFAULT_PREFS.languages.join(','));
   storage.setItem(KEYS.defaultLanguage, p.defaultLanguage);
   storage.setItem(KEYS.closeAction, p.closeAction);
   storage.setItem(KEYS.previewZoom, String(p.previewZoom));

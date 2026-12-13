@@ -62,7 +62,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | 02 `specs/02_archive.md` | アーカイブ: タブをファイルへしまい、一覧から戻す | rev3（D8〜D13。P1 Done — 実機で確かめた） |
 | 03 `specs/03_mcp.md` | MCP サーバ: AI からメモを読み書きする | rev3（D1〜D9。P1〜P3 着地 — Claude Code から呼べた。D8・D9 も利用者が実機で確かめた） |
 | 04 `specs/04_form.md` | フォーム: AI が JSON Schema を送ると、プレビュー側が入力フォームになり、完了で答えが AI に戻る | rev3（D1〜D6。P0〜P2 着地 — 実機で答えを受け取れた） |
-| 05 `specs/05_run.md` | コードの実行: Python・Lean のタブに ▶、出力は右のペイン、AI からは確認の窓で承認して実行 | rev1 Draft（D1〜D7。P1 = spec 03 D8・D9 着地。P2・P3 未着手） |
+| 05 `specs/05_run.md` | コードの実行: Python・Lean のタブに ▶、出力は右のペイン、AI からは確認の窓で承認して実行 | rev1（D1〜D8。P1 = spec 03 D8・D9 着地。P2 着地 — 利用者が実機で確かめた。P3 未着手） |
 
 ## 現状（2026-12-13）
 
@@ -123,6 +123,8 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **AI の grep・sed を足した**（spec 03 D8・D9・data_contract v22）: `grep_notes` はメモとアーカイブを正規表現で行ごとに探す。`replace_in_note` はメモ 1 枚の中を置き換える —
   D1 を改め、利用者のタブを書き換えてよい。ただし画面のエディタを通すので Ctrl+Z 1 回で戻る（利用者裁定）。Rust 62 本・画面 118 本。起動時間は見分けられない。実行ファイル 18.88 MB（+0.70 MB）。利用者が実機で確かめた。
   続きは spec 05（Python・Lean の実行と、AI からの実行は確認の窓で承認）。
+- **Python・Lean の実行を足した**（spec 05 P2・data_contract v23）: 言語に Lean。Python・Lean のタブでアーカイブの左に ▶（実行中は ■ で止める）、出力は右のペイン（stderr は赤・終了コードと時間）。
+  道は設定画面の「実行」（Rust の `run.json`。画面は道を渡さない）、Lake のプロジェクトを書けば `lake env lean`。Lean は `--json` で読み、誤りは赤・警告は琥珀色（D9）。Rust 76 本・画面 125 本。起動時間は見分けられない。実行ファイル 19.17 MB（+0.29 MB）。利用者が実機で確かめた。
 - GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で `window_ready`・`list_notes` が遅い理由（IPC そのものか中身か — spec 01「P1 の結果 — Mac」の内訳）。
 
 ## コマンド

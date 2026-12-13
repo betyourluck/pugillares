@@ -40,7 +40,7 @@ pub struct ArchiveResult {
     pub path: String,
 }
 
-const EXTENSIONS: [(Language, &str); 10] = [
+const EXTENSIONS: [(Language, &str); 11] = [
     (Language::Markdown, "md"),
     (Language::Javascript, "js"),
     (Language::Typescript, "ts"),
@@ -51,6 +51,7 @@ const EXTENSIONS: [(Language, &str); 10] = [
     (Language::Json, "json"),
     (Language::Sql, "sql"),
     (Language::Plaintext, "txt"),
+    (Language::Lean, "lean"),
 ];
 
 /// 言語からの拡張子 (spec 02 D5)
@@ -58,7 +59,7 @@ pub fn extension(language: Language) -> &'static str {
     EXTENSIONS.iter().find(|(l, _)| *l == language).map(|(_, e)| *e).unwrap_or("txt")
 }
 
-/// 拡張子からの言語 (spec 02 D9)。10 種のどれでもなければ None (一覧に出さない・戻さない)
+/// 拡張子からの言語 (spec 02 D9)。11 種のどれでもなければ None (一覧に出さない・戻さない)
 pub fn language_of(path: &Path) -> Option<Language> {
     let ext = path.extension()?.to_str()?;
     EXTENSIONS.iter().find(|(_, e)| e.eq_ignore_ascii_case(ext)).map(|(l, _)| *l)
@@ -156,7 +157,7 @@ fn title_from_name(name: &str) -> String {
     note::short_title(rest)
 }
 
-/// 一覧 (spec 02 D11)。フォルダの直下の、10 種の拡張子のファイル。新しい順。フォルダが無ければ空
+/// 一覧 (spec 02 D11)。フォルダの直下の、11 種 (spec 05 D1 で .lean を足した) の拡張子のファイル。新しい順。フォルダが無ければ空
 pub fn list(dir: &Path) -> io::Result<Vec<ArchiveEntry>> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -298,6 +299,8 @@ mod tests {
         let dir = Path::new("/archive");
         assert_eq!(entry_path(dir, "2026-12-10_0815_a.md"), Some((dir.join("2026-12-10_0815_a.md"), Language::Markdown)));
         assert_eq!(entry_path(dir, "メモ.TXT").map(|(_, l)| l), Some(Language::Plaintext));
+        assert_eq!(entry_path(dir, "証明.lean").map(|(_, l)| l), Some(Language::Lean), "spec 05 D1");
+        assert_eq!(extension(Language::Lean), "lean");
         for bad in ["", "../a.md", "..\\a.md", "sub/a.md", "C:a.md", ".a.md.tmp.x", ".hidden.md", "a.exe", "a", "a\u{0}.md", ".."] {
             assert_eq!(entry_path(dir, bad), None, "{bad:?}");
         }

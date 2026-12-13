@@ -1,6 +1,6 @@
 # spec 05 — コードの実行（Python・Lean）
 
-状態: **rev1 Draft（2026-12-13）**。D1〜D7 は利用者の求めと裁定から。P1（spec 03 D8・D9）着地 — 利用者が実機で確かめた。P2・P3 は未着手。
+状態: **rev1（2026-12-13）**。D1〜D7 は利用者の求めと裁定から、D8 は Neo が決めた細部。P1（spec 03 D8・D9）着地 — 利用者が実機で確かめた。P2 着地 — 利用者が実機で確かめた。P3 は未着手。
 
 ## 目的
 
@@ -46,7 +46,40 @@
   `wait_seconds`（既定 50、上限 240 — get_form_result と同じ）まで待ち、まだなら pending。続きは `get_run_result(run_id)`。
 - 窓を出してもタブは切り替えない（窓だけが前に出る）。断る・閉じるは denied。
 
+### D8 細部（2026-12-13 Neo が決めた — spec に無かったもの）
+- 出力は届いた順に流す（`run_output`）。長い Lean の検査でも途中が見える。終わりは `run_finished`（終了コード・時間・止めたか・打ち切ったか）。
+- 止めるは子のプロセスまで（`lake env lean` は lake が lean を起こすので、lake だけ止めると lean が残る）。Windows は `taskkill /T /F`、Mac はプロセスグループごと。
+- 実行中のタブを閉じる・しまう・期限で消えると止める。ほかのタブが実行中なら ▶ は押せない（「ほかのタブで実行中」）。
+- 出力のペインの ✕ で出力を捨て、右はプレビュー（開いていれば）に戻る。キーの割り当ては置かない（求められていない）。
+- Lean を言語に足すと、今の利用者の「言語の一覧」（`pugi.languages`）には入っていない。`pugi.languages_known` を足し、後から足した言語は一覧に出す。
+- Python には `PYTHONUNBUFFERED=1` も渡す（print が溜まらず流れる）。
+
+### D9 Lean の誤りは赤く、一時ファイルの道は見せない（2026-12-13 利用者「直して」）
+本物の lean で試すと、Lean は誤りも `#eval` の結果も標準出力に書き、誤りの頭は一時ファイルの長い道だった（`…\run\{id}.lean:8:22: error: …`）。
+文字だけでは誤りの終わりが分からない（誤りの直後に次の `#eval` の結果が続く）。
+- Lean は `--json` で起こす（`lake env lean --json` も）。1 行 1 通の JSON（severity・pos・data）を読み、
+  information（`#eval` の結果など）は stdout、error は stderr（赤）、warning は新しい流れ `warning`（琥珀色）。誤りと警告は `行:桁: error: 本文` の形にする。JSON でない行はそのまま stdout。
+- 出力の中の一時ファイルの道は「このタブ」に置き換える（Python の `File "このタブ", line 3`）。
+- そのため出力は行ごとに流す（道や JSON が読みの切れ目で割れないように）。改行の無い長い行は 4 KB ずつ出す。
+
 ## Phase
 - **P1**: spec 03 D8・D9（AI の grep・sed）。結果は spec 03「D8・D9 の結果」。
 - **P2**: D1〜D6（Lean・実行ボタン・出力のペイン・設定）。
 - **P3**: D7（AI から実行・確認の窓）。
+
+## P2 の結果（2026-12-13）
+- 着地（Rust）: `src/run.rs`（`RunSettings` の読み書き・`plan`・`write_source`・`Runner` — 起こす・流す・止める・同時に 1 つ・1 MB で打ち切り・`version_of`）。
+  `lib.rs` に command 5 本（`run_code`・`stop_run`・`run_settings`・`set_run_settings`・`check_runtime`）とイベント `run_output`・`run_finished`。`Language::Lean`・拡張子 `.lean`。
+- 着地（画面）: `editor/lean.ts`（StreamLanguage の小さな色分け — キーワード・入れ子の注釈・文字列・数・`#eval` など。lazy）、`ui/RunPane.tsx`（出力のペイン。lazy）、
+  `ui/RunSettings.tsx`（設定画面の「実行」）、`App.tsx` の ▶ / ■ と出力のタブごとの持ち方、`prefs.ts` の `pugi.languages_known`。
+- テスト: Rust 72 本（Python を本物で起こす — 日本語・stderr・終了コード、止める・同時に 1 つ、1 MB で打ち切っても子は詰まらない、道が無い、`--version`、
+  設定の既定・壊れた設定を上書きしない・空は既定、起こし方 3 通り、`.lean`）。画面 124 本（▶ の場所、流れる出力と ■、終わりの文、✕、起こせない理由、閉じると止める、
+  ほかのタブは押せない、設定の「実行」、Lean の色分け、後から足した言語が一覧に出る）。どれも先に赤を見た。
+- 起動時間: 足す前（D7 の時の exe — D30・D8・D9 も含む差）と 3 組で −364（揺れ）・+92.5・+37.5 ms。画面の JS の段（app_effect → ready）は同じで、差はページを開く前。見分けられない。
+- 実行ファイル: 18.88 → 19.17 MB（+0.29 MB）。
+- この機械の `lean` は elan の既定のツールチェーンが無く動かない（`elan default stable` が要る — 大きなダウンロードなので利用者に任せた）。その時は出力のペインに lean のエラーが赤で出て終了コード 1、
+  「確かめる」も同じ理由を出す。
+- 利用者の求めで Lean のツールチェーン（4.36.0）を入れた（`elan default stable`）。シェルを通さず起こしても動いた（`WinGet\Links` は登録簿の利用者の PATH にあり、Explorer から起こしたアプリにも渡る。既定のツールチェーンは `~/.elan` にある）。
+- D9 を足した: Lean は `--json` で読み、誤りは赤・警告は琥珀色・`行:桁: error:`、Python の道は「このタブ」。テストを先に赤（Rust 5 本・画面 1 本）。本物の lean で起こすテストも足した（lean が無い所では飛ばす）。
+  Rust 76 本・画面 125 本・clippy 0。起動の道筋には触れないので起動時間は測っていない。
+- 利用者が実機で確かめた（2026-12-13「見たのでコミット」）。

@@ -23,7 +23,7 @@ describe('prefs', () => {
     expect(p.fontBase).toBe(14);
     expect(p.fontLevel).toBe(2);
     expect(p.durations).toHaveLength(6);
-    expect(p.languages).toHaveLength(10);
+    expect(p.languages).toHaveLength(11);
     expect(p.defaultLanguage).toBe('markdown');
     expect(p.closeAction).toBe('tray');
     expect(p.fontFamily).toBe('');
@@ -127,8 +127,16 @@ describe('prefs', () => {
     s.setItem('pugi.default_language', 'markdown');
     const p = loadPrefs(s);
     expect(p.durations).toEqual([3_600_000, 604_800_000]);
-    expect(p.languages).toEqual(['python', 'sql']);
+    expect(p.languages).toEqual(['python', 'sql', 'lean']);
     expect(p.defaultLanguage).toBe('python');
+  });
+  it('後から足した言語 (Lean) は、前に書いた一覧にも出る。外したものは外したまま (spec 05 D8・pugi.languages_known)', () => {
+    const s = memoryStorage();
+    s.setItem('pugi.languages', 'markdown,python');
+    expect(loadPrefs(s).languages).toEqual(['markdown', 'python', 'lean']);
+    savePrefs({ ...loadPrefs(s), languages: ['markdown', 'python'] }, s);
+    expect(s.getItem('pugi.languages_known')).toContain('lean');
+    expect(loadPrefs(s).languages).toEqual(['markdown', 'python']);
   });
   it('欄に出す選択肢: 一覧に無くても、いまのタブの値は出す', () => {
     const all = [1, 2, 3, 4];

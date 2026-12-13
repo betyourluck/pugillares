@@ -8,6 +8,7 @@ mod error;
 mod mcp;
 mod note;
 mod notes;
+mod run;
 mod store;
 mod tray;
 
@@ -42,6 +43,9 @@ pub const EVENT_NOTE_ADDED: &str = "note_added";
 pub const EVENT_MCP_STATUS: &str = "mcp_status";
 /// MCP の replace_in_note が置き換えを頼んだ (spec 03 D9)
 pub const EVENT_REPLACE_REQUESTED: &str = "replace_requested";
+/// 実行の出力・終わり (spec 05 D3)
+pub const EVENT_RUN_OUTPUT: &str = "run_output";
+pub const EVENT_RUN_FINISHED: &str = "run_finished";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
@@ -49,6 +53,25 @@ struct AppState {
     mcp: tokio::sync::Mutex<McpHost>,
     /// MCP の道具が画面の答えを待っているもの (spec 03 D9)
     asks: Arc<Asks>,
+    /// コードの実行 (spec 05)。同時に 1 つ
+    runner: run::Runner,
+}
+
+#[derive(Clone, Serialize)]
+struct RunOutput<'a> {
+    run_id: &'a str,
+    stream: run::Stream,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct RunStarted {
+    run_id: String,
+}
+
+#[derive(Serialize)]
+struct RuntimeVersion {
+    version: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -154,6 +177,63 @@ fn submit_form(state: State<'_, AppState>, id: String, answer: serde_json::Value
 #[tauri::command]
 fn cancel_form(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
     state.notes.store().cancel_form(system_now_ms(), &id)
+}
+
+/// 本文を一時ファイルに書いて起こす (spec 05 D2・D4)。道は run.json にだけある (画面からは渡さない)
+#[tauri::command]
+fn run_code(app: tauri::AppHandle, state: State<'_, AppState>, id: String, language: Language, content: String) -> Result<RunStarted, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    let cache = app.path().app_cache_dir().map_err(|e| CommandError::invalid(format!("一時のフォルダが引けません: {e}")))?;
+    let settings = run::load_settings(&run::settings_path(&data))?;
+    // 先に言語を確かめる (Python・Lean でなければファイルも書かない)
+    run::plan(&settings, language, std::path::Path::new(""))?;
+    let file = run::write_source(&cache.join("run"), &id, language, &content)?;
+    let plan = run::plan(&settings, language, &file)?;
+    let (out_to, done_to) = (app.clone(), app.clone());
+    let sinks = run::Sinks {
+        on_output: Arc::new(move |run_id: &str, stream: run::Stream, text: &str| {
+            let _ = out_to.emit(EVENT_RUN_OUTPUT, RunOutput { run_id, stream, text });
+        }),
+        on_finished: Arc::new(move |r: &run::RunResult| {
+            let _ = done_to.emit(EVENT_RUN_FINISHED, r.clone());
+        }),
+    };
+    state.runner.start(&id, plan, sinks).map(|run_id| RunStarted { run_id })
+}
+
+#[tauri::command]
+fn stop_run(state: State<'_, AppState>, run_id: String) {
+    state.runner.stop(&run_id);
+}
+
+#[tauri::command]
+fn run_settings(app: tauri::AppHandle) -> Result<run::RunSettings, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    run::load_settings(&run::settings_path(&data))
+}
+
+#[tauri::command]
+fn set_run_settings(app: tauri::AppHandle, settings: run::RunSettings) -> Result<run::RunSettings, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    run::save_settings(&run::settings_path(&data), settings)
+}
+
+/// 設定画面の「確かめる」(spec 05 D5)。'{道} --version' の 1 行目
+#[tauri::command]
+async fn check_runtime(app: tauri::AppHandle, kind: String) -> Result<RuntimeVersion, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    let s = run::load_settings(&run::settings_path(&data))?;
+    let program = match kind.as_str() {
+        "python" => s.python,
+        "lean" => s.lean,
+        "lake" => s.lake,
+        _ => return Err(CommandError::invalid(format!("知らない種類です ({kind})"))),
+    };
+    let task = tauri::async_runtime::spawn_blocking(move || run::version_of(&program));
+    match tokio::time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(r)) => r.map(|version| RuntimeVersion { version }),
+        _ => Err(CommandError::invalid("30 秒待っても答えがありません")),
+    }
 }
 
 /// replace_requested への画面の答え (spec 03 D9)。知らない request_id (待ちすぎて捨てた) は黙って捨てる
@@ -306,7 +386,7 @@ pub fn run() {
                     let _ = status_to.emit(EVENT_MCP_STATUS, st.clone());
                 }),
             );
-            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks });
+            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks, runner: run::Runner::default() });
             tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), notes.wake.clone()));
             // MCP の待ち受けは窓を出す道筋を待たせない (spec 03 D5)。開けなくても起動は続ける (D3)
             let handle = app.handle().clone();
@@ -342,6 +422,11 @@ pub fn run() {
             cancel_form,
             mcp_status,
             answer_replace,
+            run_code,
+            stop_run,
+            run_settings,
+            set_run_settings,
+            check_runtime,
             set_mcp_enabled,
             set_mcp_port,
             regenerate_mcp_token,

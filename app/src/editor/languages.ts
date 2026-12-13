@@ -24,5 +24,7 @@ export async function loadLanguage(lang: Language): Promise<Extension> {
       return (await import('@codemirror/lang-sql')).sql();
     case 'plaintext':
       return [];
+    case 'lean':
+      return (await import('./lean')).lean();
   }
 }

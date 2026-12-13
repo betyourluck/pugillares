@@ -3,7 +3,19 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { ArchiveEntry, ArchiveResult, Language, McpStatus, Note, ReplaceAnswer, ReplaceRequest, Saved } from './types';
+import type {
+  ArchiveEntry,
+  ArchiveResult,
+  Language,
+  McpStatus,
+  Note,
+  ReplaceAnswer,
+  ReplaceRequest,
+  RunOutput,
+  RunResult,
+  RunSettings,
+  Saved,
+} from './types';
 
 export const api = {
   listNotes: () => invoke<Note[]>('list_notes'),
@@ -63,6 +75,14 @@ export const api = {
   onReplaceRequested: (cb: (r: ReplaceRequest) => void): Promise<UnlistenFn> =>
     listen<ReplaceRequest>('replace_requested', (e) => cb(e.payload)),
   answerReplace: (requestId: string, result: ReplaceAnswer): Promise<void> => invoke('answer_replace', { requestId, result }),
+  /** コードの実行 (spec 05)。道は Rust の run.json にだけある */
+  runCode: (id: string, language: Language, content: string): Promise<{ run_id: string }> => invoke('run_code', { id, language, content }),
+  stopRun: (runId: string): Promise<void> => invoke('stop_run', { runId }),
+  runSettings: (): Promise<RunSettings> => invoke('run_settings'),
+  setRunSettings: (settings: RunSettings): Promise<RunSettings> => invoke('set_run_settings', { settings }),
+  checkRuntime: (kind: 'python' | 'lean' | 'lake'): Promise<{ version: string }> => invoke('check_runtime', { kind }),
+  onRunOutput: (cb: (o: RunOutput) => void): Promise<UnlistenFn> => listen<RunOutput>('run_output', (e) => cb(e.payload)),
+  onRunFinished: (cb: (r: RunResult) => void): Promise<UnlistenFn> => listen<RunResult>('run_finished', (e) => cb(e.payload)),
   /** 閉じる前に呼ぶ。preventDefault しなければ、終わったら窓は閉じる (capabilities の window:allow-destroy が要る)。
    *  preventDefault すると閉じない (トレイにしまうとき — spec 01 D25) */
   onCloseRequested: (cb: (e: { preventDefault(): void }) => Promise<void>): Promise<UnlistenFn> =>
