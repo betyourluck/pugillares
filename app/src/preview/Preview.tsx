@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import { renderMarkdown } from './markdown';
-import { previewZoomStep } from '../lib/prefs';
+import { previewZoomStep, type Theme } from '../lib/prefs';
+import { enhance } from './enhance';
 
 /** 右の端からこの幅にマウスが入ると、大きさの帯が浮かぶ (spec 01 D29) */
 const EDGE_PX = 56;
@@ -14,12 +15,22 @@ interface Props {
   /** 大きさ (%) */
   zoom: number;
   onZoom(zoom: number): void;
+  /** Mermaid の色 (spec 01 D30) */
+  theme: Theme;
+  /** n 番目 (0 から) の TODO を押した (spec 01 D30) */
+  onToggleTask(n: number): void;
 }
 
-export default function Preview({ text, basePx, zoom, onZoom }: Props) {
+export default function Preview({ text, basePx, zoom, onZoom, theme, onToggleTask }: Props) {
   const html = useMemo(() => renderMarkdown(text), [text]);
   const paneRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  // 数式・図・色分けは描いた後に足す。部品はその書き方があるときだけ読む
+  useEffect(() => {
+    if (bodyRef.current) enhance(bodyRef.current, theme).catch(() => {});
+  }, [html, theme]);
   const [shown, setShown] = useState(false);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -52,11 +63,31 @@ export default function Preview({ text, basePx, zoom, onZoom }: Props) {
       onMouseLeave={() => setShown(false)}
     >
       <div
+        ref={bodyRef}
         className="markdown-body"
         style={{ fontSize: `${Math.round(basePx * zoom) / 100}px` }}
-        // リンクを押しても画面ごと移らない (アプリの中で外のページを開かない)
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest('a')) e.preventDefault();
+          const target = e.target as HTMLElement;
+          // TODO: 本文の [ ] を入れ替える。チェックの見た目は本文から描き直す
+          if (target instanceof HTMLInputElement && target.dataset.task !== undefined) {
+            e.preventDefault();
+            onToggleTask(Number(target.dataset.task));
+            return;
+          }
+          // リンクを押しても画面ごと移らない (アプリの中で外のページを開かない)。#見出し・脚注はプレビューの中で飛ぶ
+          const a = target.closest('a');
+          if (!a) return;
+          e.preventDefault();
+          const href = a.getAttribute('href') ?? '';
+          if (!href.startsWith('#')) return;
+          let id = href.slice(1);
+          try {
+            id = decodeURIComponent(id);
+          } catch {
+            // そのまま探す
+          }
+          const to = [...(bodyRef.current?.querySelectorAll<HTMLElement>('[id]') ?? [])].find((el) => el.id === id);
+          to?.scrollIntoView({ block: 'start' });
         }}
         dangerouslySetInnerHTML={{ __html: html }}
       />

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import type { ArchiveEntry, McpStatus, Note } from './lib/types';
 
@@ -589,6 +590,39 @@ describe('App', () => {
     await waitFor(() => expect(container.querySelector('.preview h1')?.textContent).toBe('見出し'), { timeout: 5000 });
     fireEvent.click(eye);
     await waitFor(() => expect(container.querySelector('.preview')).toBeNull());
+  });
+
+  it('プレビューのチェックを押すと本文の [ ] と [x] が入れ替わり、取り消し 1 回で戻る (spec 01 D30)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '# 見出し\n\n- [ ] 牛乳\n- [ ] パン' } });
+    await waitFor(() => expect(container.querySelectorAll('.preview input[data-task]')).toHaveLength(2), { timeout: 5000 });
+    fireEvent.click(container.querySelectorAll('.preview input[data-task]')[1]);
+    expect(view.state.doc.toString()).toBe('# 見出し\n\n- [ ] 牛乳\n- [x] パン');
+    await waitFor(() => expect((container.querySelectorAll('.preview input[data-task]')[1] as HTMLInputElement).checked).toBe(true));
+    undo(view);
+    expect(view.state.doc.toString()).toBe('# 見出し\n\n- [ ] 牛乳\n- [ ] パン');
+  });
+
+  it('プレビューの #見出し のリンクはプレビューの中で飛ぶ (spec 01 D30)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '[下へ](#下の見出し)\n\n## 下の見出し' } });
+    const link = await waitFor(
+      () => {
+        const a = container.querySelector('.preview a') as HTMLElement;
+        expect(a).not.toBeNull();
+        return a;
+      },
+      { timeout: 5000 },
+    );
+    const target = container.querySelector('.preview [id="下の見出し"]') as HTMLElement;
+    const scroll = vi.fn();
+    target.scrollIntoView = scroll;
+    fireEvent.click(link);
+    expect(scroll).toHaveBeenCalled();
   });
 
   it('プレビューの右上の −・＋・↺ と Ctrl+ホイールで大きさが 10% ずつ変わる。100% は標準の px。帯は本文と一緒にスクロールしない (spec 01 D29)', async () => {

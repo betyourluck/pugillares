@@ -703,6 +703,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               basePx={prefs.fontBase}
               zoom={prefs.previewZoom}
               onZoom={(z) => setPrefs((p) => ({ ...p, previewZoom: z }))}
+              theme={prefs.theme}
+              onToggleTask={(n) => hostRef.current?.toggleTask(n)}
             />
           </Suspense>
           )

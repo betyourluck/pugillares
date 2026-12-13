@@ -596,50 +596,336 @@ body.resizing {
   font-variant-numeric: tabular-nums;
 }
 
+/* --- GitHub に寄せた Markdown の見た目 (spec 01 D30)。大きさは em で、D29 の標準の px × % に従う --- */
+:root[data-theme='dark'] {
+  --md-muted: #9198a1;
+  --md-code-bg: rgba(101, 108, 118, 0.2);
+  --md-pre-bg: #151b23;
+  --md-row: rgba(255, 255, 255, 0.03);
+  --md-note: #4493f8;
+  --md-tip: #3fb950;
+  --md-important: #ab7df8;
+  --md-warning: #d29922;
+  --md-caution: #f85149;
+  --tok-keyword: #ff7b72;
+  --tok-string: #a5d6ff;
+  --tok-number: #79c0ff;
+  --tok-comment: #9198a1;
+  --tok-name: #d2a8ff;
+  --tok-type: #ffa657;
+  --tok-heading: #79c0ff;
+}
+
+:root[data-theme='light'] {
+  --md-muted: #59636e;
+  --md-code-bg: rgba(129, 139, 152, 0.12);
+  --md-pre-bg: #f6f8fa;
+  --md-row: rgba(0, 0, 0, 0.025);
+  --md-note: #0969da;
+  --md-tip: #1a7f37;
+  --md-important: #8250df;
+  --md-warning: #9a6700;
+  --md-caution: #d1242f;
+  --tok-keyword: #cf222e;
+  --tok-string: #0a3069;
+  --tok-number: #0550ae;
+  --tok-comment: #59636e;
+  --tok-name: #8250df;
+  --tok-type: #953800;
+  --tok-heading: #0550ae;
+}
+
+.markdown-body {
+  line-height: 1.5;
+  word-wrap: break-word;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body p,
+.markdown-body blockquote,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body table,
+.markdown-body pre,
+.markdown-body .markdown-alert,
+.markdown-body .mermaid-block,
+.markdown-body .math-display {
+  margin-top: 0;
+  margin-bottom: 1em;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1.5em 0 1em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.markdown-body h1 {
+  font-size: 2em;
+}
+
+.markdown-body h2 {
+  font-size: 1.5em;
+}
+
+.markdown-body h3 {
+  font-size: 1.25em;
+}
+
+.markdown-body h4 {
+  font-size: 1em;
+}
+
+.markdown-body h5 {
+  font-size: 0.875em;
+}
+
+.markdown-body h6 {
+  font-size: 0.85em;
+  color: var(--md-muted);
+}
+
 .markdown-body h1,
 .markdown-body h2 {
   border-bottom: 1px solid var(--border-color);
   padding-bottom: 0.3em;
 }
 
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 2em;
+}
+
+.markdown-body li + li {
+  margin-top: 0.25em;
+}
+
+.markdown-body hr {
+  height: 0.25em;
+  margin: 1.5em 0;
+  padding: 0;
+  border: 0;
+  background: var(--border-color);
+}
+
 .markdown-body code {
   font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
-  background: var(--bg-tertiary);
-  border-radius: 4px;
-  padding: 0.1em 0.3em;
+  font-size: 85%;
+  background: var(--md-code-bg);
+  border-radius: 6px;
+  padding: 0.2em 0.4em;
 }
 
 .markdown-body pre {
-  background: var(--bg-tertiary);
+  background: var(--md-pre-bg);
   border-radius: 6px;
-  padding: 12px;
+  padding: 1em;
   overflow: auto;
+  font-size: 85%;
+  line-height: 1.45;
 }
 
 .markdown-body pre code {
+  font-size: 100%;
   background: none;
   padding: 0;
+  border-radius: 0;
 }
 
 .markdown-body a {
   color: var(--accent-hover);
+  text-decoration: none;
+}
+
+.markdown-body a:hover {
+  text-decoration: underline;
 }
 
 .markdown-body blockquote {
-  margin: 0;
-  padding-left: 12px;
-  border-left: 3px solid var(--border-color);
-  color: var(--text-muted);
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0 1em;
+  border-left: 0.25em solid var(--border-color);
+  color: var(--md-muted);
 }
 
 .markdown-body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
   border-collapse: collapse;
+}
+
+.markdown-body th {
+  font-weight: 600;
 }
 
 .markdown-body th,
 .markdown-body td {
   border: 1px solid var(--border-color);
-  padding: 4px 8px;
+  padding: 6px 13px;
+}
+
+.markdown-body tr:nth-child(2n) {
+  background: var(--md-row);
+}
+
+.markdown-body img {
+  max-width: 100%;
+}
+
+/* TODO: 点を出さず、チェックを左の余白に置く。押すと本文の [ ] が入れ替わる */
+.markdown-body .task-list-item {
+  list-style: none;
+}
+
+.markdown-body .task-list-item input[type='checkbox'] {
+  margin: 0 0.2em 0.25em -1.4em;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+/* 注意書き (> [!NOTE] など) */
+.markdown-body .markdown-alert {
+  padding: 0.5em 1em;
+  border-left: 0.25em solid var(--alert);
+}
+
+.markdown-body .markdown-alert > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body .markdown-alert-title {
+  font-weight: 500;
+  color: var(--alert);
+}
+
+.markdown-alert-note {
+  --alert: var(--md-note);
+}
+
+.markdown-alert-tip {
+  --alert: var(--md-tip);
+}
+
+.markdown-alert-important {
+  --alert: var(--md-important);
+}
+
+.markdown-alert-warning {
+  --alert: var(--md-warning);
+}
+
+.markdown-alert-caution {
+  --alert: var(--md-caution);
+}
+
+/* 脚注 */
+.markdown-body .footnotes {
+  margin-top: 2em;
+  padding-top: 1em;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.85em;
+  color: var(--md-muted);
+}
+
+/* 脚注の「Footnotes」の見出しは読み上げ用 (GitHub と同じく画面には出さない) */
+.markdown-body .footnotes .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.markdown-body sup a {
+  font-size: 0.85em;
+}
+
+/* 数式・図 */
+.markdown-body .math-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.markdown-body .mermaid-block {
+  overflow-x: auto;
+  text-align: center;
+}
+
+.markdown-body .mermaid-block svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body .mermaid-error {
+  color: var(--danger-color);
+  background: none;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+/* コードの色分け (@lezer/highlight の classHighlighter の印) */
+.markdown-body .tok-keyword,
+.markdown-body .tok-operatorKeyword,
+.markdown-body .tok-modifier {
+  color: var(--tok-keyword);
+}
+
+.markdown-body .tok-string,
+.markdown-body .tok-string2,
+.markdown-body .tok-url {
+  color: var(--tok-string);
+}
+
+.markdown-body .tok-number,
+.markdown-body .tok-bool,
+.markdown-body .tok-atom,
+.markdown-body .tok-literal {
+  color: var(--tok-number);
+}
+
+.markdown-body .tok-comment,
+.markdown-body .tok-meta {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+
+.markdown-body .tok-variableName2,
+.markdown-body .tok-propertyName.tok-definition,
+.markdown-body .tok-variableName.tok-definition,
+.markdown-body .tok-function {
+  color: var(--tok-name);
+}
+
+.markdown-body .tok-typeName,
+.markdown-body .tok-className,
+.markdown-body .tok-namespace,
+.markdown-body .tok-labelName {
+  color: var(--tok-type);
+}
+
+.markdown-body .tok-heading {
+  color: var(--tok-heading);
+  font-weight: 600;
+}
+
+.markdown-body .tok-emphasis {
+  font-style: italic;
+}
+
+.markdown-body .tok-strong {
+  font-weight: 600;
 }
 
 /* --- 状態欄 --- */

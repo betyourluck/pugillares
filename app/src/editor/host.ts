@@ -15,7 +15,8 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
+import { taskChange } from '../preview/tasks';
 import {
   HighlightStyle,
   bracketMatching,
@@ -242,6 +243,13 @@ export class EditorHost {
     } else {
       openSearchPanel(this.view);
     }
+  }
+
+  /** プレビューの n 番目の TODO を押した: 本文の [ ] と [x] を入れ替える。取り消し 1 回で戻る (spec 01 D30) */
+  toggleTask(n: number): void {
+    const change = taskChange(this.view.state.doc.toString(), n);
+    if (!change || this.view.state.readOnly) return;
+    this.view.dispatch({ changes: change, userEvent: 'input', annotations: isolateHistory.of('full') });
   }
 
   /** プレビュー用に本文を受け取る (少し間引く)。null で止める */
