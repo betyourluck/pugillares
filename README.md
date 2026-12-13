@@ -1,4 +1,4 @@
-# pugillares
+# Outcasts Pugillares
 
 **消える書き捨てエディタ** — 時間が来るとタブごと消える、編集用のスクラッチパッドです。
 
@@ -29,7 +29,7 @@ AI（MCP）からも読み書きでき、AI が渡した JSON Schema は入力�
 
 ## 入れ方
 
-[Releases](https://github.com/betyourluck/pugillares/releases) から入れ物を取ってきます。
+[リリース](https://github.com/betyourluck/pugillares/releases) から入れ物を取ってきます。
 
 - Windows: `pugillares_x.y.z_x64-setup.exe`
 - macOS: `pugillares_x.y.z_universal.dmg`
