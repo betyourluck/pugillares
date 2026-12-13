@@ -12,6 +12,7 @@ import type {
   ReplaceAnswer,
   ReplaceRequest,
   RunOutput,
+  RunRequested,
   RunResult,
   RunSettings,
   Saved,
@@ -76,7 +77,12 @@ export const api = {
     listen<ReplaceRequest>('replace_requested', (e) => cb(e.payload)),
   answerReplace: (requestId: string, result: ReplaceAnswer): Promise<void> => invoke('answer_replace', { requestId, result }),
   /** コードの実行 (spec 05)。道は Rust の run.json にだけある */
-  runCode: (id: string, language: Language, content: string): Promise<{ run_id: string }> => invoke('run_code', { id, language, content }),
+  /** requestId は AI の頼み (MCP の run_note) を確認の窓で承認したとき (spec 05 D7) */
+  runCode: (id: string, language: Language, content: string, requestId?: string): Promise<{ run_id: string }> =>
+    invoke('run_code', { id, language, content, requestId: requestId ?? null }),
+  onRunRequested: (cb: (r: RunRequested) => void): Promise<UnlistenFn> => listen<RunRequested>('run_requested', (e) => cb(e.payload)),
+  /** 確認の窓で断った・閉じた。gone はタブが閉じられていた */
+  denyRunRequest: (requestId: string, gone: boolean): Promise<void> => invoke('deny_run_request', { requestId, gone }),
   stopRun: (runId: string): Promise<void> => invoke('stop_run', { runId }),
   runSettings: (): Promise<RunSettings> => invoke('run_settings'),
   setRunSettings: (settings: RunSettings): Promise<RunSettings> => invoke('set_run_settings', { settings }),

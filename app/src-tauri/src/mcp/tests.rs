@@ -14,7 +14,8 @@ use tokio::time::timeout;
 
 use super::server::McpServer;
 use super::token::Token;
-use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, Screen};
+use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
+use crate::run::{RunResult, Stream};
 use crate::note::{Language, Note};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
@@ -31,6 +32,9 @@ struct Harness {
     /// 置き換えの頼みに画面が返す答え。None なら答えない (画面が無い)
     reply: Arc<Mutex<Option<Value>>>,
     asks: Arc<Asks>,
+    /// AI が頼んだ実行 (spec 05 D7)。画面の代わりにテストが承認・出力・終わりを入れる
+    runs: Arc<RunRequests>,
+    run_requested: Arc<Mutex<Vec<RunRequested>>>,
 }
 
 fn harness() -> Harness {
@@ -46,6 +50,8 @@ fn harness() -> Harness {
         replaces: Arc::new(Mutex::new(Vec::new())),
         reply: Arc::new(Mutex::new(None)),
         asks: Arc::new(Asks::default()),
+        runs: Arc::new(RunRequests::default()),
+        run_requested: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
@@ -65,6 +71,11 @@ impl Harness {
             }),
             asks: self.asks.clone(),
             answer_timeout: Duration::from_millis(400),
+            runs: self.runs.clone(),
+            on_run_request: {
+                let seen = self.run_requested.clone();
+                Arc::new(move |r: &RunRequested| seen.lock().unwrap().push(r.clone()))
+            },
         }
     }
 
@@ -142,7 +153,7 @@ async fn guard_checks_path_token_host_origin_and_size_before_tools() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nine_tools_and_only_the_creators_and_replace_write() {
+async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
     let h = harness();
     let (server, token) = h.server().await;
     let c = client(server.port(), &token).await;
@@ -151,13 +162,27 @@ async fn nine_tools_and_only_the_creators_and_replace_write() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["ask_form", "create_note", "get_form_result", "grep_notes", "list_archives", "list_notes", "read_archive", "read_note", "replace_in_note"]
+        [
+            "ask_form",
+            "create_note",
+            "get_form_result",
+            "get_run_result",
+            "grep_notes",
+            "list_archives",
+            "list_notes",
+            "read_archive",
+            "read_note",
+            "replace_in_note",
+            "run_note"
+        ]
     );
     for t in &tools {
         let read_only = t.annotations.as_ref().and_then(|a| a.read_only_hint);
-        let writes = ["create_note", "ask_form", "replace_in_note"].contains(&t.name.as_ref());
+        let writes = ["create_note", "ask_form", "replace_in_note", "run_note"].contains(&t.name.as_ref());
         assert_eq!(read_only, Some(!writes), "{}", t.name);
     }
+    let run = tools.iter().find(|t| t.name == "run_note").unwrap().annotations.clone().unwrap();
+    assert_eq!((run.destructive_hint, run.open_world_hint), (Some(false), Some(true)), "外のプロセスを起こす (spec 05 D10)");
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
     assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");
@@ -583,4 +608,159 @@ async fn replace_in_note_refuses_forms_bad_flags_and_a_missing_screen() {
     let e = err(&call(&c, "replace_in_note", json!({ "id": a.id, "pattern": "a", "replacement": "b" })).await);
     assert!(e.starts_with("unavailable: "), "{e}");
     assert!(h.asks.is_empty(), "待ちを残さない");
+}
+
+fn python_note(h: &Harness, body: &str) -> Note {
+    let n = h.notes.store().create(system_now_ms(), Some(Language::Python), None).unwrap();
+    h.notes.store().update_content(system_now_ms(), &n.id, body.into()).unwrap()
+}
+
+/// 画面の代わり: 頼みが届くのを待って、その request_id を返す
+async fn next_request(h: &Harness, n: usize) -> RunRequested {
+    for _ in 0..200 {
+        if let Some(r) = h.run_requested.lock().unwrap().get(n).cloned() {
+            return r;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("run_requested が届かない");
+}
+
+fn finished(request_id: &str, exit_code: Option<i32>) -> RunResult {
+    RunResult { run_id: "run".into(), id: request_id.into(), exit_code, duration_ms: 12, killed: false, truncated: false, error: None }
+}
+
+/// spec 05 D7: 承認されたら、出力と終わりを AI に返す。断れば denied
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_note_waits_for_approval_and_returns_the_output() {
+    let h = harness();
+    let n = python_note(&h, "print(2)");
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let runs = h.runs.clone();
+    let ui = {
+        let h_runs = h.run_requested.clone();
+        tokio::spawn(async move {
+            let r = loop {
+                if let Some(r) = h_runs.lock().unwrap().first().cloned() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert!(runs.started(&r.request_id), "承認 (run_code に request_id)");
+            runs.output(&r.request_id, Stream::Stdout, "2\n");
+            runs.output(&r.request_id, Stream::Warning, "1:0: warning: w\n");
+            runs.finished(&r.request_id, &finished(&r.request_id, Some(0)));
+            r
+        })
+    };
+    let done = ok(&call(&c, "run_note", json!({ "id": n.id, "wait_seconds": 5 })).await);
+    let r = ui.await.unwrap();
+    assert_eq!(r.id, n.id);
+    assert_eq!(done["request_id"], r.request_id.as_str());
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["stdout"], "2\n");
+    assert_eq!(done["stderr"], "1:0: warning: w\n", "警告は stderr に (D10)");
+    assert_eq!(done["exit_code"], 0);
+    assert_eq!(done["duration_ms"], 12);
+    assert!(!runs_started_twice(&h, &r.request_id), "終わった頼みは二度と起こせない");
+
+    // 断る
+    let runs = h.runs.clone();
+    let seen = h.run_requested.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Some(r) = seen.lock().unwrap().get(1).cloned() {
+                runs.deny(&r.request_id, false);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let denied = ok(&call(&c, "run_note", json!({ "id": n.id, "wait_seconds": 5 })).await);
+    assert_eq!(denied["status"], "denied");
+    assert!(denied.get("stdout").is_none());
+}
+
+fn runs_started_twice(h: &Harness, request_id: &str) -> bool {
+    h.runs.started(request_id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_note_reports_pending_then_running_and_get_run_result_continues() {
+    let h = harness();
+    let n = python_note(&h, "print(1)");
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let first = ok(&call(&c, "run_note", json!({ "id": n.id, "wait_seconds": 0 })).await);
+    assert_eq!(first["status"], "pending", "承認待ち");
+    let rid = first["request_id"].as_str().unwrap().to_owned();
+    assert_eq!(next_request(&h, 0).await.request_id, rid);
+
+    assert!(h.runs.started(&rid));
+    h.runs.output(&rid, Stream::Stdout, "途中\n");
+    let mid = ok(&call(&c, "get_run_result", json!({ "request_id": rid, "wait_seconds": 0 })).await);
+    assert_eq!(mid["status"], "running");
+    assert_eq!(mid["stdout"], "途中\n", "途中までの出力も返す");
+
+    let runs = h.runs.clone();
+    let rid2 = rid.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        runs.finished(&rid2, &RunResult { killed: true, ..finished(&rid2, None) });
+    });
+    let t0 = std::time::Instant::now();
+    let done = ok(&call(&c, "get_run_result", json!({ "request_id": rid, "wait_seconds": 5 })).await);
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["killed"], true);
+    assert!(done["exit_code"].is_null());
+    assert!(t0.elapsed() < Duration::from_secs(3), "終われば待たずに返る");
+
+    let gone = ok(&call(&c, "get_run_result", json!({ "request_id": "知らない", "wait_seconds": 0 })).await);
+    assert_eq!(gone["status"], "gone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_note_refuses_forms_other_languages_and_unknown_ids() {
+    let h = harness();
+    let form = h.notes.store().create_form(system_now_ms(), "申請", trip_schema(), 3_600_000).unwrap();
+    let md = h.notes.store().create(system_now_ms(), Some(Language::Markdown), None).unwrap();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+    for id in [form.id.as_str(), md.id.as_str()] {
+        let e = err(&call(&c, "run_note", json!({ "id": id })).await);
+        assert!(e.starts_with("invalid_argument: ") && e.contains("Python"), "{e}");
+    }
+    let e = err(&call(&c, "run_note", json!({ "id": "00000000-0000-4000-8000-000000000000" })).await);
+    assert!(e.starts_with("not_found: "), "{e}");
+    assert!(h.run_requested.lock().unwrap().is_empty(), "断ったときは窓を出さない");
+}
+
+#[test]
+fn run_requests_cap_output_fail_and_forget_old_ones() {
+    let runs = RunRequests::default();
+    let a = runs.open("note");
+    assert!(runs.started(&a));
+    runs.output(&a, Stream::Stdout, &"x".repeat(crate::run::OUTPUT_LIMIT_BYTES + 10));
+    let s = serde_json::to_value(runs.status(&a)).unwrap();
+    assert_eq!(s["stdout"].as_str().unwrap().len(), crate::run::OUTPUT_LIMIT_BYTES);
+    assert_eq!(s["truncated"], true);
+
+    let b = runs.open("note");
+    runs.failed(&b, "python が見つかりません");
+    let s = serde_json::to_value(runs.status(&b)).unwrap();
+    assert_eq!((s["status"].as_str(), s["error"].as_str()), (Some("done"), Some("python が見つかりません")));
+
+    let c = runs.open("note");
+    runs.deny(&c, true);
+    assert_eq!(serde_json::to_value(runs.status(&c)).unwrap()["status"], "gone", "タブが閉じられていた");
+    runs.deny(&a, false);
+    assert_eq!(serde_json::to_value(runs.status(&a)).unwrap()["status"], "running", "pending でなければ断れない");
+
+    for _ in 0..40 {
+        runs.open("note");
+    }
+    assert_eq!(serde_json::to_value(runs.status(&b)).unwrap()["status"], "gone", "最近の 32 件だけ覚える");
 }

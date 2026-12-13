@@ -1,5 +1,5 @@
-//! 道具 9 つ (data_contract McpTools — spec 03 D1・D8・D9・spec 04 D5)。読むこと・探すこと・新しいタブ (メモ・フォーム) に書くこと・
-//! メモ 1 枚の中の置き換え (画面のエディタを通す — 取り消しで戻る)。閉じない。
+//! 道具 11 (data_contract McpTools — spec 03 D1・D8・D9・spec 04 D5・spec 05 D7)。読むこと・探すこと・新しいタブ (メモ・フォーム) に書くこと・
+//! メモ 1 枚の中の置き換え (画面のエディタを通す — 取り消しで戻る)・実行の頼み (利用者が確認の窓で承認したときだけ動く)。閉じない。
 //!
 //! - 道具の失敗は `isError` の結果に `"<code>: <message>"` を載せる (JSON-RPC のエラーにしない — AI が読んで次を決める)。
 //! - rmcp は要求ごとに値を作り直すことがある (プロトコル 2026-07-28)。置き場と知らせ先は外の `Arc` で受け取る。
@@ -14,7 +14,7 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ReplaceRequest, Screen};
+use super::{ReplaceRequest, RunRequested, Screen};
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
 use regex::RegexBuilder;
@@ -31,7 +31,9 @@ grep_notes でメモとアーカイブを正規表現で探せます。replace_i
 アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。\
 利用者に決まった形の入力 (定型の項目・アンケート) を頼むときは ask_form に JSON Schema を渡します。フォームのタブが増え、\
 利用者が書いて「完了」を押すと、get_form_result が答えの JSON を返します (呼ぶと既定で 50 秒まで完了を待ってから返ります。\
-まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (設定によってはタブが切り替わりません)。";
+まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (設定によってはタブが切り替わりません)。\
+Python・Lean のメモは run_note で実行を頼めます。利用者の画面に確認の窓が出て、利用者が「実行」を押したときだけ動きます \
+(窓に出た本文そのものが動きます)。出力と終了コードが返ります。まだなら pending (承認待ち) か running なので get_run_result で続きを待ちます。";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;
@@ -109,6 +111,24 @@ struct FormResultArgs {
     /// ask_form の form_id
     form_id: String,
     /// まだ完了していないとき、最長何秒待つか (0〜240。省くと 50。Claude Code は約 60 秒で呼び出しを打ち切るので、長くするのはそれより長く待てる相手のときだけ)。待っている間に完了・やめるが押されたらすぐ返る
+    #[serde(default)]
+    wait_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RunNoteArgs {
+    /// 実行するメモの id (Python・Lean のメモだけ)
+    id: String,
+    /// 終わるまで最長何秒待つか (0〜240。省くと 50)。承認待ち・実行中のまま過ぎたら pending・running が返る
+    #[serde(default)]
+    wait_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RunResultArgs {
+    /// run_note の request_id
+    request_id: String,
+    /// まだ終わっていないとき、最長何秒待つか (0〜240。省くと 50)
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
@@ -550,6 +570,50 @@ impl PugiTools {
         }
         let replaced = answer.get("replaced").and_then(serde_json::Value::as_u64).unwrap_or(0);
         ok_json(&serde_json::json!({ "id": args.id, "replaced": replaced }))
+    }
+
+    #[tool(
+        description = "Python・Lean のメモを実行するよう利用者に頼む (spec 05 D7)。利用者の画面に確認の窓 (本文の全部) が出て、\
+                       利用者が「実行」を押したときだけ、窓に出た本文が動く。出力は利用者の画面の右にも出る。\
+                       返すのは request_id と status: pending (承認待ち) / running / done (stdout・stderr・exit_code・duration_ms・killed・\
+                       truncated・error) / denied (利用者が断った) / gone (タブが閉じられた)。Lean の誤りと警告は stderr に '行:桁: error: …' の形。\
+                       wait_seconds (既定 50・最長 240) まで終わるのを待つ。pending・running が返ったら get_run_result(request_id) で続きを待つ。",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    async fn run_note(&self, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
+        let note = match self.notes.store().get(system_now_ms(), &args.id) {
+            Ok(n) => n,
+            Err(e) => return failure(&e),
+        };
+        if note.form.is_some() || !matches!(note.language, Language::Python | Language::Lean) {
+            return failure(&CommandError::invalid("実行できるのは Python・Lean のメモだけです"));
+        }
+        let request_id = self.screen.runs.open(&note.id);
+        (self.screen.on_run_request)(&RunRequested { request_id: request_id.clone(), id: note.id });
+        self.wait_run(&request_id, args.wait_seconds).await
+    }
+
+    #[tool(
+        description = "run_note で頼んだ実行の状態を読む。pending (承認待ち)・running の間は wait_seconds (既定 50・最長 240) まで待ち、\
+                       終わればすぐ返る。running のときも途中までの stdout・stderr を返す。知らない request_id は gone。",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_run_result(&self, Parameters(args): Parameters<RunResultArgs>) -> Result<CallToolResult, ErrorData> {
+        self.wait_run(&args.request_id, args.wait_seconds).await
+    }
+}
+
+impl PugiTools {
+    /// 頼みが終わるか wait_seconds が過ぎるまで待って、状態を返す
+    async fn wait_run(&self, request_id: &str, wait_seconds: Option<u64>) -> Result<CallToolResult, ErrorData> {
+        let deadline = tokio::time::Instant::now() + wait_for(wait_seconds);
+        loop {
+            let now = tokio::time::Instant::now();
+            if !self.screen.runs.waiting(request_id) || now >= deadline {
+                return ok_json(&self.screen.runs.status(request_id));
+            }
+            tokio::time::sleep(WAIT_POLL.min(deadline - now)).await;
+        }
     }
 }
 

@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 
 use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
-use crate::mcp::{ANSWER_TIMEOUT, Asks, McpHost, McpStatus, ReplaceRequest, Screen};
+use crate::mcp::{ANSWER_TIMEOUT, Asks, McpHost, McpStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
 use crate::note::{Language, Note};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
@@ -46,6 +46,8 @@ pub const EVENT_REPLACE_REQUESTED: &str = "replace_requested";
 /// 実行の出力・終わり (spec 05 D3)
 pub const EVENT_RUN_OUTPUT: &str = "run_output";
 pub const EVENT_RUN_FINISHED: &str = "run_finished";
+/// MCP の run_note (spec 05 D7)。画面は確認の窓を出す
+pub const EVENT_RUN_REQUESTED: &str = "run_requested";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
@@ -55,6 +57,8 @@ struct AppState {
     asks: Arc<Asks>,
     /// コードの実行 (spec 05)。同時に 1 つ
     runner: run::Runner,
+    /// AI が頼んだ実行 (spec 05 D7)。MCP の道具と分け合う
+    runs: Arc<RunRequests>,
 }
 
 #[derive(Clone, Serialize)]
@@ -181,24 +185,67 @@ fn cancel_form(state: State<'_, AppState>, id: String) -> Result<Note, CommandEr
 
 /// 本文を一時ファイルに書いて起こす (spec 05 D2・D4)。道は run.json にだけある (画面からは渡さない)
 #[tauri::command]
-fn run_code(app: tauri::AppHandle, state: State<'_, AppState>, id: String, language: Language, content: String) -> Result<RunStarted, CommandError> {
+///
+/// request_id は AI の頼み (MCP の run_note) を承認して起こすとき (spec 05 D7)。出力と終わりをその頼みにも貯める
+fn run_code(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    language: Language,
+    content: String,
+    request_id: Option<String>,
+) -> Result<RunStarted, CommandError> {
+    if let Some(rid) = &request_id
+        && !state.runs.started(rid)
+    {
+        return Err(CommandError::invalid("この頼みはもう承認できません (断った・終わった・AI の側で忘れた)"));
+    }
+    let started = start_run(&app, &state, &id, language, &content, request_id.clone());
+    if let (Err(e), Some(rid)) = (&started, &request_id) {
+        state.runs.failed(rid, &e.message);
+    }
+    started
+}
+
+fn start_run(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    id: &str,
+    language: Language,
+    content: &str,
+    request_id: Option<String>,
+) -> Result<RunStarted, CommandError> {
     let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
     let cache = app.path().app_cache_dir().map_err(|e| CommandError::invalid(format!("一時のフォルダが引けません: {e}")))?;
     let settings = run::load_settings(&run::settings_path(&data))?;
     // 先に言語を確かめる (Python・Lean でなければファイルも書かない)
     run::plan(&settings, language, std::path::Path::new(""))?;
-    let file = run::write_source(&cache.join("run"), &id, language, &content)?;
+    let file = run::write_source(&cache.join("run"), id, language, content)?;
     let plan = run::plan(&settings, language, &file)?;
     let (out_to, done_to) = (app.clone(), app.clone());
+    let (out_req, done_req) = (request_id.clone(), request_id);
+    let (out_runs, done_runs) = (state.runs.clone(), state.runs.clone());
     let sinks = run::Sinks {
         on_output: Arc::new(move |run_id: &str, stream: run::Stream, text: &str| {
+            if let Some(rid) = &out_req {
+                out_runs.output(rid, stream, text);
+            }
             let _ = out_to.emit(EVENT_RUN_OUTPUT, RunOutput { run_id, stream, text });
         }),
         on_finished: Arc::new(move |r: &run::RunResult| {
+            if let Some(rid) = &done_req {
+                done_runs.finished(rid, r);
+            }
             let _ = done_to.emit(EVENT_RUN_FINISHED, r.clone());
         }),
     };
-    state.runner.start(&id, plan, sinks).map(|run_id| RunStarted { run_id })
+    state.runner.start(id, plan, sinks).map(|run_id| RunStarted { run_id })
+}
+
+/// 確認の窓で断った・閉じた (spec 05 D7)。gone はタブが閉じられていた
+#[tauri::command]
+fn deny_run_request(state: State<'_, AppState>, request_id: String, gone: Option<bool>) {
+    state.runs.deny(&request_id, gone.unwrap_or(false));
 }
 
 #[tauri::command]
@@ -361,6 +408,8 @@ pub fn run() {
             let notes = Arc::new(Notes::new(store, archive_dir));
             let added_to = app.handle().clone();
             let replace_to = app.handle().clone();
+            let run_to = app.handle().clone();
+            let runs = Arc::new(RunRequests::default());
             let status_to = app.handle().clone();
             let asks = Arc::new(Asks::default());
             let screen = Screen {
@@ -377,6 +426,14 @@ pub fn run() {
                 }),
                 asks: asks.clone(),
                 answer_timeout: ANSWER_TIMEOUT,
+                runs: runs.clone(),
+                on_run_request: Arc::new(move |r: &RunRequested| {
+                    if let Err(e) = run_to.emit(EVENT_RUN_REQUESTED, r.clone()) {
+                        eprintln!("pugillares: run_requested を送れません: {e}");
+                    }
+                    // 確認の窓を見てもらうため、窓を前に出す (タブは切り替えない — spec 05 D7・D10)
+                    tray::show_main(&run_to);
+                }),
             };
             let host = McpHost::new(
                 app.path().app_data_dir()?,
@@ -386,7 +443,7 @@ pub fn run() {
                     let _ = status_to.emit(EVENT_MCP_STATUS, st.clone());
                 }),
             );
-            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks, runner: run::Runner::default() });
+            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks, runner: run::Runner::default(), runs });
             tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), notes.wake.clone()));
             // MCP の待ち受けは窓を出す道筋を待たせない (spec 03 D5)。開けなくても起動は続ける (D3)
             let handle = app.handle().clone();
@@ -424,6 +481,7 @@ pub fn run() {
             answer_replace,
             run_code,
             stop_run,
+            deny_run_request,
             run_settings,
             set_run_settings,
             check_runtime,

@@ -102,6 +102,12 @@ export interface RunSettings {
 }
 
 /** data_contract events.run_output */
+/** data_contract events.run_requested (spec 05 D7)。MCP の run_note */
+export interface RunRequested {
+  request_id: string;
+  id: string;
+}
+
 export interface RunOutput {
   run_id: string;
   /** warning は Lean の警告 (spec 05 D9) */

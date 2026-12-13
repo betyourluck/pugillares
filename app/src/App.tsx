@@ -17,8 +17,10 @@ import {
   type McpStatus,
   type Note,
   type ReplaceAnswer,
+  type RunRequested,
 } from './lib/types';
 import { MacroRepeat } from './ui/MacroRepeat';
+import { RunApproval } from './ui/RunApproval';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
@@ -69,6 +71,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** キーマクロ (spec 01 D23): 記録中か・回数を聞く窓を出しているか */
   const [macroRecording, setMacroRecording] = useState(false);
   const [askRepeat, setAskRepeat] = useState(false);
+  /** AI の実行の頼み (spec 05 D7)。1 つずつ確認の窓に出す */
+  const [runAsks, setRunAsks] = useState<RunRequested[]>([]);
+  const runAsksRef = useRef(runAsks);
+  runAsksRef.current = runAsks;
+  /** 窓に出している頼みと、そのとき見せた本文 (承認したらこれを起こす — D10) */
+  const [approval, setApproval] = useState<{ ask: RunRequested; note: Note; content: string } | null>(null);
   const [previewText, setPreviewText] = useState('');
   const closedRef = useRef<Closed | null>(null);
   /** 戻すものがあるか (タブのメニューの「開き直す」を灰色にするか — spec 01 D26) */
@@ -99,7 +107,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   showSettingsRef.current = showSettings;
   /** 窓 (一覧・回数・タブのメニュー) が出ているか。Esc は窓が先に受ける */
   const modalRef = useRef(false);
-  modalRef.current = showArchives || askRepeat || tabMenuOpen;
+  modalRef.current = showArchives || askRepeat || tabMenuOpen || !!approval;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
@@ -182,6 +190,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       const run = runningRef.current;
       if (run && ids.includes(run.noteId) && run.runId) void api.stopRun(run.runId).catch(() => {});
       setRuns((m) => (ids.some((id) => m.has(id)) ? new Map([...m].filter(([id]) => !ids.includes(id))) : m));
+      // そのタブへの AI の実行の頼みは gone (spec 05 D10)
+      const dropped = runAsksRef.current.filter((a) => ids.includes(a.id));
+      if (dropped.length > 0) {
+        for (const a of dropped) void api.denyRunRequest(a.request_id, true).catch(() => {});
+        const rest = runAsksRef.current.filter((a) => !ids.includes(a.id));
+        runAsksRef.current = rest;
+        setRunAsks(rest);
+      }
       const remaining = notesRef.current.filter((n) => !ids.includes(n.id));
       setNotes(remaining);
       notesRef.current = remaining;
@@ -477,6 +493,10 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       })
       .then(keep)
       .catch(() => {});
+    api
+      .onRunRequested((r) => setRunAsks((q) => [...q, r]))
+      .then(keep)
+      .catch(() => {});
     /** この実行の知らせか (run_id がまだ分からない間は、動いている実行のもの) */
     const mine = (runId: string) => {
       const r = runningRef.current;
@@ -616,17 +636,17 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   }, [archiveNote, closeNote, newNote, restoreClosed]);
 
   /** ▶: エディタの今の本文を実行する (spec 05 D2)。出力は右のペイン */
-  const runActive = useCallback(async () => {
-    const n = notesRef.current.find((x) => x.id === activeRef.current);
-    const host = hostRef.current;
-    if (!n || !host || n.form || !RUNNABLE.includes(n.language) || runningRef.current) return;
-    const content = host.textOf(n.id) ?? n.content;
+  /** 起こす。requestId は AI の頼みを承認したとき (spec 05 D7) */
+  const startRun = useCallback(async (n: Note, content: string, requestId?: string) => {
+    if (n.form || !RUNNABLE.includes(n.language) || runningRef.current) return;
     const started = { noteId: n.id, runId: null };
     runningRef.current = started;
     setRunning(started);
     setRuns((m) => new Map(m).set(n.id, { chunks: [], result: null, error: null }));
     try {
-      const { run_id } = await api.runCode(n.id, n.language, content);
+      const { run_id } = requestId
+        ? await api.runCode(n.id, n.language, content, requestId)
+        : await api.runCode(n.id, n.language, content);
       // 終わりの知らせが先に来ていれば、もう動いていない
       if (runningRef.current === started) {
         const known = { noteId: n.id, runId: run_id };
@@ -639,6 +659,50 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       setRuns((m) => new Map(m).set(n.id, { chunks: [], result: null, error: errorText(e) }));
     }
   }, []);
+
+  const runActive = useCallback(() => {
+    const n = notesRef.current.find((x) => x.id === activeRef.current);
+    const host = hostRef.current;
+    if (!n || !host) return;
+    void startRun(n, host.textOf(n.id) ?? n.content);
+  }, [startRun]);
+
+  // 列の頭の頼みを窓に出す。そのときの本文を写す (D10)。タブが無い・実行できないなら gone
+  useEffect(() => {
+    if (approval) return;
+    const head = runAsks[0];
+    if (!head) return;
+    const n = notesRef.current.find((x) => x.id === head.id);
+    if (!n || n.form || !RUNNABLE.includes(n.language)) {
+      void api.denyRunRequest(head.request_id, true).catch(() => {});
+      setRunAsks((q) => q.slice(1));
+      return;
+    }
+    setApproval({ ask: head, note: n, content: hostRef.current?.textOf(n.id) ?? n.content });
+  }, [runAsks, approval]);
+
+  const answerApproval = useCallback(
+    (run: boolean) => {
+      const a = approval;
+      if (!a) return;
+      setApproval(null);
+      setRunAsks((q) => q.filter((x) => x.request_id !== a.ask.request_id));
+      if (run) {
+        void startRun(a.note, a.content, a.ask.request_id);
+        if (activeRef.current !== a.note.id) setFresh((f) => new Set(f).add(a.note.id));
+        say(`AI の頼みで実行しています: ${a.note.title}`);
+      } else {
+        void api.denyRunRequest(a.ask.request_id, false).catch(() => {});
+      }
+      hostRef.current?.focus();
+    },
+    [approval, startRun, say],
+  );
+
+  // 窓に出している頼みのタブが閉じられたら、窓を下げる (gone は removeLocal が送った)
+  useEffect(() => {
+    if (approval && !runAsks.some((a) => a.request_id === approval.ask.request_id)) setApproval(null);
+  }, [runAsks, approval]);
 
   const stopRun = useCallback(() => {
     const r = runningRef.current;
@@ -879,6 +943,16 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <Suspense fallback={null}>
           <ArchiveList onRestore={restoreFromList} onClose={() => setShowArchives(false)} />
         </Suspense>
+      )}
+      {approval && (
+        <RunApproval
+          title={approval.note.title}
+          language={LANGUAGES.find((l) => l.value === approval.note.language)?.label ?? approval.note.language}
+          content={approval.content}
+          busy={!!running}
+          onRun={() => answerApproval(true)}
+          onDeny={() => answerApproval(false)}
+        />
       )}
       {askRepeat && (
         <MacroRepeat

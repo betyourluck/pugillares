@@ -43,6 +43,181 @@ pub struct Screen {
     pub asks: Arc<Asks>,
     /// これだけ待って答えが無ければ unavailable
     pub answer_timeout: Duration,
+    /// AI が頼んだ実行の状態 (spec 05 D7)
+    pub runs: Arc<RunRequests>,
+    /// run_note の頼みの知らせ先 (画面へ run_requested を出す)
+    pub on_run_request: OnRunRequest,
+}
+
+pub type OnRunRequest = Arc<dyn Fn(&RunRequested) + Send + Sync>;
+
+/// data_contract events.run_requested
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunRequested {
+    pub request_id: String,
+    pub id: String,
+}
+
+/// 覚えておく頼みの数 (spec 05 D10)。古いものから忘れる
+const RUN_REQUESTS_KEPT: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunState {
+    Pending,
+    Running,
+    Done,
+    Denied,
+    Gone,
+}
+
+#[derive(Debug)]
+struct RunRequest {
+    request_id: String,
+    state: RunState,
+    stdout: String,
+    stderr: String,
+    used: usize,
+    truncated: bool,
+    exit_code: Option<i32>,
+    duration_ms: u64,
+    killed: bool,
+    error: Option<String>,
+}
+
+/// AI が頼んだ実行の状態 (spec 05 D7・D10、data_contract RunRequestStatus)。保存しない — 再起動で消える
+#[derive(Default)]
+pub struct RunRequests {
+    list: Mutex<std::collections::VecDeque<RunRequest>>,
+}
+
+impl RunRequests {
+    /// 新しい頼み (承認待ち)。番号を返す
+    pub fn open(&self, _id: &str) -> String {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let mut list = self.list.lock().unwrap();
+        list.push_back(RunRequest {
+            request_id: request_id.clone(),
+            state: RunState::Pending,
+            stdout: String::new(),
+            stderr: String::new(),
+            used: 0,
+            truncated: false,
+            exit_code: None,
+            duration_ms: 0,
+            killed: false,
+            error: None,
+        });
+        while list.len() > RUN_REQUESTS_KEPT {
+            list.pop_front();
+        }
+        request_id
+    }
+
+    fn with<T>(&self, rid: &str, f: impl FnOnce(&mut RunRequest) -> T) -> Option<T> {
+        self.list.lock().unwrap().iter_mut().find(|r| r.request_id == rid).map(f)
+    }
+
+    /// 承認して起こす。承認待ちのときだけ true (終わった・断った頼みは二度と起こせない)
+    pub fn started(&self, rid: &str) -> bool {
+        self.with(rid, |r| {
+            let ok = r.state == RunState::Pending;
+            if ok {
+                r.state = RunState::Running;
+            }
+            ok
+        })
+        .unwrap_or(false)
+    }
+
+    /// 出力を貯める (stdout と stderr を合わせて 1 MB まで。Lean の警告は stderr)
+    pub fn output(&self, rid: &str, stream: crate::run::Stream, text: &str) {
+        self.with(rid, |r| {
+            if r.state != RunState::Running {
+                return;
+            }
+            let room = crate::run::OUTPUT_LIMIT_BYTES - r.used;
+            let mut cut = text.len().min(room);
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            if cut < text.len() {
+                r.truncated = true;
+            }
+            r.used += cut;
+            let to = if stream == crate::run::Stream::Stdout { &mut r.stdout } else { &mut r.stderr };
+            to.push_str(&text[..cut]);
+        });
+    }
+
+    /// 終わった
+    pub fn finished(&self, rid: &str, result: &crate::run::RunResult) {
+        self.with(rid, |r| {
+            if r.state != RunState::Running {
+                return;
+            }
+            r.state = RunState::Done;
+            r.exit_code = result.exit_code;
+            r.duration_ms = result.duration_ms;
+            r.killed = result.killed;
+            r.truncated |= result.truncated;
+            r.error = result.error.clone();
+        });
+    }
+
+    /// 起こせなかった (道が見つからない等)
+    pub fn failed(&self, rid: &str, message: &str) {
+        self.with(rid, |r| {
+            if matches!(r.state, RunState::Pending | RunState::Running) {
+                r.state = RunState::Done;
+                r.error = Some(message.to_owned());
+            }
+        });
+    }
+
+    /// 断った (gone はタブが閉じられていた)。承認待ちでなければ何もしない
+    pub fn deny(&self, rid: &str, gone: bool) {
+        self.with(rid, |r| {
+            if r.state == RunState::Pending {
+                r.state = if gone { RunState::Gone } else { RunState::Denied };
+            }
+        });
+    }
+
+    /// まだ終わっていないか (承認待ち・実行中)
+    pub fn waiting(&self, rid: &str) -> bool {
+        self.with(rid, |r| matches!(r.state, RunState::Pending | RunState::Running)).unwrap_or(false)
+    }
+
+    /// data_contract RunRequestStatus。知らない番号は gone
+    pub fn status(&self, rid: &str) -> serde_json::Value {
+        use serde_json::json;
+        self.with(rid, |r| {
+            let mut v = json!({ "request_id": r.request_id });
+            let status = match r.state {
+                RunState::Pending => "pending",
+                RunState::Running => "running",
+                RunState::Done => "done",
+                RunState::Denied => "denied",
+                RunState::Gone => "gone",
+            };
+            v["status"] = json!(status);
+            if matches!(r.state, RunState::Running | RunState::Done) {
+                v["stdout"] = json!(r.stdout);
+                v["stderr"] = json!(r.stderr);
+                v["truncated"] = json!(r.truncated);
+            }
+            if r.state == RunState::Done {
+                v["exit_code"] = json!(r.exit_code);
+                v["duration_ms"] = json!(r.duration_ms);
+                v["killed"] = json!(r.killed);
+                if let Some(e) = &r.error {
+                    v["error"] = json!(e);
+                }
+            }
+            v
+        })
+        .unwrap_or_else(|| json!({ "request_id": rid, "status": "gone" }))
+    }
 }
 
 /// data_contract events.replace_requested

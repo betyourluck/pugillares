@@ -1843,3 +1843,33 @@ body.resizing {
 .run-btn.running {
   color: var(--danger-color);
 }
+
+/* AI の実行の頼み (spec 05 D7・D10)。本文の全部を窓の中で送る */
+.modal.run-approval {
+  width: min(680px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.run-approval-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.run-approval .modal-actions {
+  align-items: center;
+}
+.run-approval-note {
+  margin-right: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+}

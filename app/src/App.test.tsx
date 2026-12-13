@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import type { ArchiveEntry, McpStatus, Note, ReplaceRequest, RunOutput, RunResult } from './lib/types';
+import type { ArchiveEntry, McpStatus, Note, ReplaceRequest, RunOutput, RunRequested, RunResult } from './lib/types';
 
 // Tauri との境界だけを差し替える (Lorelei #14)
 const note: Note = {
@@ -68,6 +68,8 @@ const { api } = vi.hoisted(() => ({
     setRunSettings: vi.fn(),
     checkRuntime: vi.fn(),
     onRunOutput: vi.fn(),
+    onRunRequested: vi.fn(),
+    denyRunRequest: vi.fn(async () => {}),
     onRunFinished: vi.fn(),
     onMcpStatus: vi.fn(async () => () => {}),
     submitForm: vi.fn(),
@@ -87,6 +89,7 @@ let replaceRequested: ((r: ReplaceRequest) => void) | null = null;
 /** Rust が出す run_output・run_finished の代わり (spec 05 D3) */
 let runOutput: ((o: RunOutput) => void) | null = null;
 let runFinished: ((r: RunResult) => void) | null = null;
+let runRequested: ((r: RunRequested) => void) | null = null;
 const py: Note = { ...note, id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'print(1)', content: 'print(1)', language: 'python', order: 2 };
 const SETTINGS = { python: 'python', lean: 'lean', lake: 'lake', lean_project: '' };
 /** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
@@ -138,6 +141,13 @@ beforeEach(() => {
   api.onRunFinished.mockImplementation(async (cb: (r: RunResult) => void) => {
     runFinished = cb;
     return () => {};
+  });
+  runRequested = null;
+  api.onRunRequested.mockImplementation(async (cb: (r: RunRequested) => void) => {
+    runRequested = cb;
+    return () => {
+      if (runRequested === cb) runRequested = null;
+    };
   });
   api.runCode.mockResolvedValue({ run_id: 'run-1' });
   api.runSettings.mockResolvedValue(SETTINGS);
@@ -386,6 +396,60 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('tab', { name: /print/ }));
     fireEvent.click(within(screen.getByRole('tab', { name: /print/ })).getByRole('button', { name: /閉じる/ }));
     await waitFor(() => expect(api.stopRun).toHaveBeenCalledWith('run-1'));
+  });
+
+  it('AI の実行の頼みは確認の窓。本文の全部を見せ、「実行」で窓に出した本文を request_id 付きで起こす。タブは切り替えない (spec 05 D7・D10)', async () => {
+    api.listNotes.mockResolvedValue([note, py]);
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(runRequested).not.toBeNull());
+    runRequested!({ request_id: 'req-1', id: py.id });
+    const dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    expect(within(dialog).getByText(/print\(1\) · Python/)).toBeTruthy();
+    expect(dialog.querySelector('pre')?.textContent).toBe('print(1)');
+    fireEvent.click(within(dialog).getByRole('button', { name: '実行' }));
+    await waitFor(() => expect(api.runCode).toHaveBeenCalledWith(py.id, 'python', 'print(1)', 'req-1'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+    expect(api.denyRunRequest).not.toHaveBeenCalled();
+  });
+
+  it('断る・Esc は deny。頼みは 1 つずつ。実行中は「実行」を押せない。閉じたタブの頼みは gone (spec 05 D10)', async () => {
+    const py2: Note = { ...py, id: '6f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'two', content: 'two', order: 3 };
+    api.listNotes.mockResolvedValue([py, py2, note]);
+    start();
+    await screen.findByRole('tab', { name: /print/ });
+    await waitFor(() => expect(runRequested).not.toBeNull());
+    runRequested!({ request_id: 'req-1', id: py.id });
+    runRequested!({ request_id: 'req-2', id: py2.id });
+    runRequested!({ request_id: 'req-3', id: '00000000-0000-4000-8000-000000000000' });
+    let dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    expect(dialog.querySelector('pre')?.textContent).toBe('print(1)');
+    fireEvent.click(within(dialog).getByRole('button', { name: '断る' }));
+    await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-1', false));
+
+    dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    expect(dialog.querySelector('pre')?.textContent).toBe('two');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-2', false));
+    await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-3', true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // 実行中は押せない
+    fireEvent.click(await screen.findByRole('button', { name: '実行' }));
+    await screen.findByRole('button', { name: '止める' });
+    runRequested!({ request_id: 'req-4', id: py2.id });
+    dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    expect((within(dialog).getByRole('button', { name: '実行' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: '断る' }));
+    await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-4', false));
+
+    // 窓に出す前にタブが閉じられたら gone
+    runRequested!({ request_id: 'req-5', id: py.id });
+    runRequested!({ request_id: 'req-6', id: py2.id });
+    await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    fireEvent.click(within(screen.getByRole('tab', { name: /two/ })).getByRole('button', { name: /閉じる/ }));
+    await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-6', true));
   });
 
   it('設定画面の「実行」で Python・Lean・Lake の道と Lean のプロジェクトを書き、確かめる (spec 05 D5)', async () => {
