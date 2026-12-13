@@ -3,6 +3,8 @@ name = "pugillares"
 version = "0.1.0"
 description = "時間が来ると消える書き捨てのエディタ"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/betyourluck/pugillares"
 publish = false
 
 # bench/p0-startup とは混ぜない

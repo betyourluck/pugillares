@@ -1,0 +1,70 @@
+# 配布物を作り、GitHub Release の下書きに載せる。下書きを公開するのは人 (中身と注意書きを見てから)。
+# v で始まるタグ (v0.1.0) を push するか、Actions の画面から手で流す。版は app/src-tauri/tauri.conf.json の version。
+# 署名はしない (SmartScreen・Gatekeeper の注意が出る — README の「入れ方」)。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: --config src-tauri/release/windows.json
+            rust_targets: ''
+          - os: macos-latest
+            args: --config src-tauri/release/macos.json --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tauriScript: npx tauri
+          args: ${{ matrix.args }}
+          tagName: v__VERSION__
+          releaseName: pugillares v__VERSION__
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            消える書き捨てエディタ pugillares v__VERSION__。
+
+            - Windows: `pugillares___VERSION___x64-setup.exe`
+            - macOS: `pugillares___VERSION___universal.dmg`（実機では確かめていません — README の「動く環境」）
+
+            **署名していません。** Windows は SmartScreen の「詳細情報」→「実行」、macOS は初回だけ右クリック →「開く」で開きます。

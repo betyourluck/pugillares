@@ -53,6 +53,9 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `bench/p0-startup/` | spec 01 P0 の計測用アプリ（6 種類）と台本（`build-all.ps1`・`measure.ps1`）・結果（`results/`） | 計測をやり直すとき |
 | `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`、Mac は `measure-mac.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
 | `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
+| `.github/workflows/ci.yml` | Windows の確認（spec 01 D31）: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request | Windows で通るかを見るとき |
+| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる。bundle は `app/src-tauri/release/*.json` で重ねる | 版を出すとき |
+| `README.md`・`LICENSE` | 利用者に見せる説明（日本語だけ）と MIT | 機能を足したら README の「できること」「使い方」「MCP」を直す |
 
 ### spec の一覧
 
@@ -126,6 +129,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **Python・Lean の実行を足した**（spec 05 P2・data_contract v23）: 言語に Lean。Python・Lean のタブでアーカイブの左に ▶（実行中は ■ で止める）、出力は右のペイン（stderr は赤・終了コードと時間）。
   道は設定画面の「実行」（Rust の `run.json`。画面は道を渡さない）、Lake のプロジェクトを書けば `lake env lean`。Lean は `--json` で読み、誤りは赤・警告は琥珀色（D9）。Rust 76 本・画面 125 本。起動時間は見分けられない。実行ファイル 19.17 MB（+0.29 MB）。利用者が実機で確かめた。
 - **AI から実行を頼めるようにした**（spec 05 P3・D7・D10・data_contract v25）: MCP の `run_note` で確認の窓（本文の全部）が出て、利用者が「実行」を押したときだけ、窓に出した本文が動く。結果は `get_run_result` でも取れる。道具は 11。Rust 80 本・画面 127 本。起動時間は見分けられない。実行ファイル 19.29 MB（+0.12 MB）。利用者が実機で確かめた（実行・断る）。
+- **README・LICENSE（MIT）・Windows の CI・配布の workflow を足した**（spec 01 D31）: README は日本語だけ、配布は署名なしで Release の下書きまで、winget は英語の UI ができるまで登録しない。
 - GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で `window_ready`・`list_notes` が遅い理由（IPC そのものか中身か — spec 01「P1 の結果 — Mac」の内訳）。
 
 ## コマンド

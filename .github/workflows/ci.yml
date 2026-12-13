@@ -1,0 +1,65 @@
+# Windows の確かめ: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request で流す。
+# Mac は macos.yml (起動時間と窓の写真も)。
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - run: npm ci
+
+      - name: 画面の型
+        run: npm run typecheck
+
+      - name: 画面のテスト
+        run: npm test
+
+      - name: Rust のテスト
+        working-directory: app/src-tauri
+        run: cargo test
+
+      - name: clippy
+        working-directory: app/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: ビルド
+        run: npx tauri build --no-bundle

@@ -344,6 +344,15 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
       読んだ後の別の図 58〜77 ms、同じ図 1〜2 ms、数式（KaTeX を読むところから）16〜27 ms、色分け 21〜33 ms。
     - 同じページでライトとダークを撮り、TODO・注意書き・表・数式・図・色分け・脚注が出るのを見た。製品の窓では撮っていない（窓を座標で押せないため — D7 の撮影の失敗）。
   - 利用者が実機で見た（「見終わりました。完璧です」、2026-12-13）。
+- **D31 公開の形: README・ライセンス・CI・配布（2026-12-13 利用者裁定）。** 利用者「そろそろ出来上がってきたんで README.md と github action を作成しますか」。
+  - ライセンスは MIT（`LICENSE`。Cargo.toml・package.json にも `license`）。
+  - README は日本語だけ（利用者「最終的には多言語にしたいが、今は日本語だけでいい」）。中身: できること・動く環境（Mac は実機で確かめていない — D5）・入れ方・キー・実行・MCP・
+    メモの置き場と SSD の注意（棚卸し #18 で説明の窓から移すと決めていたもの）・開発・ライセンス。
+  - GitHub Actions: `ci.yml` は Windows で型・画面のテスト・Rust のテスト・clippy（警告は落とす）・ビルド（push と pull request）。Mac は今までどおり `macos.yml`。
+    `release.yml` は `v*` のタグか手で流すと、Windows の NSIS の入れ物と macOS の universal の dmg を作り、GitHub Release の**下書き**に載せる。公開するのは人（中身を見てから）。
+    配布のときだけ bundle を入れる（`app/src-tauri/release/{windows,macos}.json` を `--config` で重ねる — 普段の `tauri.conf.json` は `bundle.active: false` のまま）。
+  - 署名はしない（SmartScreen・Gatekeeper の注意は README で案内する）。
+  - winget にはまだ登録しない（利用者「英語の UI もできるまで winget もまだ登録しなくていい」）。
 
 ## 案（未裁定 — 2026-12-10 に Neo が示したもの）
 

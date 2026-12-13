@@ -207,3 +207,4 @@
 - 2026-12-13 利用者が spec 05 P2（Python・Lean の実行と D9）を実機で見た（「見たのでコミット」）。
 - 2026-12-13 利用者「P3 に着手」。spec 05 D7 の細部を D10 に（窓に出した本文そのものを起こす・頼みは列で 1 つずつ・窓を前に出す・既定のフォーカスは「断る」・gone・32 件）、data_contract v25（`run_note`・`get_run_result`・`run_requested`・`deny_run_request`・`run_code` の `request_id`・`RunRequestStatus` に running を足した）。Rust 80 本・画面 127 本（画面は先に赤）。起動時間は +17・+230.5・+27.5 ms で、画面の段は同じ。実行ファイル 19.29 MB。
 - 2026-12-13 利用者が spec 05 P3 を実機で確かめた（Neo の run_note → 確認の窓 →「実行」で出力が返り、「断る」で denied）。「コミットして push」。
+- 2026-12-13 利用者「README.md と github action を作成しますか」。裁定: Actions は Windows の確認 + 配布、ライセンスは MIT、README は今は日本語だけ（いずれ多言語）、winget は英語の UI ができるまで登録しない。spec 01 D31。README・LICENSE・`ci.yml`・`release.yml`（下書きの Release まで、署名なし）・`app/src-tauri/release/*.json`。

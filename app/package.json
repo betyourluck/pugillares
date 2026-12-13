@@ -2,6 +2,7 @@
   "name": "pugillares",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "description": "時間が来ると消える書き捨てのエディタ (spec 01)",
   "scripts": {
