@@ -110,9 +110,10 @@ Windows のメモ帳はバグが多く機能が少ない。
 - 窓は起動してすぐ出す（spec 01 D15）。
 - **tailnet から MCP の口へ**（spec 03 D6）: `mcp.json` の `allowedHosts` に MagicDNS 名を書き、`tailscale serve` で中継する。利用者が tailnet の VM からつながるのを確かめた。
 - **Mac の確認を GitHub Actions に載せた**（spec 01 D5、`.github/workflows/macos.yml`）: ランナー（Apple M1 仮想）で初回から型・画面 85 本・Rust 58 本・clippy・ビルドが通った。
-  同じランナーで P0 の `blank` と交互に測ると、製品は `blank` より約 1.5 秒遅い（Windows では差が無い — Mac では製品の中身が時間を食う。何かは未調査）。窓の写真で D19 の配置（左に赤・黄・緑）を見た。
+  同じランナーで P0 の `blank` と交互に測ると、製品は `blank` より約 1.4 秒遅い。起動の各段に時刻を打つと（data_contract v16 の BenchHook.marks）、大半は
+  画面から Rust を呼ぶ 2 回（`window_ready` 816 ms・`list_notes` 236 ms — どちらも同期のコマンドでメインスレッドで動く。Windows では 36・21 ms）。窓の写真で D19 の配置（左に赤・黄・緑）を見た。
   Mac の窓の設定に `create: false` が抜けていたのを直した（failures #14）。結果は spec 01「P1 の結果 — Mac」。
-- GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で製品が `blank` より約 1.5 秒遅い理由（spec 01「P1 の結果 — Mac」）。
+- GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で `window_ready`・`list_notes` が遅いのを直すか（spec 01「P1 の結果 — Mac」の内訳）。
 
 ## コマンド
 

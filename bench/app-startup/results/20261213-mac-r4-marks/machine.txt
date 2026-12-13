@@ -1,0 +1,4 @@
+os: macOS 26.7.3 (25G342)
+cpu: Apple M1 (Virtual)
+memory_gb: 7
+runner: macos26 20261207.0551.1
