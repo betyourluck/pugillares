@@ -65,9 +65,11 @@ struct ContentSaved {
 
 // --- コマンド (data_contract commands) ---
 
+/// async にしてメインスレッドで動かさない。同期のコマンドはメインスレッドで動き、Mac のランナーでは起動中に
+/// 236 ms 順番を待っていた (Windows 21 ms — spec 01「P1 の結果 — Mac」の内訳)。async で借りた State を使うので Result で返す
 #[tauri::command]
-fn list_notes(state: State<'_, AppState>) -> Vec<Note> {
-    state.notes.store().list(system_now_ms())
+async fn list_notes(state: State<'_, AppState>) -> Result<Vec<Note>, CommandError> {
+    Ok(state.notes.store().list(system_now_ms()))
 }
 
 #[tauri::command]

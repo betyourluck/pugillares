@@ -28,8 +28,9 @@ function ConvertTo-Offsets($l) {
   $h
 }
 
-$out = foreach ($g in ($lines | Group-Object variant)) {
-  $name = if ($g.Name -eq 'app') { 'app' } else { "p0-$($g.Name)" }
+# 版ごとに分ける。同じ variant ('app') の版が 2 つ混ざることがある (足す前と後を交互に測ったとき) ので、回の名前から番号を外したもので分ける
+$out = foreach ($g in ($lines | Group-Object { $_.run -replace '-\d+$', '' })) {
+  $name = $g.Name
   $offs = @($g.Group | ForEach-Object { ConvertTo-Offsets $_ })
   $stages = @($order | Where-Object { $s = $_; @($offs | Where-Object { $_.Contains($s) }).Count -gt 0 })
   # runs.csv の行と回の名前で突き合わせる。回の名前は台本で違う: Mac と P0 は「<app>-<回>」、Windows の製品は「<形>-<回>」で app は「app-<形>」
