@@ -10,6 +10,8 @@ on:
       - 'app/**'
       - 'bench/app-startup/**'
       - '!bench/app-startup/results/**'
+      - 'bench/p0-startup/**'
+      - '!bench/p0-startup/results/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
 
@@ -34,7 +36,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            bench/p0-startup/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -42,7 +46,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            bench/p0-startup/src-tauri
 
       - run: npm ci
 
@@ -69,9 +75,16 @@ jobs:
           npx tauri build --no-bundle --config ../bench/app-startup/conf/visible.json
           cp src-tauri/target/release/pugillares "$RUNNER_TEMP/app-visible"
 
-      - name: 起動時間 (参考値 — D5)
+      # 同じ機械の物差し: P0 の blank (何も載せない Tauri)。ランナーは run ごとに約 1.2 秒ずれるので、製品は blank との差で読む
+      - name: ビルド (P0 の blank)
+        working-directory: bench/p0-startup
+        run: |
+          npm ci
+          pwsh -File build-all.ps1 -Variants blank -BinDir "$RUNNER_TEMP"
+
+      - name: 起動時間 (参考値 — D5。製品と blank を交互に)
         working-directory: .
-        run: pwsh -File bench/app-startup/measure-mac.ps1 -Exe "$RUNNER_TEMP/app-visible" -OutDir "$RUNNER_TEMP/startup"
+        run: pwsh -File bench/app-startup/measure-mac.ps1 -Exe "$RUNNER_TEMP/app-visible" -Blank "$RUNNER_TEMP/p0-blank" -OutDir "$RUNNER_TEMP/startup"
 
       # D19 の Mac のタイトルバー (OS の赤・黄・緑とタブ列) の配置を見るための 1 枚。手ざわりは分からない
       - name: 窓の写真
