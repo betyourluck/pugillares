@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 
 use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
-use crate::mcp::{McpHost, McpStatus};
+use crate::mcp::{ANSWER_TIMEOUT, Asks, McpHost, McpStatus, ReplaceRequest, Screen};
 use crate::note::{Language, Note};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
@@ -40,11 +40,15 @@ pub const EVENT_NOTES_EXPIRED: &str = "notes_expired";
 pub const EVENT_NOTE_ADDED: &str = "note_added";
 /// MCP の待ち受けの状態が変わった (spec 03 D4)
 pub const EVENT_MCP_STATUS: &str = "mcp_status";
+/// MCP の replace_in_note が置き換えを頼んだ (spec 03 D9)
+pub const EVENT_REPLACE_REQUESTED: &str = "replace_requested";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
     notes: Arc<Notes>,
     mcp: tokio::sync::Mutex<McpHost>,
+    /// MCP の道具が画面の答えを待っているもの (spec 03 D9)
+    asks: Arc<Asks>,
 }
 
 #[derive(Clone, Serialize)]
@@ -150,6 +154,12 @@ fn submit_form(state: State<'_, AppState>, id: String, answer: serde_json::Value
 #[tauri::command]
 fn cancel_form(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
     state.notes.store().cancel_form(system_now_ms(), &id)
+}
+
+/// replace_requested への画面の答え (spec 03 D9)。知らない request_id (待ちすぎて捨てた) は黙って捨てる
+#[tauri::command]
+fn answer_replace(state: State<'_, AppState>, request_id: String, result: serde_json::Value) {
+    state.asks.answer(&request_id, result);
 }
 
 #[tauri::command]
@@ -270,20 +280,33 @@ pub fn run() {
             let archive_dir = app.path().document_dir().ok().map(|d| d.join(archive::ARCHIVE_DIR_NAME));
             let notes = Arc::new(Notes::new(store, archive_dir));
             let added_to = app.handle().clone();
+            let replace_to = app.handle().clone();
             let status_to = app.handle().clone();
-            let host = McpHost::new(
-                app.path().app_data_dir()?,
-                notes.clone(),
-                Arc::new(move |n: &Note| {
+            let asks = Arc::new(Asks::default());
+            let screen = Screen {
+                on_added: Arc::new(move |n: &Note| {
                     if let Err(e) = added_to.emit(EVENT_NOTE_ADDED, NoteAdded { note: n.clone() }) {
                         eprintln!("pugillares: note_added を送れません: {e}");
                     }
                 }),
+                on_replace: Arc::new(move |r: &ReplaceRequest| {
+                    // 送れなければ答えが来ないので、道具は待ちの後に unavailable を返す
+                    if let Err(e) = replace_to.emit(EVENT_REPLACE_REQUESTED, r.clone()) {
+                        eprintln!("pugillares: replace_requested を送れません: {e}");
+                    }
+                }),
+                asks: asks.clone(),
+                answer_timeout: ANSWER_TIMEOUT,
+            };
+            let host = McpHost::new(
+                app.path().app_data_dir()?,
+                notes.clone(),
+                screen,
                 Arc::new(move |st: &McpStatus| {
                     let _ = status_to.emit(EVENT_MCP_STATUS, st.clone());
                 }),
             );
-            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host) });
+            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks });
             tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), notes.wake.clone()));
             // MCP の待ち受けは窓を出す道筋を待たせない (spec 03 D5)。開けなくても起動は続ける (D3)
             let handle = app.handle().clone();
@@ -318,6 +341,7 @@ pub fn run() {
             submit_form,
             cancel_form,
             mcp_status,
+            answer_replace,
             set_mcp_enabled,
             set_mcp_port,
             regenerate_mcp_token,

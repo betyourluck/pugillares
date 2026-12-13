@@ -9,6 +9,8 @@ pub enum ErrorCode {
     Expired,
     InvalidArgument,
     Io,
+    /// 画面が答えない (窓が無い・応答が無い — spec 03 D9)
+    Unavailable,
 }
 
 impl ErrorCode {
@@ -19,6 +21,7 @@ impl ErrorCode {
             ErrorCode::Expired => "expired",
             ErrorCode::InvalidArgument => "invalid_argument",
             ErrorCode::Io => "io",
+            ErrorCode::Unavailable => "unavailable",
         }
     }
 }

@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { ArchiveEntry, ArchiveResult, Language, McpStatus, Note, Saved } from './types';
+import type { ArchiveEntry, ArchiveResult, Language, McpStatus, Note, ReplaceAnswer, ReplaceRequest, Saved } from './types';
 
 export const api = {
   listNotes: () => invoke<Note[]>('list_notes'),
@@ -59,6 +59,10 @@ export const api = {
   /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。切り替えるかは設定 (spec 03 D7) */
   onNoteAdded: (cb: (note: Note) => void): Promise<UnlistenFn> => listen<{ note: Note }>('note_added', (e) => cb(e.payload.note)),
   onMcpStatus: (cb: (s: McpStatus) => void): Promise<UnlistenFn> => listen<McpStatus>('mcp_status', (e) => cb(e.payload)),
+  /** MCP の replace_in_note (spec 03 D9)。画面はエディタに当てて answerReplace で答える */
+  onReplaceRequested: (cb: (r: ReplaceRequest) => void): Promise<UnlistenFn> =>
+    listen<ReplaceRequest>('replace_requested', (e) => cb(e.payload)),
+  answerReplace: (requestId: string, result: ReplaceAnswer): Promise<void> => invoke('answer_replace', { requestId, result }),
   /** 閉じる前に呼ぶ。preventDefault しなければ、終わったら窓は閉じる (capabilities の window:allow-destroy が要る)。
    *  preventDefault すると閉じない (トレイにしまうとき — spec 01 D25) */
   onCloseRequested: (cb: (e: { preventDefault(): void }) => Promise<void>): Promise<UnlistenFn> =>

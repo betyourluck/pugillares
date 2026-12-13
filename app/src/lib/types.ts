@@ -88,6 +88,18 @@ export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms'>): numbe
 }
 
 /** MCP の待ち受けの状態 (data_contract McpStatus — spec 03 D4) */
+/** MCP の replace_in_note の頼み (data_contract events.replace_requested — spec 03 D9) */
+export interface ReplaceRequest {
+  request_id: string;
+  id: string;
+  pattern: string;
+  replacement: string;
+  flags: string;
+}
+
+/** replace_requested への答え (data_contract commands.answer_replace) */
+export type ReplaceAnswer = { replaced: number } | { error: { code: string; message: string } };
+
 export type McpStatus =
   | { state: 'off' }
   | { state: 'listening'; port: number }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import type { ArchiveEntry, McpStatus, Note } from './lib/types';
+import type { ArchiveEntry, McpStatus, Note, ReplaceRequest } from './lib/types';
 
 // Tauri との境界だけを差し替える (Lorelei #14)
 const note: Note = {
@@ -60,6 +60,8 @@ const { api } = vi.hoisted(() => ({
     regenerateMcpToken: vi.fn(),
     mcpConnectLine: vi.fn(),
     onNoteAdded: vi.fn(),
+    onReplaceRequested: vi.fn(),
+    answerReplace: vi.fn(async () => {}),
     onMcpStatus: vi.fn(async () => () => {}),
     submitForm: vi.fn(),
     cancelForm: vi.fn(),
@@ -73,6 +75,8 @@ const { api } = vi.hoisted(() => ({
 
 /** Rust が出す note_added の代わり。画面が登録した受け手を持っておき、テストから呼ぶ */
 let noteAdded: ((n: Note) => void) | null = null;
+/** Rust が出す replace_requested の代わり (spec 03 D9) */
+let replaceRequested: ((r: ReplaceRequest) => void) | null = null;
 /** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
 let closeRequested: ((e: { preventDefault(): void }) => Promise<void>) | null = null;
 let trayNewNote: (() => void) | null = null;
@@ -104,6 +108,13 @@ beforeEach(() => {
     noteAdded = cb;
     return () => {
       if (noteAdded === cb) noteAdded = null;
+    };
+  });
+  replaceRequested = null;
+  api.onReplaceRequested.mockImplementation(async (cb: (r: ReplaceRequest) => void) => {
+    replaceRequested = cb;
+    return () => {
+      if (replaceRequested === cb) replaceRequested = null;
     };
   });
   api.mcpStatus.mockResolvedValue(LISTENING);
@@ -241,6 +252,49 @@ describe('App', () => {
     fireEvent.click(tab);
     await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
     expect(tab.querySelector('.tab-fresh')).toBeNull();
+  });
+
+  it('AI の置き換えは開いているタブのエディタに入り、取り消し 1 回で戻る。数を答え、保存の道に載る (spec 03 D9)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(replaceRequested).not.toBeNull());
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    view.dispatch({ changes: { from: view.state.doc.length, insert: '\n打ちかけ 本文' } });
+
+    replaceRequested!({ request_id: 'r1', id: note.id, pattern: '本文', replacement: '中身', flags: 'g' });
+    expect(view.state.doc.toString()).toBe('# 見出し\n\n中身\n打ちかけ 中身');
+    await waitFor(() => expect(api.answerReplace).toHaveBeenCalledWith('r1', { replaced: 2 }));
+    expect(screen.getByText('AI が置き換えました: 見出し (2 件)')).toBeTruthy();
+    await waitFor(() => expect(calls).toContain('save:# 見出し\n\n中身\n打ちかけ 中身'), { timeout: 3000 });
+
+    undo(view);
+    expect(view.state.doc.toString()).toBe('# 見出し\n\n本文\n打ちかけ 本文');
+  });
+
+  it('AI の置き換えは開いていないタブにも入り、タブは切り替えず印を付ける。不正な式は error で答える (spec 03 D9)', async () => {
+    const { container } = start();
+    const otherTab = await screen.findByRole('tab', { name: /別のメモ/ });
+    await waitFor(() => expect(replaceRequested).not.toBeNull());
+
+    replaceRequested!({ request_id: 'r2', id: other.id, pattern: 'メモ', replacement: 'ノート', flags: 'g' });
+    await waitFor(() => expect(api.answerReplace).toHaveBeenCalledWith('r2', { replaced: 1 }));
+    expect(otherTab.getAttribute('aria-selected')).toBe('false');
+    expect(otherTab.querySelector('.tab-fresh')).not.toBeNull();
+    await waitFor(() => expect(calls).toContain('save:別のノート'), { timeout: 3000 });
+
+    fireEvent.click(otherTab);
+    await waitFor(() => expect(otherTab.getAttribute('aria-selected')).toBe('true'));
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    expect(view.state.doc.toString()).toBe('別のノート');
+    undo(view);
+    expect(view.state.doc.toString()).toBe('別のメモ');
+
+    replaceRequested!({ request_id: 'r3', id: other.id, pattern: '(', replacement: '', flags: 'g' });
+    await waitFor(() =>
+      expect(api.answerReplace).toHaveBeenCalledWith('r3', { error: expect.objectContaining({ code: 'invalid_argument' }) }),
+    );
+    replaceRequested!({ request_id: 'r4', id: '9f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', pattern: 'a', replacement: 'b', flags: 'g' });
+    await waitFor(() => expect(api.answerReplace).toHaveBeenCalledWith('r4', { error: expect.objectContaining({ code: 'not_found' }) }));
   });
 
   it('既定では AI が足したタブへ切り替える。印は付けず、窓は前に出さない。設定画面は閉じない (spec 03 D7)', async () => {

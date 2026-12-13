@@ -15,6 +15,7 @@ import {
   type Language,
   type McpStatus,
   type Note,
+  type ReplaceAnswer,
 } from './lib/types';
 import { MacroRepeat } from './ui/MacroRepeat';
 import { Countdown } from './ui/Countdown';
@@ -441,6 +442,24 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           setFresh((f) => new Set(f).add(note.id));
         }
         say(note.form ? `AI が入力を求めています: ${note.form.title}` : `AI がメモを作りました: ${note.title}`);
+      })
+      .then(keep)
+      .catch(() => {});
+    api
+      .onReplaceRequested((r) => {
+        // AI の sed (spec 03 D9)。エディタに当てて答える。タブは切り替えない
+        const target = notesRef.current.find((n) => n.id === r.id);
+        const host = hostRef.current;
+        const answer: ReplaceAnswer = !target
+          ? { error: { code: 'not_found', message: `メモが見つかりません (${r.id})` } }
+          : !host
+            ? { error: { code: 'unavailable', message: 'エディタがまだ用意できていません' } }
+            : host.replaceIn(target, r.pattern, r.replacement, r.flags);
+        api.answerReplace(r.request_id, answer).catch(() => {});
+        if (target && 'replaced' in answer && answer.replaced > 0) {
+          if (host?.active !== target.id) setFresh((f) => new Set(f).add(target.id));
+          say(`AI が置き換えました: ${target.title} (${answer.replaced} 件)`);
+        }
       })
       .then(keep)
       .catch(() => {});

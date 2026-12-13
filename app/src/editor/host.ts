@@ -29,7 +29,8 @@ import {
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { tags } from '@lezer/highlight';
-import type { Language, Note, Saved } from '../lib/types';
+import type { Language, Note, ReplaceAnswer, Saved } from '../lib/types';
+import { regexReplace } from './replace';
 import { cssFontFamily, type Theme } from '../lib/prefs';
 import { boxSelection } from './box';
 import { KeyMacro, type MacroInfo } from './macro';
@@ -185,14 +186,7 @@ export class EditorHost {
       this.states.set(this.activeId, this.view.state);
       this.flush(this.activeId);
     }
-    let state = this.states.get(note.id);
-    if (!state) {
-      // フォームのタブ (spec 04 D1) は Schema を見せるだけで、書き換えさせない
-      state = this.createState(note.content, !!note.form);
-      this.states.set(note.id, state);
-      this.languages.set(note.id, note.language);
-      void this.applyLanguage(note.id, note.language);
-    }
+    const state = this.stateOf(note);
     this.activeId = note.id;
     this.view.setState(state);
     // 取っておいた状態は古い設定のままなので、今の設定に揃える
@@ -205,6 +199,41 @@ export class EditorHost {
     });
     this.cb.onStats(statsOf(this.view.state));
     this.emitText(true);
+  }
+
+  /** 初めてなら本文から状態を作って取っておく */
+  private stateOf(note: Note): EditorState {
+    let state = this.states.get(note.id);
+    if (!state) {
+      // フォームのタブ (spec 04 D1) は Schema を見せるだけで、書き換えさせない
+      state = this.createState(note.content, !!note.form);
+      this.states.set(note.id, state);
+      this.languages.set(note.id, note.language);
+      void this.applyLanguage(note.id, note.language);
+    }
+    return state;
+  }
+
+  /**
+   * AI の置き換え (spec 03 D9)。今の本文 (打ちかけを含む) に当て、1 つの取り消しのまとまりにして保存の道に載せる。
+   * 開いていないタブにも入る (取っておいた状態に足す — 開いて Ctrl+Z で戻る)
+   */
+  replaceIn(note: Note, pattern: string, replacement: string, flags: string): ReplaceAnswer {
+    const active = note.id === this.activeId;
+    const state = active ? this.view.state : this.stateOf(note);
+    if (state.readOnly) return { error: { code: 'invalid_argument', message: 'フォームのタブは書き換えられません' } };
+    const r = regexReplace(state.doc.toString(), pattern, replacement, flags);
+    if ('error' in r) return r;
+    if (r.change) {
+      const spec = { changes: r.change, userEvent: 'input.replace', annotations: isolateHistory.of('full') };
+      if (active) {
+        this.view.dispatch(spec); // 保存とプレビューは updateListener が拾う
+      } else {
+        this.states.set(note.id, state.update(spec).state);
+        this.schedule(note.id);
+      }
+    }
+    return { replaced: r.count };
   }
 
   /** いまの本文 (開いていなければ取っておいた状態から) */

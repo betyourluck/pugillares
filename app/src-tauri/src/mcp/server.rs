@@ -24,7 +24,7 @@ use tower_service::Service as _;
 
 use super::tools::PugiTools;
 use super::token::Token;
-use super::{ENDPOINT, OnAdded};
+use super::{ENDPOINT, Screen};
 use crate::notes::Notes;
 
 /// 本文の上限。道具の本文 (1 MB) を JSON の文字に逃がしても収まる大きさ
@@ -49,7 +49,7 @@ impl McpServer {
         token: Token,
         extra_hosts: &[String],
         notes: Arc<Notes>,
-        on_added: OnAdded,
+        screen: Screen,
     ) -> Result<McpServer, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| bind_error(port, &e))?;
         let port = listener.local_addr().map_err(|e| bind_error(port, &e))?.port();
@@ -63,7 +63,7 @@ impl McpServer {
             .with_max_request_body_bytes(MAX_BODY)
             .with_cancellation_token(cancel.child_token());
         let service = StreamableHttpService::new(
-            move || Ok(PugiTools::new(notes.clone(), on_added.clone())),
+            move || Ok(PugiTools::new(notes.clone(), screen.clone())),
             LocalSessionManager::default().into(),
             config,
         );

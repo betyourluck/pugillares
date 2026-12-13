@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::server::McpServer;
 use super::token::Token;
-use super::{DEFAULT_PORT, McpStatus, OnAdded, OnStatus};
+use super::{DEFAULT_PORT, McpStatus, OnStatus, Screen};
 use crate::error::CommandError;
 use crate::notes::Notes;
 use crate::store::write_atomic;
@@ -64,7 +64,7 @@ fn is_host_name(value: &str) -> bool {
 pub struct McpHost {
     dir: PathBuf,
     notes: Arc<Notes>,
-    on_added: OnAdded,
+    screen: Screen,
     on_status: OnStatus,
     server: Option<McpServer>,
     status: McpStatus,
@@ -72,8 +72,8 @@ pub struct McpHost {
 
 impl McpHost {
     /// `dir` は設定と鍵を置くフォルダ (app_data_dir)。まだ待ち受けない ([`McpHost::apply`] で開く)
-    pub fn new(dir: PathBuf, notes: Arc<Notes>, on_added: OnAdded, on_status: OnStatus) -> Self {
-        Self { dir, notes, on_added, on_status, server: None, status: McpStatus::Off }
+    pub fn new(dir: PathBuf, notes: Arc<Notes>, screen: Screen, on_status: OnStatus) -> Self {
+        Self { dir, notes, screen, on_status, server: None, status: McpStatus::Off }
     }
 
     pub fn status(&self) -> McpStatus {
@@ -98,7 +98,7 @@ impl McpHost {
             Ok(s) if !s.enabled => McpStatus::Off,
             Ok(s) => match Token::load_or_create(&self.token_path()) {
                 Err(e) => McpStatus::Failed { port: s.port, message: e.message },
-                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.on_added.clone()).await {
+                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.screen.clone()).await {
                     Ok(server) => {
                         let port = server.port();
                         self.server = Some(server);

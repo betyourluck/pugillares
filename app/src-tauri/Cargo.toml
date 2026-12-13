@@ -40,6 +40,8 @@ tower-service = "0.3"
 tokio-util = "0.7"
 # 鍵の乱数 (uuid の依存で既にある)
 getrandom = "0.4"
+# AI の grep (spec 03 D8)。tauri の依存で既に Cargo.lock にある
+regex = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -14,7 +14,7 @@ use tokio::time::timeout;
 
 use super::server::McpServer;
 use super::token::Token;
-use super::{McpHost, McpStatus, OnAdded, OnStatus};
+use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, Screen};
 use crate::note::{Language, Note};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
@@ -26,6 +26,11 @@ struct Harness {
     notes: Arc<Notes>,
     added: Arc<Mutex<Vec<Note>>>,
     archive_dir: std::path::PathBuf,
+    /// 画面に届いた置き換えの頼み (spec 03 D9)
+    replaces: Arc<Mutex<Vec<ReplaceRequest>>>,
+    /// 置き換えの頼みに画面が返す答え。None なら答えない (画面が無い)
+    reply: Arc<Mutex<Option<Value>>>,
+    asks: Arc<Asks>,
 }
 
 fn harness() -> Harness {
@@ -33,18 +38,39 @@ fn harness() -> Harness {
     let (store, _) = NoteStore::open(tmp.path().join("notes")).unwrap();
     let archive_dir = tmp.path().join("archive");
     let notes = Arc::new(Notes::new(store, Some(archive_dir.clone())));
-    Harness { _tmp: tmp, notes, added: Arc::new(Mutex::new(Vec::new())), archive_dir }
+    Harness {
+        _tmp: tmp,
+        notes,
+        added: Arc::new(Mutex::new(Vec::new())),
+        archive_dir,
+        replaces: Arc::new(Mutex::new(Vec::new())),
+        reply: Arc::new(Mutex::new(None)),
+        asks: Arc::new(Asks::default()),
+    }
 }
 
 impl Harness {
-    fn on_added(&self) -> OnAdded {
+    fn screen(&self) -> Screen {
         let added = self.added.clone();
-        Arc::new(move |n: &Note| added.lock().unwrap().push(n.clone()))
+        let replaces = self.replaces.clone();
+        let reply = self.reply.clone();
+        let asks = self.asks.clone();
+        Screen {
+            on_added: Arc::new(move |n: &Note| added.lock().unwrap().push(n.clone())),
+            on_replace: Arc::new(move |r: &ReplaceRequest| {
+                replaces.lock().unwrap().push(r.clone());
+                if let Some(v) = reply.lock().unwrap().clone() {
+                    asks.answer(&r.request_id, v);
+                }
+            }),
+            asks: self.asks.clone(),
+            answer_timeout: Duration::from_millis(400),
+        }
     }
 
     async fn server(&self) -> (McpServer, Token) {
         let token = Token::generate().unwrap();
-        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.on_added()).await.expect("口が開く");
+        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.screen()).await.expect("口が開く");
         (server, token)
     }
 }
@@ -116,17 +142,21 @@ async fn guard_checks_path_token_host_origin_and_size_before_tools() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn seven_tools_and_only_the_two_creators_write() {
+async fn nine_tools_and_only_the_creators_and_replace_write() {
     let h = harness();
     let (server, token) = h.server().await;
     let c = client(server.port(), &token).await;
     let tools = c.list_all_tools().await.unwrap();
     let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["ask_form", "create_note", "get_form_result", "list_archives", "list_notes", "read_archive", "read_note"]);
+    assert_eq!(
+        names,
+        ["ask_form", "create_note", "get_form_result", "grep_notes", "list_archives", "list_notes", "read_archive", "read_note", "replace_in_note"]
+    );
     for t in &tools {
         let read_only = t.annotations.as_ref().and_then(|a| a.read_only_hint);
-        assert_eq!(read_only, Some(t.name != "create_note" && t.name != "ask_form"), "{}", t.name);
+        let writes = ["create_note", "ask_form", "replace_in_note"].contains(&t.name.as_ref());
+        assert_eq!(read_only, Some(!writes), "{}", t.name);
     }
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
@@ -236,7 +266,7 @@ fn host(h: &Harness, dir: &Path) -> (McpHost, Arc<Mutex<Vec<McpStatus>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = seen.clone();
     let on_status: OnStatus = Arc::new(move |st: &McpStatus| s.lock().unwrap().push(st.clone()));
-    (McpHost::new(dir.to_path_buf(), h.notes.clone(), h.on_added(), on_status), seen)
+    (McpHost::new(dir.to_path_buf(), h.notes.clone(), h.screen(), on_status), seen)
 }
 
 fn settings(dir: &Path, body: &str) {
@@ -465,3 +495,92 @@ fn default_form_wait_fits_inside_the_client_timeout() {
     assert_eq!(wait_for(Some(0)), Duration::ZERO);
 }
 
+/// spec 03 D8: grep_notes はメモとアーカイブを行ごとに探す。読むだけ
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grep_notes_finds_lines_in_notes_and_archives() {
+    let h = harness();
+    let a = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    let a = h.notes.store().update_content(system_now_ms(), &a.id, "買い物\n牛乳を買う\nパン".into()).unwrap();
+    let b = h.notes.store().create(system_now_ms(), Some(Language::Python), None).unwrap();
+    h.notes.store().update_content(system_now_ms(), &b.id, "def buy():\n    return 'MILK'".into()).unwrap();
+    put(&h.archive_dir, "2026-12-01_0900_議事録.md", "議事録\n牛乳の値段\n");
+    put(&h.archive_dir, "2026-12-02_0900_壊れ.txt", "");
+    std::fs::write(h.archive_dir.join("2026-12-02_0900_壊れ.txt"), [0xff, 0xfe, 0x00]).unwrap();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": "牛乳" })).await);
+    assert_eq!(r["truncated"], false);
+    let m = r["matches"].as_array().unwrap();
+    assert_eq!(m.len(), 2, "{r}");
+    assert_eq!(m[0]["source"], "note");
+    assert_eq!(m[0]["id"], a.id.as_str());
+    assert_eq!(m[0]["title"], "買い物");
+    assert_eq!(m[0]["line"], 2);
+    assert_eq!(m[0]["text"], "牛乳を買う");
+    assert_eq!(m[1]["source"], "archive");
+    assert_eq!(m[1]["name"], "2026-12-01_0900_議事録.md");
+    assert_eq!(m[1]["line"], 2);
+
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": "milk", "ignore_case": true, "scope": "notes" })).await);
+    assert_eq!(r["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(r["matches"][0]["id"], b.id.as_str());
+
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": "牛乳", "invert": true, "ids": [a.id], "scope": "notes" })).await);
+    let lines: Vec<i64> = r["matches"].as_array().unwrap().iter().map(|m| m["line"].as_i64().unwrap()).collect();
+    assert_eq!(lines, [1, 3]);
+
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": ".", "max_results": 2 })).await);
+    assert_eq!(r["matches"].as_array().unwrap().len(), 2);
+    assert_eq!(r["truncated"], true);
+
+    let e = err(&call(&c, "grep_notes", json!({ "pattern": "(" })).await);
+    assert!(e.starts_with("invalid_argument: "), "{e}");
+    assert!(h.added.lock().unwrap().is_empty() && h.replaces.lock().unwrap().is_empty(), "読むだけ");
+}
+
+/// spec 03 D9: replace_in_note は画面に頼み、画面の答え (置き換えた数) を返す。Rust は本文を書かない
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replace_in_note_asks_the_screen_and_returns_its_answer() {
+    let h = harness();
+    let a = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    let a = h.notes.store().update_content(system_now_ms(), &a.id, "a-a-a".into()).unwrap();
+    *h.reply.lock().unwrap() = Some(json!({ "replaced": 3 }));
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let r = ok(&call(&c, "replace_in_note", json!({ "id": a.id, "pattern": "a", "replacement": "b" })).await);
+    assert_eq!(r, json!({ "id": a.id, "replaced": 3 }));
+    let seen = h.replaces.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].id.as_str(), seen[0].pattern.as_str(), seen[0].replacement.as_str(), seen[0].flags.as_str()), (a.id.as_str(), "a", "b", "g"));
+    assert_eq!(h.notes.store().get(system_now_ms(), &a.id).unwrap().content, "a-a-a", "Rust は本文を書かない (画面がエディタを通して保存する)");
+
+    // 画面が断った (不正な式など) ときは、その文をそのまま返す
+    *h.reply.lock().unwrap() = Some(json!({ "error": { "code": "invalid_argument", "message": "正規表現が読めません" } }));
+    let e = err(&call(&c, "replace_in_note", json!({ "id": a.id, "pattern": "(", "replacement": "", "flags": "gi" })).await);
+    assert_eq!(e, "invalid_argument: 正規表現が読めません");
+    assert_eq!(h.replaces.lock().unwrap()[1].flags, "gi");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replace_in_note_refuses_forms_bad_flags_and_a_missing_screen() {
+    let h = harness();
+    let form = h.notes.store().create_form(system_now_ms(), "申請", trip_schema(), 3_600_000).unwrap();
+    let a = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let e = err(&call(&c, "replace_in_note", json!({ "id": form.id, "pattern": "a", "replacement": "b" })).await);
+    assert!(e.starts_with("invalid_argument: "), "フォームのタブは書き換えない: {e}");
+    let e = err(&call(&c, "replace_in_note", json!({ "id": a.id, "pattern": "a", "replacement": "b", "flags": "gx" })).await);
+    assert!(e.starts_with("invalid_argument: "), "知らない flags: {e}");
+    let e = err(&call(&c, "replace_in_note", json!({ "id": "00000000-0000-4000-8000-000000000000", "pattern": "a", "replacement": "b" })).await);
+    assert!(e.starts_with("not_found: "), "{e}");
+    assert!(h.replaces.lock().unwrap().is_empty(), "断ったときは画面に頼まない");
+
+    // 画面が答えない (窓が無い) ときは待ちすぎずに unavailable
+    let e = err(&call(&c, "replace_in_note", json!({ "id": a.id, "pattern": "a", "replacement": "b" })).await);
+    assert!(e.starts_with("unavailable: "), "{e}");
+    assert!(h.asks.is_empty(), "待ちを残さない");
+}

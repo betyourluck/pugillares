@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 21
+  version: 22
   updated: 2026-12-13
   changes:
+    - "v22 (2026-12-13, spec 03 D8・D9): McpTools に grep_notes・replace_in_note を足した (利用者のタブを置き換えで書き換えてよい — D1 を改める)。events に replace_requested、commands に answer_replace を足した"
     - "v21 (2026-12-13, spec 03 D7): UiPrefs に pugi.ai_switch_tab・pugi.ai_raise_window、commands に raise_window を足した。note_added を受けた画面は、設定により AI のタブへ切り替える"
     - "v20 (2026-12-13, spec 01 D29): UiPrefs に pugi.preview_zoom (プレビューの大きさの %) を足した"
     - "v19 (2026-12-13, spec 01 D28): 文字サイズを「標準の px (pugi.font_base) × 5 段の比率」にした。pugi.font_level は 0〜4 (極小・小・標準・大・特大)、pugi.font_levels は廃止 (3 つ目を標準として 1 度だけ読む)"
@@ -166,6 +167,7 @@ commands:
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
   submit_form: { args: { id: string, answer: object }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを submitted にし answer を書く。answer がオブジェクトでない・1 MB 超・pending でない・フォームでないなら invalid_argument" }
   cancel_form: { args: { id: string }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを cancelled にする" }
+  answer_replace: { args: { request_id: string, result: "{ replaced: number } | { error: { code: string, message: string } }" }, returns: null, doc: "spec 03 D9。replace_requested への答え。知らない request_id は黙って捨てる" }
   mcp_status: { args: {}, returns: McpStatus, doc: "spec 03 D4。状態欄の印と設定画面の MCP が読む (spec 01 D25)" }
   set_mcp_enabled: { args: { enabled: boolean }, returns: McpStatus, doc: "McpSettings に書いてから待ち受けを止める / 始める。McpSettings が読めなかったときは書かずに io" }
   set_mcp_port: { args: { port: integer }, returns: McpStatus, doc: "1024〜65535。書いてから待ち受け直す (前の待ち受けが閉じるのを待つ)" }
@@ -182,7 +184,7 @@ commands:
 CommandError:
   status: accepted
   fields:
-    code: "not_found | expired | invalid_argument | io"
+    code: "not_found | expired | invalid_argument | io | unavailable (v22 — 画面が答えない: spec 03 D9)"
     message: "string — 利用者に見せてよい文"
 
 # Rust → 画面のイベント
@@ -191,6 +193,7 @@ events:
   notes_expired: { payload: "{ ids: string[] }", doc: "見張りが期限切れを消したとき" }
   note_added: { payload: "{ note: Note }", doc: "spec 03 D1・spec 04 D1。MCP の create_note・ask_form が末尾にタブを足したとき (フォームなら note.form がある)。画面はタブを足し、pugi.ai_switch_tab が true ならそのタブへ切り替える (設定画面は閉じない。pugi.ai_raise_window が true なら raise_window も呼ぶ)。false なら切り替えず、そのタブを開くまで印を付ける (保存しない) — spec 03 D7" }
   mcp_status: { payload: McpStatus, doc: "待ち受けの状態が変わったとき" }
+  replace_requested: { payload: "{ request_id: string, id: string, pattern: string, replacement: string, flags: string }", doc: "spec 03 D9。MCP の replace_in_note。画面はメモの今の本文 (開いていなければ取っておいた状態か Note.content) に当て、1 つの取り消しのまとまりにして保存の道に載せ、answer_replace で答える。タブは切り替えない。開いていないタブなら印を付ける" }
   tray_new_note: { payload: null, doc: "spec 01 D25。トレイのメニューの「新しいメモ」。Rust は窓を出してから送り、画面は新しいメモを作って開く" }
   quit_requested: { payload: null, doc: "spec 01 D25。トレイのメニューの「終了」。画面は書きかけを保存して quit_app を呼ぶ。画面が 3 秒で呼ばなければ Rust が終える" }
 
@@ -221,7 +224,7 @@ McpStatus:
 
 McpTools:
   status: accepted   # spec 03 D1
-  doc: "読むことと、新しいタブに書くことだけ。利用者のタブは書き換えない・閉じない。アーカイブは読むだけ"
+  doc: "読むことと、新しいタブに書くこと。利用者のタブは replace_in_note の置き換えだけで書き換える (画面のエディタを通し、取り消しで戻る — spec 03 D9)。閉じない。アーカイブは読むだけ"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code)"
   list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
   read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
@@ -231,6 +234,8 @@ McpTools:
   ask_form: { args: { title: string, schema: object, duration: "'1h' | … | '7d' (既定 24h)" }, returns: "{ form_id, expires_at_ms }", doc: "spec 04 D1・D5。末尾にフォームのタブを足し note_added を出す (切り替えない)。schema がオブジェクトでない・一番上が type: object でない・256 KB 超、title が空・100 字超は invalid_argument。form_id はメモの id" }
   get_form_result: { args: { form_id: string, wait_seconds: "integer? 0〜240 (既定 50 — Claude Code は約 60 秒で呼び出しを打ち切る。spec 04 P2)" }, returns: "{ status: 'pending' | 'submitted' | 'cancelled' | 'gone', answer? }", annotations: read_only, doc: "spec 04 D1 の 4・D5。pending なら wait_seconds まで待ち、その間に完了・やめるが押されたら (250 ms ごとに見る) すぐ返す。閉じた・期限切れ・無い id は gone。フォームでないメモの id は invalid_argument" }
   content_limit_bytes: 1048576
+  grep_notes: { args: { pattern: string, ignore_case: "boolean? (既定 false)", invert: "boolean? (既定 false — 当たらない行を返す)", scope: "'notes' | 'archives' | 'all' (既定 all)", ids: "string[]? (メモを絞る)", names: "string[]? (アーカイブを絞る)", max_results: "integer? 1〜2000 (既定 200)" }, returns: "{ matches: [{ source: 'note' | 'archive', id?, name?, title, line, text }], truncated }", annotations: read_only, doc: "spec 03 D8。Rust の regex で行ごとに当てる (line は 1 から、text は 500 字で切る)。不正な式は invalid_argument。メモは保存済みの本文 (read_note と同じ)。UTF-8 でないアーカイブは飛ばす" }
+  replace_in_note: { args: { id: string, pattern: string, replacement: string, flags: "string? g・i・m の組 (既定 g)" }, returns: "{ id, replaced }", doc: "spec 03 D9。JavaScript の正規表現と置き換え ($1・$<名前>・$&)。Rust は replace_requested を出し、画面がエディタの今の本文に当てて answer_replace で答える (10 秒で答えが無ければ unavailable)。フォームのタブ・期限切れ・無い id・不正な式・1 MB 超は断る。0 件なら書き換えない" }
   form_limits: { schema_bytes: 262144, answer_bytes: 1048576, title_chars: 100, wait_seconds_max: 240 }
 
 UiPrefs:

@@ -1,4 +1,5 @@
-//! 道具 7 つ (data_contract McpTools — spec 03 D1・spec 04 D5)。読むことと、新しいタブ (メモ・フォーム) に書くことだけ。利用者のタブは書き換えない・閉じない。
+//! 道具 9 つ (data_contract McpTools — spec 03 D1・D8・D9・spec 04 D5)。読むこと・探すこと・新しいタブ (メモ・フォーム) に書くこと・
+//! メモ 1 枚の中の置き換え (画面のエディタを通す — 取り消しで戻る)。閉じない。
 //!
 //! - 道具の失敗は `isError` の結果に `"<code>: <message>"` を載せる (JSON-RPC のエラーにしない — AI が読んで次を決める)。
 //! - rmcp は要求ごとに値を作り直すことがある (プロトコル 2026-07-28)。置き場と知らせ先は外の `Arc` で受け取る。
@@ -13,9 +14,10 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::OnAdded;
+use super::{ReplaceRequest, Screen};
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
+use regex::RegexBuilder;
 use crate::note::{self, FormState, FormStatus, Language};
 use crate::notes::Notes;
 use crate::store::{self, system_now_ms};
@@ -24,7 +26,8 @@ use crate::store::{self, system_now_ms};
 const INSTRUCTIONS: &str = "pugillares (時間が来ると消える書き捨てのエディタ) のメモを読み、新しいメモを作ります。\
 メモはタブ 1 枚で、作成から保持期間 (1h / 6h / 12h / 24h / 3d / 7d) が過ぎると消えます。\
 list_notes でタブの一覧、read_note で本文を読みます。利用者が打っている途中の文字 (300 ms 以内) はまだ届いていないことがあります。\
-create_note は末尾に新しいタブを足します。そのタブに切り替わるか、印付きで増えるだけかは利用者の設定によります。既存のメモを書き換える・閉じる道具はありません。\
+create_note は末尾に新しいタブを足します。そのタブに切り替わるか、印付きで増えるだけかは利用者の設定によります。\
+grep_notes でメモとアーカイブを正規表現で探せます。replace_in_note はメモ 1 枚の中を正規表現で置き換えます (利用者は Ctrl+Z で戻せます)。メモを閉じる道具はありません。\
 アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。\
 利用者に決まった形の入力 (定型の項目・アンケート) を頼むときは ask_form に JSON Schema を渡します。フォームのタブが増え、\
 利用者が書いて「完了」を押すと、get_form_result が答えの JSON を返します (呼ぶと既定で 50 秒まで完了を待ってから返ります。\
@@ -117,6 +120,90 @@ struct ArchiveQuery {
     query: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum GrepScope {
+    /// 期限内のメモ
+    Notes,
+    /// アーカイブのファイル
+    Archives,
+    #[default]
+    All,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct GrepArgs {
+    /// 正規表現 (Rust の regex の書き方。後ろ読み・後方参照は使えない)。1 行ずつ当てる
+    pattern: String,
+    /// 大文字小文字を区別しない。省くと false
+    #[serde(default)]
+    ignore_case: Option<bool>,
+    /// 当たらない行を返す (grep -v)。省くと false
+    #[serde(default)]
+    invert: Option<bool>,
+    /// 探す所。notes (メモ) / archives (アーカイブ) / all (省いたとき)
+    #[serde(default)]
+    scope: Option<GrepScope>,
+    /// メモをこの id だけに絞る (list_notes の id)
+    #[serde(default)]
+    ids: Option<Vec<String>>,
+    /// アーカイブをこの name だけに絞る (list_archives の name)
+    #[serde(default)]
+    names: Option<Vec<String>>,
+    /// 返す行の上限 (1〜2000。省くと 200)。超えたら truncated が true
+    #[serde(default)]
+    max_results: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReplaceArgs {
+    /// list_notes の id
+    id: String,
+    /// 正規表現 (JavaScript の書き方)
+    pattern: String,
+    /// 置き換える文字 (JavaScript の書き方: $1・$<名前>・$& が使える)
+    replacement: String,
+    /// g (全部 — 省いたとき)・i (大小を区別しない)・m (^ $ を行ごと) の組。g が無ければ最初の 1 つだけ
+    #[serde(default)]
+    flags: Option<String>,
+}
+
+#[derive(Serialize)]
+struct GrepHit {
+    source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    title: String,
+    line: usize,
+    text: String,
+}
+
+const GREP_DEFAULT_RESULTS: usize = 200;
+const GREP_MAX_RESULTS: usize = 2000;
+/// 1 行の長さの上限 (字)。長い行 (圧縮した JSON など) で返事が膨らまないように
+const GREP_LINE_CHARS: usize = 500;
+
+/// 本文を行ごとに見て当たった行を足す。上限を超えたら true (打ち切り)
+fn grep_into(hits: &mut Vec<GrepHit>, limit: usize, re: &regex::Regex, invert: bool, content: &str, hit: impl Fn(usize, String) -> GrepHit) -> bool {
+    for (i, line) in content.lines().enumerate() {
+        if re.is_match(line) == invert {
+            continue;
+        }
+        if hits.len() >= limit {
+            return true;
+        }
+        hits.push(hit(i + 1, line.chars().take(GREP_LINE_CHARS).collect()));
+    }
+    false
+}
+
+/// replace_in_note の flags。g・i・m だけ、重ねない
+fn valid_flags(flags: &str) -> bool {
+    flags.chars().all(|c| "gim".contains(c)) && flags.chars().collect::<std::collections::HashSet<_>>().len() == flags.chars().count()
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 struct NameArgs {
     /// list_archives の name (ファイル名)
@@ -207,13 +294,13 @@ fn failure(e: &CommandError) -> Result<CallToolResult, ErrorData> {
 #[derive(Clone)]
 pub struct PugiTools {
     notes: Arc<Notes>,
-    on_added: OnAdded,
+    screen: Screen,
     tool_router: ToolRouter<Self>,
 }
 
 impl PugiTools {
-    pub fn new(notes: Arc<Notes>, on_added: OnAdded) -> Self {
-        Self { notes, on_added, tool_router: Self::tool_router() }
+    pub fn new(notes: Arc<Notes>, screen: Screen) -> Self {
+        Self { notes, screen, tool_router: Self::tool_router() }
     }
 }
 
@@ -262,7 +349,7 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "新しいメモを末尾のタブとして作る。利用者が開いているタブは切り替わらない。既存のメモは書き換えられない。\
+        description = "新しいメモを末尾のタブとして作る。タブへ切り替わるかは利用者の設定による。既存のメモの中の置き換えは replace_in_note で。\
                        保持期間 duration (既定 24h) が過ぎると消える。作ったメモの id・タイトル・期限 expires_at_ms を返す。",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
@@ -272,7 +359,7 @@ impl PugiTools {
         match made {
             Ok(n) => {
                 self.notes.wake.notify_one();
-                (self.on_added)(&n);
+                (self.screen.on_added)(&n);
                 ok_json(&Created { expires_at_ms: n.expires_at_ms(), id: n.id, title: n.title })
             }
             Err(e) => failure(&e),
@@ -291,7 +378,7 @@ impl PugiTools {
         match made {
             Ok(n) => {
                 self.notes.wake.notify_one();
-                (self.on_added)(&n);
+                (self.screen.on_added)(&n);
                 ok_json(&serde_json::json!({ "form_id": n.id, "expires_at_ms": n.expires_at_ms() }))
             }
             Err(e) => failure(&e),
@@ -359,6 +446,110 @@ impl PugiTools {
             }
             Err(e) => failure(&e),
         }
+    }
+
+    #[tool(
+        description = "メモ (期限内のタブ) とアーカイブを正規表現で行ごとに探す (grep)。当たった行の source (note / archive)・id か name・\
+                       タイトル title・行番号 line (1 から)・行 text (500 字まで) を返す。scope・ids・names で探す所を絞れる。\
+                       ignore_case で大小を区別しない、invert で当たらない行。max_results (既定 200) を超えたら truncated が true。",
+        annotations(read_only_hint = true)
+    )]
+    async fn grep_notes(&self, Parameters(args): Parameters<GrepArgs>) -> Result<CallToolResult, ErrorData> {
+        let re = match RegexBuilder::new(&args.pattern).case_insensitive(args.ignore_case.unwrap_or(false)).size_limit(1 << 20).build() {
+            Ok(r) => r,
+            Err(e) => return failure(&CommandError::invalid(format!("正規表現が読めません: {e}"))),
+        };
+        let invert = args.invert.unwrap_or(false);
+        let limit = args.max_results.unwrap_or(GREP_DEFAULT_RESULTS).clamp(1, GREP_MAX_RESULTS);
+        let scope = args.scope.unwrap_or_default();
+        let mut hits = Vec::new();
+        let mut truncated = false;
+        if scope != GrepScope::Archives {
+            let notes = self.notes.store().list(system_now_ms());
+            for n in notes.iter().filter(|n| args.ids.as_ref().is_none_or(|ids| ids.contains(&n.id))) {
+                truncated = grep_into(&mut hits, limit, &re, invert, &n.content, |line, text| GrepHit {
+                    source: "note",
+                    id: Some(n.id.clone()),
+                    name: None,
+                    title: n.title.clone(),
+                    line,
+                    text,
+                });
+                if truncated {
+                    break;
+                }
+            }
+        }
+        if scope != GrepScope::Notes && !truncated {
+            // アーカイブの場所が引けない (ドキュメントのフォルダが無い) ときは、メモだけ探した結果を返す
+            if let Ok(dir) = self.notes.archive_dir() {
+                let entries = match archive::list(&dir) {
+                    Ok(v) => v,
+                    Err(e) => return failure(&CommandError::io("アーカイブの一覧を読めません", &e)),
+                };
+                for a in entries.iter().filter(|a| args.names.as_ref().is_none_or(|names| names.contains(&a.name))) {
+                    // 読めない・UTF-8 でない・大きすぎるファイルは飛ばす (read_archive と同じ検査)
+                    let Ok((_, _, content)) = store::read_archive(&dir, &a.name) else { continue };
+                    truncated = grep_into(&mut hits, limit, &re, invert, &content, |line, text| GrepHit {
+                        source: "archive",
+                        id: None,
+                        name: Some(a.name.clone()),
+                        title: a.title.clone(),
+                        line,
+                        text,
+                    });
+                    if truncated {
+                        break;
+                    }
+                }
+            }
+        }
+        ok_json(&serde_json::json!({ "matches": hits, "truncated": truncated }))
+    }
+
+    #[tool(
+        description = "メモ 1 枚の中を正規表現で置き換える (sed s///)。書き方は JavaScript の正規表現と置き換え ($1・$<名前>・$&)。\
+                       flags は g (全部 — 既定)・i・m の組。利用者の画面のエディタを通して入るので、打っている途中の文字にも当たり、\
+                       利用者は Ctrl+Z 1 回で戻せる。置き換えた数 replaced を返す (0 なら書き換えない)。フォームのタブは書き換えられない。",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false)
+    )]
+    async fn replace_in_note(&self, Parameters(args): Parameters<ReplaceArgs>) -> Result<CallToolResult, ErrorData> {
+        let flags = args.flags.unwrap_or_else(|| "g".to_owned());
+        if !valid_flags(&flags) {
+            return failure(&CommandError::invalid(format!("flags は g・i・m の組です ({flags})")));
+        }
+        if args.pattern.is_empty() {
+            return failure(&CommandError::invalid("pattern が空です"));
+        }
+        let note = match self.notes.store().get(system_now_ms(), &args.id) {
+            Ok(n) => n,
+            Err(e) => return failure(&e),
+        };
+        if note.form.is_some() {
+            return failure(&CommandError::invalid("フォームのタブは書き換えられません"));
+        }
+        let (request_id, rx) = self.screen.asks.open();
+        (self.screen.on_replace)(&ReplaceRequest {
+            request_id: request_id.clone(),
+            id: args.id.clone(),
+            pattern: args.pattern,
+            replacement: args.replacement,
+            flags,
+        });
+        let answer = match tokio::time::timeout(self.screen.answer_timeout, rx).await {
+            Ok(Ok(v)) => v,
+            _ => {
+                self.screen.asks.forget(&request_id);
+                return failure(&CommandError::new(ErrorCode::Unavailable, "画面が答えません (pugillares の窓が開いていないかもしれません)"));
+            }
+        };
+        if let Some(e) = answer.get("error") {
+            let code = e.get("code").and_then(|c| c.as_str()).unwrap_or("invalid_argument");
+            let message = e.get("message").and_then(|m| m.as_str()).unwrap_or("置き換えられません");
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!("{code}: {message}"))]));
+        }
+        let replaced = answer.get("replaced").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        ok_json(&serde_json::json!({ "id": args.id, "replaced": replaced }))
     }
 }
 

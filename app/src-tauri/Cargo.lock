@@ -2824,6 +2824,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "regex",
  "reqwest",
  "rmcp",
  "schemars 1.2.3",
