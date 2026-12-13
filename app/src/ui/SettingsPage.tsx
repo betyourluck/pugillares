@@ -250,6 +250,25 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
 
         <section id="settings-mcp" className="settings-section">
           <h2>MCP（AI からメモを読み書きする）</h2>
+          <div className="settings-field">
+            <label className="settings-choice">
+              <input type="checkbox" checked={prefs.aiSwitchTab} onChange={(e) => patch({ aiSwitchTab: e.target.checked })} />
+              <span>AI が作ったタブに切り替える</span>
+            </label>
+            <label className="settings-choice settings-sub">
+              <input
+                type="checkbox"
+                checked={prefs.aiRaiseWindow}
+                disabled={!prefs.aiSwitchTab}
+                onChange={(e) => patch({ aiRaiseWindow: e.target.checked })}
+              />
+              <span>窓も前に出す</span>
+            </label>
+            <p className="settings-hint">
+              外すと、AI のタブは末尾に印付きで増えるだけになります（書きながら裏で AI に書かせたいとき）。
+              切り替える間に打っていた文字は、AI のタブに入ります。
+            </p>
+          </div>
           {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} /> : <p className="settings-hint">状態を読んでいます…</p>}
         </section>
 

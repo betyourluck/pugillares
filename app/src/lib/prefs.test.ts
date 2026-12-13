@@ -27,6 +27,8 @@ describe('prefs', () => {
     expect(p.defaultLanguage).toBe('markdown');
     expect(p.closeAction).toBe('tray');
     expect(p.fontFamily).toBe('');
+    expect(p.aiSwitchTab).toBe(true);
+    expect(p.aiRaiseWindow).toBe(false);
   });
   it('書いて読める', () => {
     const s = memoryStorage();
@@ -44,6 +46,8 @@ describe('prefs', () => {
       defaultLanguage: 'sql' as const,
       closeAction: 'quit' as const,
       previewZoom: 130,
+      aiSwitchTab: false,
+      aiRaiseWindow: true,
     };
     savePrefs(p, s);
     expect(loadPrefs(s)).toEqual(p);
@@ -141,13 +145,24 @@ describe('prefs', () => {
       fontLevel: 0,
       fontBase: 20,
       previewZoom: 150,
+      aiSwitchTab: false,
+      aiRaiseWindow: true,
       fontFamily: 'Meiryo',
       durations: [3_600_000],
       languages: ['sql' as const],
       defaultLanguage: 'sql' as const,
       closeAction: 'quit' as const,
     };
-    expect(resetPrefs(p)).toEqual({ ...DEFAULT_PREFS, theme: 'light', ruler: false, preview: 'split', splitRatio: 0.3 });
+    // AI のタブの切り替え (spec 03 D7) は MCP の設定と同じく戻さない
+    expect(resetPrefs(p)).toEqual({
+      ...DEFAULT_PREFS,
+      theme: 'light',
+      ruler: false,
+      preview: 'split',
+      splitRatio: 0.3,
+      aiSwitchTab: false,
+      aiRaiseWindow: true,
+    });
   });
   it('仕切りの位置は 0.2〜0.8 に寄せ、読めなければ半分 (spec 01 D16)', () => {
     const s = memoryStorage();

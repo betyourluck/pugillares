@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 20
+  version: 21
   updated: 2026-12-13
   changes:
+    - "v21 (2026-12-13, spec 03 D7): UiPrefs に pugi.ai_switch_tab・pugi.ai_raise_window、commands に raise_window を足した。note_added を受けた画面は、設定により AI のタブへ切り替える"
     - "v20 (2026-12-13, spec 01 D29): UiPrefs に pugi.preview_zoom (プレビューの大きさの %) を足した"
     - "v19 (2026-12-13, spec 01 D28): 文字サイズを「標準の px (pugi.font_base) × 5 段の比率」にした。pugi.font_level は 0〜4 (極小・小・標準・大・特大)、pugi.font_levels は廃止 (3 つ目を標準として 1 度だけ読む)"
     - "v18 (2026-12-13, spec 01 D5 の内訳): v17 を戻した。async にしても Mac のランナーで縮まず (推定が外れた)、list_notes・window_ready は同期のコマンドのまま"
@@ -174,6 +175,7 @@ commands:
   window_ready: { args: {}, returns: null, doc: "spec 01 D25。画面ができたら 1 回呼ぶ。窓を出す (サインインで起動したときは出さない) ・トレイの絵を 500 ms 後に作る。主窓は tauri.conf.json で create: false、Rust が起動時に作る" }
   autostart_status: { args: {}, returns: boolean, doc: "spec 01 D25。サインインで起動するよう OS に登録されているか (Windows はログオン時の起動、Mac は LaunchAgent)" }
   set_autostart: { args: { enabled: boolean }, returns: boolean, doc: "OS の自動起動に登録する / 外す。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ。返すのは登録し直した後の状態。できなければ io" }
+  raise_window: { args: {}, returns: null, doc: "spec 03 D7。主窓を出して前に出す (最小化を戻す・トレイから出す・前面にする)。トレイの「開く」と同じ動き" }
   quit_app: { args: {}, returns: null, doc: "spec 01 D25。アプリを終える。画面は書きかけを保存してから呼ぶ (トレイの「終了」・閉じたときが quit のとき)" }
   bench_ready: { args: { marks: "{ [名前]: UNIX ミリ秒 } — 画面の側の起動の各段 (BenchHook.marks)" }, returns: null, doc: "BenchHook。画面が入力できるようになった時点で 1 回呼ぶ。環境変数が無ければ何もしない" }
 
@@ -187,7 +189,7 @@ CommandError:
 events:
   status: accepted
   notes_expired: { payload: "{ ids: string[] }", doc: "見張りが期限切れを消したとき" }
-  note_added: { payload: "{ note: Note }", doc: "spec 03 D1・spec 04 D1。MCP の create_note・ask_form が末尾にタブを足したとき (フォームなら note.form がある)。画面はタブを足すが、切り替えない・窓を前に出さない。そのタブを開くまで印を付ける (保存しない)" }
+  note_added: { payload: "{ note: Note }", doc: "spec 03 D1・spec 04 D1。MCP の create_note・ask_form が末尾にタブを足したとき (フォームなら note.form がある)。画面はタブを足し、pugi.ai_switch_tab が true ならそのタブへ切り替える (設定画面は閉じない。pugi.ai_raise_window が true なら raise_window も呼ぶ)。false なら切り替えず、そのタブを開くまで印を付ける (保存しない) — spec 03 D7" }
   mcp_status: { payload: McpStatus, doc: "待ち受けの状態が変わったとき" }
   tray_new_note: { payload: null, doc: "spec 01 D25。トレイのメニューの「新しいメモ」。Rust は窓を出してから送り、画面は新しいメモを作って開く" }
   quit_requested: { payload: null, doc: "spec 01 D25。トレイのメニューの「終了」。画面は書きかけを保存して quit_app を呼ぶ。画面が 3 秒で呼ばなければ Rust が終える" }
@@ -246,6 +248,8 @@ UiPrefs:
     pugi.languages: "言語の一覧に出す Language をカンマで。1 つ以上。既定は全部"
     pugi.default_language: "新しいメモの Language。pugi.languages に無ければ一覧の先頭。既定 markdown"
     pugi.close_action: "tray | quit — ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか。既定 tray"
+    pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"
+    pugi.ai_raise_window: "true | false — 切り替えるとき、窓も前に出すか (トレイからも出す)。既定 false。pugi.ai_switch_tab が false なら効かない (spec 03 D7)"
     pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
     pugi.preview: "off | split"
     pugi.split_ratio: "0.2〜0.8 の小数の文字列 — エディタの幅の割合 (右のペインがあるとき)。既定 0.5。範囲の外・読めない値は既定 (spec 01 D16)"

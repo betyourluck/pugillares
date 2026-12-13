@@ -46,6 +46,7 @@ const { api } = vi.hoisted(() => ({
     windowReady: vi.fn(async () => {}),
     hideWindow: vi.fn(async () => {}),
     quitApp: vi.fn(async () => {}),
+    raiseWindow: vi.fn(async () => {}),
     autostartStatus: vi.fn(async () => false),
     setAutostart: vi.fn(async (on: boolean) => on),
     onTrayNewNote: vi.fn(),
@@ -81,6 +82,7 @@ vi.mock('./lib/tauri', () => ({ api }));
 
 const { App } = await import('./App');
 const { DEFAULT_PREFS } = await import('./lib/prefs');
+type Prefs = import('./lib/prefs').Prefs;
 
 beforeEach(() => {
   localStorage.clear();
@@ -135,10 +137,10 @@ beforeEach(() => {
 // (failures #4)
 afterEach(cleanup);
 
-function start() {
+function start(prefs: Partial<Prefs> = {}) {
   return render(
     <StrictMode>
-      <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false }} />
+      <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, ...prefs }} />
     </StrictMode>,
   );
 }
@@ -218,8 +220,8 @@ describe('App', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
 
-  it('AI が足したメモはタブの末尾に増えるが、開いているタブは切り替わらない。開くまで印が付く (spec 03 D1)', async () => {
-    start();
+  it('AI が足したメモはタブの末尾に増える。切り替えない設定なら、開いているタブはそのままで、開くまで印が付く (spec 03 D1・D7)', async () => {
+    start({ aiSwitchTab: false });
     await screen.findByRole('tab', { name: /見出し/ });
     await waitFor(() => expect(noteAdded).not.toBeNull());
     const fromAi: Note = { ...note, id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '調べた結果', content: '# 調べた結果', order: 2 };
@@ -238,6 +240,52 @@ describe('App', () => {
     fireEvent.click(tab);
     await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
     expect(tab.querySelector('.tab-fresh')).toBeNull();
+  });
+
+  it('既定では AI が足したタブへ切り替える。印は付けず、窓は前に出さない。設定画面は閉じない (spec 03 D7)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    const fromAi: Note = { ...note, id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '調べた結果', content: '# 調べた結果', order: 2 };
+    noteAdded!(fromAi);
+    const tab = await screen.findByRole('tab', { name: /調べた結果/ });
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    expect(tab.querySelector('.tab-fresh')).toBeNull();
+    expect(screen.getByText('AI がメモを作りました: 調べた結果')).toBeTruthy();
+    expect(api.raiseWindow).not.toHaveBeenCalled();
+
+    // 設定画面を開いている間に来ても、設定画面は閉じない
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    noteAdded!({ ...fromAi, id: '4a8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '二つ目', order: 3 });
+    const second = await screen.findByRole('tab', { name: /二つ目/ });
+    await waitFor(() => expect(second.getAttribute('aria-selected')).toBe('true'));
+    expect(screen.getByRole('region', { name: '設定' })).toBeTruthy();
+  });
+
+  it('「窓も前に出す」なら、切り替えるときに raise_window を呼ぶ (spec 03 D7)', async () => {
+    start({ aiRaiseWindow: true });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    noteAdded!({ ...note, id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '調べた結果', order: 2 });
+    await waitFor(() => expect(api.raiseWindow).toHaveBeenCalledTimes(1));
+  });
+
+  it('設定画面の MCP の所に「AI が作ったタブに切り替える」(既定オン) と「窓も前に出す」(既定オフ、切り替えがオフなら押せない) (spec 03 D7)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    const sw = screen.getByRole('checkbox', { name: 'AI が作ったタブに切り替える' }) as HTMLInputElement;
+    const raise = screen.getByRole('checkbox', { name: '窓も前に出す' }) as HTMLInputElement;
+    expect(sw.checked).toBe(true);
+    expect(raise.checked).toBe(false);
+    expect(raise.disabled).toBe(false);
+    fireEvent.click(raise);
+    await waitFor(() => expect(localStorage.getItem('pugi.ai_raise_window')).toBe('true'));
+    fireEvent.click(sw);
+    await waitFor(() => expect(localStorage.getItem('pugi.ai_switch_tab')).toBe('false'));
+    expect(raise.disabled).toBe(true);
   });
 
   it('状態欄の「● MCP」で設定画面の MCP の所が開き、登録コマンドはクリップボードへ書くだけで画面に出さない (spec 03 D4・spec 01 D25)', async () => {
@@ -446,7 +494,7 @@ describe('App', () => {
       ...form,
       form: { ...form.form!, status: 'submitted', answer, answered_at_ms: Date.now() },
     }));
-    const { container } = start();
+    const { container } = start({ aiSwitchTab: false });
     await screen.findByRole('tab', { name: /見出し/ });
     await waitFor(() => expect(noteAdded).not.toBeNull());
     noteAdded!(form);

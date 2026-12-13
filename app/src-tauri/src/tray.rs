@@ -123,6 +123,12 @@ pub fn window_ready(app: AppHandle, launch: State<'_, Launch>) {
     }
 }
 
+/// AI が足したタブへ切り替えるとき、窓も前に出す (spec 03 D7)。トレイの「開く」と同じ
+#[tauri::command]
+pub fn raise_window(app: AppHandle) {
+    show_main(&app);
+}
+
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     app.exit(0);

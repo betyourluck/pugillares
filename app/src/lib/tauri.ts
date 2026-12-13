@@ -38,6 +38,8 @@ export const api = {
   hideWindow: () => getCurrentWindow().hide(),
   /** アプリを終える。呼ぶ前に書きかけを保存しておく */
   quitApp: () => invoke<void>('quit_app'),
+  /** 窓を出して前に出す (spec 03 D7) */
+  raiseWindow: () => invoke<void>('raise_window'),
   /** サインインで起動するよう OS に登録されているか */
   autostartStatus: () => invoke<boolean>('autostart_status'),
   setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
@@ -54,7 +56,7 @@ export const api = {
   onResized: (cb: () => void): Promise<UnlistenFn> => getCurrentWindow().onResized(() => cb()),
   onNotesExpired: (cb: (ids: string[]) => void): Promise<UnlistenFn> =>
     listen<{ ids: string[] }>('notes_expired', (e) => cb(e.payload.ids)),
-  /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。タブは足すが切り替えない */
+  /** MCP の create_note・ask_form がタブを足した (spec 03 D1・spec 04 D1)。切り替えるかは設定 (spec 03 D7) */
   onNoteAdded: (cb: (note: Note) => void): Promise<UnlistenFn> => listen<{ note: Note }>('note_added', (e) => cb(e.payload.note)),
   onMcpStatus: (cb: (s: McpStatus) => void): Promise<UnlistenFn> => listen<McpStatus>('mcp_status', (e) => cb(e.payload)),
   /** 閉じる前に呼ぶ。preventDefault しなければ、終わったら窓は閉じる (capabilities の window:allow-destroy が要る)。

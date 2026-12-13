@@ -1178,6 +1178,16 @@ body.resizing {
   cursor: pointer;
 }
 
+/* 上の欄に従う欄 (spec 03 D7 の「窓も前に出す」)。上が外れていると押せない */
+.settings-choice.settings-sub {
+  margin-left: 24px;
+}
+
+.settings-choice:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .settings-choice input {
   accent-color: var(--accent-primary);
   margin: 0;

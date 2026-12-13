@@ -24,11 +24,11 @@ use crate::store::{self, system_now_ms};
 const INSTRUCTIONS: &str = "pugillares (時間が来ると消える書き捨てのエディタ) のメモを読み、新しいメモを作ります。\
 メモはタブ 1 枚で、作成から保持期間 (1h / 6h / 12h / 24h / 3d / 7d) が過ぎると消えます。\
 list_notes でタブの一覧、read_note で本文を読みます。利用者が打っている途中の文字 (300 ms 以内) はまだ届いていないことがあります。\
-create_note は末尾に新しいタブを足します。利用者のタブは切り替わらず、既存のメモを書き換える・閉じる道具はありません。\
+create_note は末尾に新しいタブを足します。そのタブに切り替わるか、印付きで増えるだけかは利用者の設定によります。既存のメモを書き換える・閉じる道具はありません。\
 アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。\
 利用者に決まった形の入力 (定型の項目・アンケート) を頼むときは ask_form に JSON Schema を渡します。フォームのタブが増え、\
 利用者が書いて「完了」を押すと、get_form_result が答えの JSON を返します (呼ぶと既定で 50 秒まで完了を待ってから返ります。\
-まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (タブは切り替わりません)。";
+まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (設定によってはタブが切り替わりません)。";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;

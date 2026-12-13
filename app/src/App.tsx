@@ -420,7 +420,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
   }, [removeLocal]);
 
-  // --- AI (MCP) が足したメモ: タブを足すが切り替えない・窓を前に出さない (spec 03 D1) ---
+  // --- AI (MCP) が足したメモ: タブを足し、設定によりそのタブへ切り替える (spec 03 D1・D7) ---
   useEffect(() => {
     let cancelled = false;
     const offs: (() => void)[] = [];
@@ -431,7 +431,15 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         const next = [...notesRef.current, note];
         notesRef.current = next;
         setNotes(next);
-        setFresh((f) => new Set(f).add(note.id));
+        const p = prefsRef.current;
+        if (p.aiSwitchTab && hostRef.current) {
+          // 設定画面は閉じない (AI が書くたびに設定の途中から追い出さない)。戻るとこのタブが開いている
+          hostRef.current.open(note);
+          setActiveId(note.id);
+          if (p.aiRaiseWindow) api.raiseWindow().catch(() => {});
+        } else {
+          setFresh((f) => new Set(f).add(note.id));
+        }
         say(note.form ? `AI が入力を求めています: ${note.form.title}` : `AI がメモを作りました: ${note.title}`);
       })
       .then(keep)

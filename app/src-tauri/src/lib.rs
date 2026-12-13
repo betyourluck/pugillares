@@ -324,6 +324,7 @@ pub fn run() {
             mcp_connect_line,
             tray::window_ready,
             tray::quit_app,
+            tray::raise_window,
             tray::autostart_status,
             tray::set_autostart,
             bench::bench_ready,
