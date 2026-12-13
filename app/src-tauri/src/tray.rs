@@ -112,18 +112,15 @@ fn request_quit(app: &AppHandle) {
     });
 }
 
-/// 画面ができた。窓を出す。ただしサインインで起動したときは出さない (トレイで待つ)。
-/// async にしてメインスレッドで動かさない (窓を出すのは Tauri がメインスレッドへ回す)。同期のコマンドだと Mac のランナーでは
-/// 起動中に 816 ms 順番を待っていた (Windows 36 ms — spec 01「P1 の結果 — Mac」の内訳)
+/// 画面ができた。窓を出す。ただしサインインで起動したときは出さない (トレイで待つ)
 #[tauri::command]
-pub async fn window_ready(app: AppHandle, launch: State<'_, Launch>) -> Result<(), CommandError> {
+pub fn window_ready(app: AppHandle, launch: State<'_, Launch>) {
     build_tray_later(&app, TRAY_DELAY);
     if !launch.hidden
         && let Some(w) = app.get_webview_window("main")
     {
         let _ = w.show();
     }
-    Ok(())
 }
 
 #[tauri::command]

@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 17
+  version: 18
   updated: 2026-12-13
   changes:
+    - "v18 (2026-12-13, spec 01 D5 の内訳): v17 を戻した。async にしても Mac のランナーで縮まず (推定が外れた)、list_notes・window_ready は同期のコマンドのまま"
     - "v17 (2026-12-13, spec 01 D5 の内訳): list_notes・window_ready を async のコマンドにした (メインスレッドで順番を待たない)。形は変えない"
     - "v16 (2026-12-13, spec 01 D5 の内訳): BenchHook の行に marks (起動の各段の UNIX ミリ秒) を足し、bench_ready に引数 marks を足した。P0 の行にも nav_start・script を足した。台本 marks.ps1"
     - "v15 (2026-12-13, spec 01 D5): BenchHook.measure に Mac の台本 (measure-mac.ps1 — t_ready だけ) を足した。形は変えない"
@@ -149,7 +150,7 @@ NoteStore:
 # 画面 → Rust のコマンド (Tauri の invoke)。失敗は CommandError を返す。
 commands:
   status: accepted   # spec 01 D13
-  list_notes: { args: {}, returns: "Note[] — 期限内だけ、order 順", doc: "async (起動の道筋にあるので、メインスレッドで順番を待たない — spec 01 D5 の内訳)" }
+  list_notes: { args: {}, returns: "Note[] — 期限内だけ、order 順" }
   create_note: { args: { language: "Language?", duration_ms: "integer?" }, returns: Note, doc: "末尾に足す。content は空" }
   update_note_content: { args: { id: string, content: string }, returns: "{ id, title }", doc: "画面は打鍵が止まって 300 ms 後にまとめて呼ぶ" }
   set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
@@ -168,7 +169,7 @@ commands:
   regenerate_mcp_token: { args: {}, returns: McpStatus, doc: "鍵を作り直して待ち受け直す。前の鍵の要求は次から 401" }
   mcp_connect_line: { args: {}, returns: "string — McpServer.connect_line (鍵が入る)", doc: "画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   open_archive_folder: { args: {}, returns: "string — フォルダの絶対パス", doc: "Archive.dir を作ってから OS のファイルマネージャで開く (Windows は explorer、Mac は open)。入口は一覧の窓の「フォルダ」(spec 02 D12)" }
-  window_ready: { args: {}, returns: null, doc: "spec 01 D25。画面ができたら 1 回呼ぶ。窓を出す (サインインで起動したときは出さない) ・トレイの絵を 500 ms 後に作る。主窓は tauri.conf.json で create: false、Rust が起動時に作る。async (メインスレッドで順番を待たない — spec 01 D5 の内訳)" }
+  window_ready: { args: {}, returns: null, doc: "spec 01 D25。画面ができたら 1 回呼ぶ。窓を出す (サインインで起動したときは出さない) ・トレイの絵を 500 ms 後に作る。主窓は tauri.conf.json で create: false、Rust が起動時に作る" }
   autostart_status: { args: {}, returns: boolean, doc: "spec 01 D25。サインインで起動するよう OS に登録されているか (Windows はログオン時の起動、Mac は LaunchAgent)" }
   set_autostart: { args: { enabled: boolean }, returns: boolean, doc: "OS の自動起動に登録する / 外す。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ。返すのは登録し直した後の状態。できなければ io" }
   quit_app: { args: {}, returns: null, doc: "spec 01 D25。アプリを終える。画面は書きかけを保存してから呼ぶ (トレイの「終了」・閉じたときが quit のとき)" }
