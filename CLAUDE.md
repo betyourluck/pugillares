@@ -51,7 +51,8 @@ Windows のメモ帳はバグが多く機能が少ない。
 | （外した）`trashnote.html` | 前身。挙動の要点は spec 01「前身の挙動」と棚卸し、保存の形は data_contract `predecessor_trashnote`。本体は `git show 7fb14c1:trashnote.html` | 要点で足りないとき |
 | `app/` | 製品。画面（`src/`）と Rust（`src-tauri/`） | 実装するとき |
 | `bench/p0-startup/` | spec 01 P0 の計測用アプリ（6 種類）と台本（`build-all.ps1`・`measure.ps1`）・結果（`results/`） | 計測をやり直すとき |
-| `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
+| `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`、Mac は `measure-mac.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
+| `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
 
 ### spec の一覧
 
@@ -107,7 +108,11 @@ Windows のメモ帳はバグが多く機能が少ない。
   まとめて閉じても確認せず、Ctrl+Shift+T 1 回でまとめて戻す。`delete_all_notes` は外した（data_contract v13）。ルーラーがメニューや一覧の窓の前に出ていたのを直した（failures #13 —
   `isolation` で閉じ込めると起動が約 +50 ms 遅くなったので、CodeMirror の欄の z-index を下げる形）。Rust 55 本・画面 85 本。起動時間は差が見分けられない。利用者が実機で確かめた（2026-12-13）。
 - 窓は起動してすぐ出す（spec 01 D15）。
-- GitHub に公開して push 済み（main、2026-12-13 の `0d1d2e6` まで — tailnet からの MCP（spec 03 D6）を含む）。**次は Mac の確認**（spec 01 D5: GitHub Actions の macOS ランナーでビルド・自動テスト・起動時間。D19 の Mac のタイトルバーもそこで見る）。
+- **tailnet から MCP の口へ**（spec 03 D6）: `mcp.json` の `allowedHosts` に MagicDNS 名を書き、`tailscale serve` で中継する。利用者が tailnet の VM からつながるのを確かめた。
+- **Mac の確認を GitHub Actions に載せた**（spec 01 D5、`.github/workflows/macos.yml`）: ランナー（Apple M1 仮想）で初回から型・画面 85 本・Rust 58 本・clippy・ビルドが通った。
+  入力できるまで 温の中央値 4539 ms（参考値。同じ機械の `blank` を測っていないので「Mac だけ遅いか」は未決）。窓の写真で D19 の配置（左に赤・黄・緑）を見た。
+  Mac の窓の設定に `create: false` が抜けていたのを直した（failures #14）。結果は spec 01「P1 の結果 — Mac」。
+- GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac の起動時間の読み方（ランナーで P0 の `blank` を測る）。
 
 ## コマンド
 
@@ -119,5 +124,6 @@ Windows のメモ帳はバグが多く機能が少ない。
 - `npx tauri dev` — 開発用に起動（Vite は 1421 番）。**本物のメモ（identifier `dev.pugillares.app`）を使う**
 - `npx tauri build --no-bundle` — `app/src-tauri/target/release/pugillares.exe`
 - 起動時間: `pwsh -File bench/app-startup/build.ps1` → `pwsh -File bench/app-startup/measure.ps1`
+- Mac: `gh workflow run macos.yml`（`main` への push でも流れる）→ `gh run download <id> -n macos-startup`
 
 Tauri の CLI は `npx tauri`（v2）を使う。グローバルの `cargo tauri` は v1 なので使わない。

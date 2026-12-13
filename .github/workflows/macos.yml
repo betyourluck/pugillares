@@ -9,6 +9,7 @@ on:
     paths:
       - 'app/**'
       - 'bench/app-startup/**'
+      - '!bench/app-startup/results/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
 

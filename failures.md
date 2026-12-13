@@ -168,3 +168,14 @@
 - **一般化**: 部品（エディタ・地図・図など）が中で大きな z-index を使うときは、外の窓の z-index を上げて勝とうとせず、部品の漏れる所の数を下げる。
   `isolation` や `z-index` で重なりの層を作る直し方は正しいが、大きな箱に付けると描き方が変わり、起動の時間に出ることがある — 足したら測る（D9）。
   重なりの確かめは見た目の写真だけでなく、`elementFromPoint` で「そこで何に当たるか」を聞く。
+
+## #14 Mac の窓の設定に `create: false` が無かった — OS ごとの設定は windows の配列を丸ごと置き換える（2026-12-13, spec 01 D25・D5）
+
+- **症状**: Mac のランナーの準備で設定を読み比べて見つけた（Mac で動きを見たのではない）。`tauri.conf.json` の主窓は `create: false`（Rust が隠したまま作る — #12）なのに、
+  `tauri.macos.conf.json` の主窓には無かった。
+- **真因**: OS ごとの設定ファイルは JSON Merge Patch で重なり、配列は足し合わせずに丸ごと置き換わる。D19 で Mac の窓（`titleBarStyle` など）を書いたときに
+  windows の配列を写し、その後 D25 で `tauri.conf.json` の側だけに `create: false` を足した。Mac では設定から見える窓が先にでき、`create_main_window` は
+  「もうある」として何もしないので、サインインで起動しても窓が出る形になっていた。
+- **処方**: Mac の設定にも `create: false` を足した。`tauri.*.conf.json` を全部読み、主窓が `create: false` かを見るテストを先に赤で見た（`lib.rs`）。
+- **一般化**: OS ごとの設定に配列（windows）を書くと、元の設定の項目をそこで全部持つことになる。元の設定の窓に項目を足したら、OS ごとの設定も同じに直す —
+  人の注意に頼らず、全部の設定ファイルを読むテストで縛る。計測用の `--config`（`bench/app-startup/conf/hidden.json`）も同じ理由で、Mac では製品と違う窓になる。
