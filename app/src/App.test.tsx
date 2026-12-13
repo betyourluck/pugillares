@@ -543,6 +543,57 @@ describe('App', () => {
     await waitFor(() => expect(container.querySelector('.preview')).toBeNull());
   });
 
+  it('プレビューの右上の −・＋・↺ と Ctrl+ホイールで大きさが 10% ずつ変わる。100% は標準の px。帯は本文と一緒にスクロールしない (spec 01 D29)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: 'プレビュー' }));
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const body = container.querySelector('.preview .markdown-body') as HTMLElement;
+    const plus = screen.getByRole('button', { name: 'プレビューを拡大' });
+    const minus = screen.getByRole('button', { name: 'プレビューを縮小' });
+    const reset = screen.getByRole('button', { name: 'プレビューの大きさを戻す' });
+    // 帯は送られる本文の外 (角に止まる)
+    expect(plus.closest('.markdown-body')).toBeNull();
+    expect(screen.getByText('100%')).toBeTruthy();
+    expect(body.style.fontSize).toBe('14px');
+
+    fireEvent.click(plus);
+    expect(screen.getByText('110%')).toBeTruthy();
+    expect(body.style.fontSize).toBe('15.4px');
+    await waitFor(() => expect(localStorage.getItem('pugi.preview_zoom')).toBe('110'));
+
+    fireEvent.click(minus);
+    fireEvent.click(minus);
+    expect(screen.getByText('90%')).toBeTruthy();
+    fireEvent.click(reset);
+    expect(screen.getByText('100%')).toBeTruthy();
+
+    // プレビューの上の Ctrl+ホイール (上へ回すと大きく)。エディタの文字の段は変えない
+    fireEvent.wheel(body, { ctrlKey: true, deltaY: -100 });
+    expect(screen.getByText('110%')).toBeTruthy();
+    expect(screen.getByText('標準 14px')).toBeTruthy();
+    // Ctrl なしのホイールは本文の送りのまま
+    fireEvent.wheel(body, { deltaY: -100 });
+    expect(screen.getByText('110%')).toBeTruthy();
+  });
+
+  it('プレビューの帯は右の端にマウスが来たときだけ浮かぶ (spec 01 D29)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: 'プレビュー' }));
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const pane = container.querySelector('.preview') as HTMLElement;
+    const bar = container.querySelector('.preview-zoom') as HTMLElement;
+    pane.getBoundingClientRect = () => ({ left: 500, right: 1000, top: 0, bottom: 600, width: 500, height: 600, x: 500, y: 0, toJSON() {} });
+    expect(bar.classList.contains('shown')).toBe(false);
+    fireEvent.mouseMove(pane, { clientX: 700, clientY: 100 });
+    expect(bar.classList.contains('shown')).toBe(false);
+    fireEvent.mouseMove(pane, { clientX: 960, clientY: 300 });
+    expect(bar.classList.contains('shown')).toBe(true);
+    fireEvent.mouseLeave(pane);
+    expect(bar.classList.contains('shown')).toBe(false);
+  });
+
   it('タイトルバーの検索で、エディタの検索の欄を開け閉めする (spec 01 D21)', async () => {
     const { container } = start();
     await screen.findByRole('tab', { name: /見出し/ });

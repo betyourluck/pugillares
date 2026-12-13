@@ -690,7 +690,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         ) : (
           prefs.preview === 'split' && (
           <Suspense fallback={<div className="preview" />}>
-            <Preview text={previewText} />
+            <Preview
+              text={previewText}
+              basePx={prefs.fontBase}
+              zoom={prefs.previewZoom}
+              onZoom={(z) => setPrefs((p) => ({ ...p, previewZoom: z }))}
+            />
           </Suspense>
           )
         )}

@@ -26,6 +26,8 @@ export interface Prefs {
   /** 新しいメモの言語。languages のうちの 1 つ */
   defaultLanguage: Language;
   closeAction: CloseAction;
+  /** プレビューの文字の大きさ (%)。100% は fontBase の px。50〜200 の 10 刻み (spec 01 D29) */
+  previewZoom: number;
 }
 
 export const FONT_LEVEL_LABELS = ['極小', '小', '標準', '大', '特大'] as const;
@@ -53,6 +55,7 @@ const KEYS = {
   languages: 'pugi.languages',
   defaultLanguage: 'pugi.default_language',
   closeAction: 'pugi.close_action',
+  previewZoom: 'pugi.preview_zoom',
 } as const;
 
 export const DEFAULT_PREFS: Prefs = {
@@ -67,6 +70,7 @@ export const DEFAULT_PREFS: Prefs = {
   languages: LANGUAGES.map((l) => l.value),
   defaultLanguage: 'markdown',
   closeAction: 'tray',
+  previewZoom: 100,
 };
 export const MIN_SPLIT = 0.2;
 export const MAX_SPLIT = 0.8;
@@ -112,6 +116,20 @@ function nearestLevel(px: number, levels: number[]): number {
   return best;
 }
 
+export const MIN_PREVIEW_ZOOM = 50;
+export const MAX_PREVIEW_ZOOM = 200;
+
+/** プレビューの大きさを 50〜200% の 10 刻みに寄せる。読めなければ 100 (spec 01 D29) */
+export function clampPreviewZoom(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_PREFS.previewZoom;
+  return Math.min(MAX_PREVIEW_ZOOM, Math.max(MIN_PREVIEW_ZOOM, Math.round(n / 10) * 10));
+}
+
+/** プレビューの −・＋・Ctrl+ホイールの 1 回。10% ずつ、端で止まる */
+export function previewZoomStep(zoom: number, step: 1 | -1): number {
+  return clampPreviewZoom(zoom + step * 10);
+}
+
 /** 仕切りの位置を 0.2〜0.8 に寄せ、小数 2 桁に丸める。読めなければ半分 */
 export function clampSplit(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_PREFS.splitRatio;
@@ -153,6 +171,7 @@ export function normalizePrefs(p: Prefs): Prefs {
     fontLevel: clampLevel(p.fontLevel),
     fontBase: clampFontSize(p.fontBase),
     fontFamily: p.fontFamily.trim(),
+    previewZoom: clampPreviewZoom(p.previewZoom),
     durations,
     languages,
     defaultLanguage,
@@ -172,6 +191,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
   const preview = storage.getItem(KEYS.preview);
   const split = storage.getItem(KEYS.splitRatio);
   const close = storage.getItem(KEYS.closeAction);
+  const zoom = storage.getItem(KEYS.previewZoom);
   const fontBase = parseBase(storage.getItem(KEYS.fontBase), storage.getItem(KEYS.fontLevels));
   const fontLevel =
     level !== null
@@ -192,6 +212,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
     languages,
     defaultLanguage: (storage.getItem(KEYS.defaultLanguage) as Language | null) ?? DEFAULT_PREFS.defaultLanguage,
     closeAction: close === 'quit' ? 'quit' : 'tray',
+    previewZoom: zoom === null ? DEFAULT_PREFS.previewZoom : clampPreviewZoom(Number.parseInt(zoom, 10)),
   });
 }
 
@@ -209,4 +230,5 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.languages, p.languages.join(','));
   storage.setItem(KEYS.defaultLanguage, p.defaultLanguage);
   storage.setItem(KEYS.closeAction, p.closeAction);
+  storage.setItem(KEYS.previewZoom, String(p.previewZoom));
 }

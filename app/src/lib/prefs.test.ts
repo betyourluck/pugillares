@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampSplit, fontPx, levelPxs, loadPrefs, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
+import { DEFAULT_PREFS, clampPreviewZoom, clampSplit, fontPx, levelPxs, loadPrefs, previewZoomStep, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -43,6 +43,7 @@ describe('prefs', () => {
       languages: ['python' as const, 'sql' as const],
       defaultLanguage: 'sql' as const,
       closeAction: 'quit' as const,
+      previewZoom: 130,
     };
     savePrefs(p, s);
     expect(loadPrefs(s)).toEqual(p);
@@ -69,6 +70,21 @@ describe('prefs', () => {
     expect(loadPrefs(s).fontBase).toBe(48);
     s.setItem('pugi.font_base', '2');
     expect(loadPrefs(s).fontBase).toBe(8);
+  });
+  it('プレビューの大きさは 50〜200% の 10 刻み。読めなければ 100 (spec 01 D29)', () => {
+    expect(DEFAULT_PREFS.previewZoom).toBe(100);
+    expect(clampPreviewZoom(250)).toBe(200);
+    expect(clampPreviewZoom(30)).toBe(50);
+    expect(clampPreviewZoom(114)).toBe(110);
+    expect(clampPreviewZoom(Number.NaN)).toBe(100);
+    expect(previewZoomStep(100, 1)).toBe(110);
+    expect(previewZoomStep(50, -1)).toBe(50);
+    expect(previewZoomStep(200, 1)).toBe(200);
+    const s = memoryStorage();
+    s.setItem('pugi.preview_zoom', 'abc');
+    expect(loadPrefs(s).previewZoom).toBe(100);
+    s.setItem('pugi.preview_zoom', '999');
+    expect(loadPrefs(s).previewZoom).toBe(200);
   });
   it('5 段の px は標準 × 0.75・0.875・1・1.25・1.5 を四捨五入し、8〜48 に寄せる (spec 01 D28)', () => {
     expect(levelPxs(14)).toEqual([11, 12, 14, 18, 21]);
@@ -124,6 +140,7 @@ describe('prefs', () => {
       splitRatio: 0.3,
       fontLevel: 0,
       fontBase: 20,
+      previewZoom: 150,
       fontFamily: 'Meiryo',
       durations: [3_600_000],
       languages: ['sql' as const],

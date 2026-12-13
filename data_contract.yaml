@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 19
+  version: 20
   updated: 2026-12-13
   changes:
+    - "v20 (2026-12-13, spec 01 D29): UiPrefs に pugi.preview_zoom (プレビューの大きさの %) を足した"
     - "v19 (2026-12-13, spec 01 D28): 文字サイズを「標準の px (pugi.font_base) × 5 段の比率」にした。pugi.font_level は 0〜4 (極小・小・標準・大・特大)、pugi.font_levels は廃止 (3 つ目を標準として 1 度だけ読む)"
     - "v18 (2026-12-13, spec 01 D5 の内訳): v17 を戻した。async にしても Mac のランナーで縮まず (推定が外れた)、list_notes・window_ready は同期のコマンドのまま"
     - "v17 (2026-12-13, spec 01 D5 の内訳): list_notes・window_ready を async のコマンドにした (メインスレッドで順番を待たない)。形は変えない"
@@ -239,6 +240,7 @@ UiPrefs:
     pugi.font_level: "0〜4 の整数の文字列 — 極小・小・標準・大・特大 (spec 01 D28。v12〜v18 の 0〜3 は同じ番号のまま読める)。既定 2 (標準)"
     pugi.font_base: "標準の文字サイズ。8〜48 の整数の文字列。既定 14。各段の px は round(font_base × 比率) を 8〜48 に寄せたもの。比率は 0.75・0.875・1・1.25・1.5 で固定 (spec 01 D28)"
     pugi.font_levels: "（v19 で廃止）4 つの整数をカンマで — 各段の px。pugi.font_base が無いときだけ 3 つ目 (中) を標準として読む。書くときに消す"
+    pugi.preview_zoom: "プレビューの文字の大きさ。50〜200 の 10 の倍数の整数の文字列 (%)。100% は pugi.font_base の px。既定 100。範囲の外・読めない値は寄せる (spec 01 D29)"
     pugi.font_family: "書体の名前 (CSS の font-family にそのまま入れる)。空なら既定の並び"
     pugi.durations: "保持期間の一覧に出す ms をカンマで。RetentionPolicy.choices_ms のうち 1 つ以上。既定は全部"
     pugi.languages: "言語の一覧に出す Language をカンマで。1 つ以上。既定は全部"

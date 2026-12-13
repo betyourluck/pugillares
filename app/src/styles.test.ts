@@ -33,6 +33,13 @@ describe('styles.css', () => {
     expect(zIndex('.modal-backdrop')).toBeLessThan(zIndex('.tab-menu'));
   });
 
+  it('プレビューの帯は、消えている間はマウスを通し、浮かぶと押せる (spec 01 D29)', () => {
+    expect(rule('.preview-zoom')).toMatch(/opacity:\s*0/);
+    expect(rule('.preview-zoom')).toMatch(/pointer-events:\s*none/);
+    expect(rule('.preview-zoom.shown')).toMatch(/opacity:\s*1/);
+    expect(rule('.preview-zoom.shown')).toMatch(/pointer-events:\s*auto/);
+  });
+
   it('エディタの所には重なりの層を足さない (isolation は起動を平均 +50 ms 遅くした — failures #13)', () => {
     expect(rule('.workspace')).not.toMatch(/isolation/);
   });

@@ -528,6 +528,74 @@ body.resizing {
   font-size: 14px;
 }
 
+/* Markdown のプレビュー: 送るのは本文だけ。大きさの帯は右上の角に止まる (spec 01 D29) */
+.preview.md-preview {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  padding: 0;
+}
+
+.md-preview > .markdown-body {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 28px;
+}
+
+.preview-zoom {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+}
+
+.preview-zoom:focus-within,
+.preview-zoom.shown {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.preview-zoom button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.preview-zoom button:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.preview-zoom-value {
+  min-width: 40px;
+  text-align: center;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
 .markdown-body h1,
 .markdown-body h2 {
   border-bottom: 1px solid var(--border-color);
