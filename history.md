@@ -210,3 +210,4 @@
 - 2026-12-13 利用者「README.md と github action を作成しますか」。裁定: Actions は Windows の確認 + 配布、ライセンスは MIT、README は今は日本語だけ（いずれ多言語）、winget は英語の UI ができるまで登録しない。spec 01 D31。README・LICENSE・`ci.yml`・`release.yml`（下書きの Release まで、署名なし）・`app/src-tauri/release/*.json`。
 - 2026-12-14 利用者が spec 01 D25 を Windows の実機で確かめた（トレイ常駐・✕ でトレイにしまう・サインイン時の自動起動）。CLAUDE.md の「残り」から外した。
 - 2026-12-14 利用者「v0.1.0 の余計な app.tar.gz は消して、release.yml で上げないように直して」。tauri-action に外す設定は無く（mac の `.app` があれば必ず tar.gz にして上げる — ソースで確かめた）、mac のジョブの最後に Release から `.app.tar.gz` を消す手順を足した（spec 01 D31 の追記）。同じ絞り込みを v0.1.0 に当てて当たるのが 1 つだけなのを見てから消した。v0.1.0 は exe と dmg だけ。workflow の手順は次の版で初めて動く。
+- 2026-12-14 利用者が GitHub で README の見出しを「Outcasts Pugillares」にした（84f4e91）。台帳の名前との食い違いを尋ねると「README の見出しだけ」。spec 01 D18 に追記し、アプリの名前は pugillares のまま。
