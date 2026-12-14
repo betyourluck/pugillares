@@ -158,6 +158,12 @@ fn has_japanese(s: &str) -> bool {
     s.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
 }
 
+/// 台帳の参照 (spec 05 D7・data_contract v23) が AI に見える文に漏れていないか。doc comment は schemars で引数の説明になる
+fn has_ledger_ref(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.contains("spec 0") || lower.contains("data_contract") || lower.contains("failures #")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
     let h = harness();
@@ -192,7 +198,9 @@ async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
     for t in &tools {
         let text = format!("{} {}", t.description.as_deref().unwrap_or(""), serde_json::to_string(&t.input_schema).unwrap());
         assert!(!has_japanese(&text), "道具の説明と引数の説明は英語 (spec 06 D5): {text}");
+        assert!(!has_ledger_ref(&text), "台帳の番号は外の AI に意味がない (spec 06 D5): {text}");
     }
+    assert!(!has_ledger_ref(super::tools::INSTRUCTIONS), "instructions にも台帳の番号を載せない");
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
     assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");

@@ -24,7 +24,7 @@ use crate::notes::Notes;
 use crate::store::{self, system_now_ms};
 
 /// AI への使い方 (serverInfo の instructions)。AI に渡る文は英語 (spec 06 D5)
-const INSTRUCTIONS: &str = "pugillares (a scratch editor whose notes vanish when their time is up): read notes and create new ones. \
+pub(crate) const INSTRUCTIONS: &str ="pugillares (a scratch editor whose notes vanish when their time is up): read notes and create new ones. \
 Each note is one tab and disappears once its keep time (1h / 6h / 12h / 24h / 3d / 7d) has passed since \
 it was created. list_notes lists the tabs; read_note reads a note's content. Text the user typed in the \
 last 300 ms may not have arrived yet. create_note adds a new tab at the end; whether the app switches to \
@@ -588,7 +588,7 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "Ask the user to run a Python or Lean note (spec 05 D7). A confirmation dialog showing the whole content \
+        description = "Ask the user to run a Python or Lean note. A confirmation dialog showing the whole content \
                        appears in the user's app, and the content shown there runs only if the user presses Run. The output also \
                        appears on the right side of the user's app. Returns request_id and status: pending (waiting for \
                        approval) / running / done (stdout, stderr, exit_code, duration_ms, killed, truncated, error) / denied \

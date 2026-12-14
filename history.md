@@ -225,3 +225,4 @@
 - 2026-12-14 利用者が実機で検索の窓が日本語になったのを確かめた（spec 06 D8）。利用者が v0.2.0 のタグを 329d4fc に付けて push した（配布の workflow が流れる）。アプリの版の番号（package.json・tauri.conf.json・Cargo.toml）は 0.1.0 のまま。
 - 2026-12-14 v0.2.0 のタグで流れた配布の workflow を取り消した（利用者「3 つとも進めて」）。版の番号が 0.1.0 のままで、workflow は tauri.conf.json の版からタグを決めるので、公開済みの v0.1.0 の Release に上書きするところだった（取り消した時点で v0.1.0 のファイルは 12-13 のまま）。package.json・package-lock.json・tauri.conf.json・Cargo.toml・Cargo.lock を 0.2.0 にし、タグ v0.2.0 をそのコミットに付け直した。
 - 2026-12-14 利用者が実機でトレイのメニューとエラー文が英語になるのを確かめた（spec 06 P2 Done）。残りは P3（利用者の AI から道具の説明が英語に見えること）。
+- 2026-12-15 新しいセッションの Neo から pugillares の instructions と道具 11 本の説明が英語で見えた（spec 06 P3 Done）。台帳の番号が 2 か所漏れていた（run_note の「(spec 05 D7)」、Language::Lean の `///` が create_note の引数の説明に）。利用者「P3 を Done にして、spec 番号も外して」。道具の一覧のテストに台帳の参照が無いことを足して赤を見てから外した。Rust 86 本・clippy 0。

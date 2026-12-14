@@ -49,7 +49,7 @@ pub enum Language {
     Json,
     Sql,
     Plaintext,
-    /// spec 05 D1 (data_contract v23)
+    // spec 05 D1 (data_contract v23)。`///` にすると schemars が MCP の引数の説明に載せる
     Lean,
 }
 
