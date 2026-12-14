@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::error::{CommandError, ErrorCode};
+use crate::i18n::{UiLanguage, tr};
 
 /// OS の自動起動に登録する起動に付ける引数。これで起動したときは窓を出さない
 pub const AUTOSTART_ARG: &str = "--autostart";
@@ -68,12 +69,40 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "開く", true, None::<&str>)?;
-    let new_note = MenuItem::with_id(app, "new_note", "新しいメモ", true, None::<&str>)?;
+/// トレイのメニューの文言 (開く・新しいメモ・終了)。表示の言語で (spec 06 D4)
+fn menu_labels(lang: UiLanguage) -> [&'static str; 3] {
+    match lang {
+        UiLanguage::Ja => ["開く", "新しいメモ", "終了"],
+        UiLanguage::En => ["Open", "New note", "Quit"],
+    }
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let [open, new_note, quit] = menu_labels(crate::i18n::current());
+    let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
+    let new_note = MenuItem::with_id(app, "new_note", new_note, true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &new_note, &sep, &quit])?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &new_note, &sep, &quit])
+}
+
+/// 表示の言語が変わったら、トレイのメニューを今の言語で作り直す。まだトレイが無ければ何もしない (作るときに今の言語で作る)
+pub fn relabel(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = h.tray_by_id("main") {
+            match tray_menu(&h) {
+                Ok(menu) => {
+                    let _ = tray.set_menu(Some(menu));
+                }
+                Err(e) => eprintln!("pugillares: トレイのメニューを作り直せません: {e}"),
+            }
+        }
+    });
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("pugillares")
         .menu(&menu)
@@ -139,20 +168,32 @@ pub fn quit_app(app: AppHandle) {
 
 #[tauri::command]
 pub fn autostart_status(app: AppHandle) -> Result<bool, CommandError> {
-    app.autolaunch().is_enabled().map_err(|e| CommandError::new(ErrorCode::Io, format!("自動起動の状態を読めません: {e}")))
+    app.autolaunch().is_enabled().map_err(|e| CommandError::new(ErrorCode::Io, tr(format!("自動起動の状態を読めません: {e}"), format!("couldn't read the autostart setting: {e}"))))
 }
 
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, CommandError> {
     let al = app.autolaunch();
     let r = if enabled { al.enable() } else { al.disable() };
-    r.map_err(|e| CommandError::new(ErrorCode::Io, format!("自動起動を{}: {e}", if enabled { "登録できません" } else { "外せません" })))?;
-    al.is_enabled().map_err(|e| CommandError::new(ErrorCode::Io, format!("自動起動の状態を読めません: {e}")))
+    r.map_err(|e| CommandError::new(
+            ErrorCode::Io,
+            tr(
+                format!("自動起動を{}: {e}", if enabled { "登録できません" } else { "外せません" }),
+                format!("couldn't {} autostart: {e}", if enabled { "register" } else { "remove" }),
+            ),
+        ))?;
+    al.is_enabled().map_err(|e| CommandError::new(ErrorCode::Io, tr(format!("自動起動の状態を読めません: {e}"), format!("couldn't read the autostart setting: {e}"))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn トレイのメニューは表示の言語で() {
+        assert_eq!(menu_labels(UiLanguage::Ja), ["開く", "新しいメモ", "終了"]);
+        assert_eq!(menu_labels(UiLanguage::En), ["Open", "New note", "Quit"]);
+    }
 
     #[test]
     fn autostart_launch_is_detected_from_the_argument() {

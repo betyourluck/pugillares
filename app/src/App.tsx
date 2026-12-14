@@ -1,10 +1,11 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Archive, Copy, List, Play, Ruler, Square } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { moveItem, renumber } from './lib/order';
-import { FONT_LEVEL_LABELS, clampLevel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs } from './lib/prefs';
+import { FONT_LEVEL_COUNT, clampLevel, fontLevelLabel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs } from './lib/prefs';
+import { noteTitle, resolveLanguage, setLanguage as applyUiLanguage, t, useLanguage } from './i18n';
 import {
   DEFAULT_DURATION_MS,
   DURATIONS,
@@ -54,9 +55,9 @@ function newDuration(current: number | undefined, shown: readonly number[]): num
 
 /** 状態欄の「● MCP」の説明 (設定画面の部品は lazy なので、ここに持つ) */
 function mcpTitle(s: McpStatus): string {
-  if (s.state === 'listening') return `MCP: 待ち受け中 (127.0.0.1:${s.port})。押すと設定`;
-  if (s.state === 'off') return 'MCP: 止めています。押すと設定';
-  return `MCP: 待ち受けられません — ${s.message}。押すと設定`;
+  if (s.state === 'listening') return t('app.mcpListening', { port: s.port });
+  if (s.state === 'off') return t('app.mcpOff');
+  return t('app.mcpFailed', { message: s.message });
 }
 
 export function App({ initialPrefs }: { initialPrefs: Prefs }) {
@@ -66,6 +67,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(initialPrefs);
+  // 表示の言語 (spec 06 D2)。ここで読むので、変わると画面の全部が描き直る
+  useLanguage();
+  useLayoutEffect(() => {
+    const lang = resolveLanguage(prefs.uiLang);
+    applyUiLanguage(lang);
+    // Rust へも (window_ready より先に届く — 描画の後の effect より前に走るので)。待たない
+    void api.setUiLanguage(lang).catch(() => {});
+  }, [prefs.uiLang]);
   const [stats, setStats] = useState<Stats>({ line: 1, col: 1, lines: 1, chars: 0 });
   /** 状態欄の知らせ。error は赤い字 (spec 01 D17) */
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -230,7 +239,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         removeLocal(closed.map((n) => n.id));
       }
       if (failed) fail(errorText(failed.reason));
-      else if (closed.length > 1) say(`${closed.length} 枚閉じました（Ctrl+Shift+T で戻す）`);
+      else if (closed.length > 1) say(t('app.closedMany', { count: closed.length }));
     },
     [fail, removeLocal, say, setClosed],
   );
@@ -258,7 +267,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       try {
         await restoreArchive(closed.name, closed.durationMs);
       } catch (e) {
-        fail(`戻せません: ${errorText(e)}`);
+        fail(t('app.restoreFailed', { reason: errorText(e) }));
       }
       return;
     }
@@ -284,7 +293,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
     if (error) fail(error);
     else if (expired > 0)
-      fail(closed.notes.length === 1 ? '保持期間を過ぎていたので戻せません' : `${expired} 枚は保持期間を過ぎていたので戻せません`);
+      fail(closed.notes.length === 1 ? t('app.restoreExpiredOne') : t('app.restoreExpiredMany', { count: expired }));
   }, [fail, restoreArchive, setClosed, switchTo]);
 
   const moveTab = useCallback(
@@ -328,7 +337,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       replaceNote(await run());
       say(done);
     } catch (e) {
-      fail(`送れません: ${errorText(e)}`);
+      fail(t('app.sendFailed', { reason: errorText(e) }));
     }
   };
 
@@ -342,9 +351,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       const r = await api.archiveNote(id);
       setClosed({ kind: 'archive', name: r.name, durationMs: meta.duration_ms });
       removeLocal([id]);
-      say(`アーカイブしました: ${r.name}（Ctrl+Shift+T で戻す）`);
+      say(t('app.archived', { name: r.name }));
     } catch (e) {
-      fail(`アーカイブできません: ${errorText(e)}`);
+      fail(t('app.archiveFailed', { reason: errorText(e) }));
     }
   }, [fail, removeLocal, say, setClosed]);
 
@@ -360,9 +369,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     if (text === undefined) return;
     try {
       await navigator.clipboard.writeText(text);
-      say('全文をコピーしました');
+      say(t('app.copiedAll'));
     } catch (e) {
-      fail(`コピーできません: ${errorText(e)}`);
+      fail(t('app.copyFailed', { reason: errorText(e) }));
     }
   };
 
@@ -391,7 +400,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           setNotes((ns) => ns.map((n) => (n.id === id && n.title !== saved.title ? { ...n, title: saved.title } : n))),
         onSaveError: (_id, e) => {
           // 期限切れはまもなく notes_expired で消えるので黙る。それ以外は見せる
-          if (!(isCommandError(e) && e.code === 'expired')) fail(`保存できません: ${errorText(e)}`);
+          if (!(isCommandError(e) && e.code === 'expired')) fail(t('app.saveFailed', { reason: errorText(e) }));
         },
         onStats: setStats,
         onZoom: (step) =>
@@ -483,7 +492,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         } else {
           setFresh((f) => new Set(f).add(note.id));
         }
-        say(note.form ? `AI が入力を求めています: ${note.form.title}` : `AI がメモを作りました: ${note.title}`);
+        say(note.form ? t('app.aiAskedForm', { title: note.form.title }) : t('app.aiCreatedNote', { title: noteTitle(note.title) }));
       })
       .then(keep)
       .catch(() => {});
@@ -493,14 +502,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         const target = notesRef.current.find((n) => n.id === r.id);
         const host = hostRef.current;
         const answer: ReplaceAnswer = !target
-          ? { error: { code: 'not_found', message: `メモが見つかりません (${r.id})` } }
+          ? { error: { code: 'not_found', message: `note not found (${r.id})` } }
           : !host
-            ? { error: { code: 'unavailable', message: 'エディタがまだ用意できていません' } }
+            ? { error: { code: 'unavailable', message: 'the editor is not ready yet' } }
             : host.replaceIn(target, r.pattern, r.replacement, r.flags);
         api.answerReplace(r.request_id, answer).catch(() => {});
         if (target && 'replaced' in answer && answer.replaced > 0) {
           if (host?.active !== target.id) setFresh((f) => new Set(f).add(target.id));
-          say(`AI が置き換えました: ${target.title} (${answer.replaced} 件)`);
+          say(t('app.aiReplaced', { title: noteTitle(target.title), count: answer.replaced }));
         }
       })
       .then(keep)
@@ -702,7 +711,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       if (run) {
         void startRun(a.note, a.content, a.ask.request_id);
         if (activeRef.current !== a.note.id) setFresh((f) => new Set(f).add(a.note.id));
-        say(`AI の頼みで実行しています: ${a.note.title}`);
+        say(t('app.aiRunning', { title: noteTitle(a.note.title) }));
       } else {
         void api.denyRunRequest(a.ask.request_id, false).catch(() => {});
       }
@@ -728,7 +737,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const paneOpen = prefs.preview === 'split' || !!active?.form || !!activeRun;
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
   /** スライダーの塗りの長さ (0〜100%) */
-  const fontPct = (prefs.fontLevel / (FONT_LEVEL_LABELS.length - 1)) * 100;
+  const fontPct = (prefs.fontLevel / (FONT_LEVEL_COUNT - 1)) * 100;
   const durationChoices = visibleChoices(
     DURATIONS,
     DURATIONS.filter((d) => prefs.durations.includes(d.ms)),
@@ -781,8 +790,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       />
       {!showSettings && (
         <div className="toolbar">
-          <label className="field" title="保持期間 (作成時刻から数える)">
-            <span>保持</span>
+          <label className="field" title={t('toolbar.durationTitle')}>
+            <span>{t('toolbar.duration')}</span>
             <select value={active?.duration_ms ?? DEFAULT_DURATION_MS} onChange={(e) => void setDuration(Number(e.target.value))}>
               {durationChoices.map((d) => (
                 <option key={d.ms} value={d.ms}>
@@ -792,8 +801,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             </select>
           </label>
           {active && <Countdown expiresAt={expiresAt(active)} />}
-          <label className="field" title="言語の色分け">
-            <span>言語</span>
+          <label className="field" title={t('toolbar.languageTitle')}>
+            <span>{t('toolbar.language')}</span>
             <select
               value={active?.language ?? 'markdown'}
               disabled={!!active?.form}
@@ -806,62 +815,62 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               ))}
             </select>
           </label>
-          <label className="field" title="文字サイズ (Ctrl+ホイールでも変わる)">
-            <span>文字</span>
+          <label className="field" title={t('toolbar.fontTitle')}>
+            <span>{t('toolbar.font')}</span>
             <input
               type="range"
               className="font-slider"
-              aria-label="文字サイズ"
+              aria-label={t('toolbar.fontSize')}
               min={0}
-              max={FONT_LEVEL_LABELS.length - 1}
+              max={FONT_LEVEL_COUNT - 1}
               step={1}
               value={prefs.fontLevel}
-              aria-valuetext={`${FONT_LEVEL_LABELS[prefs.fontLevel]} ${px}px`}
+              aria-valuetext={`${fontLevelLabel(prefs.fontLevel)} ${px}px`}
               style={{ '--pct': `${fontPct}%` } as CSSProperties}
               onChange={(e) => setPrefs((p) => ({ ...p, fontLevel: clampLevel(Number(e.target.value)) }))}
             />
             <span className="font-value">
-              {FONT_LEVEL_LABELS[prefs.fontLevel]} {px}px
+              {fontLevelLabel(prefs.fontLevel)} {px}px
             </span>
           </label>
           <span className="spacer" />
           {runnable &&
             (running?.noteId === active.id ? (
-              <button className="btn run-btn running" onClick={stopRun} title="実行を止める">
+              <button className="btn run-btn running" onClick={stopRun} title={t('toolbar.stopTitle')}>
                 <Square size={13} aria-hidden="true" />
-                <span className="label">止める</span>
+                <span className="label">{t('toolbar.stop')}</span>
               </button>
             ) : (
               <button
                 className="btn run-btn"
                 onClick={() => void runActive()}
                 disabled={!!running}
-                title={running ? 'ほかのタブで実行中' : '表示しているコードを実行する'}
+                title={running ? t('toolbar.runBusy') : t('toolbar.runTitle')}
               >
                 <Play size={13} aria-hidden="true" />
-                <span className="label">実行</span>
+                <span className="label">{t('toolbar.run')}</span>
               </button>
             ))}
-          <button className="btn" onClick={() => void archiveNote(activeRef.current)} title="タブをファイルにしまう (Ctrl+S)">
+          <button className="btn" onClick={() => void archiveNote(activeRef.current)} title={t('toolbar.archiveTitle')}>
             <Archive size={14} aria-hidden="true" />
-            <span className="label">アーカイブ</span>
+            <span className="label">{t('toolbar.archive')}</span>
           </button>
-          <button className="btn" onClick={() => setShowArchives(true)} title="アーカイブから戻す (Ctrl+O)">
+          <button className="btn" onClick={() => setShowArchives(true)} title={t('toolbar.archivesTitle')}>
             <List size={14} aria-hidden="true" />
-            <span className="label">アーカイブ一覧</span>
+            <span className="label">{t('toolbar.archives')}</span>
           </button>
-          <button className="btn" onClick={() => void copyAll()} title="全文をコピー">
+          <button className="btn" onClick={() => void copyAll()} title={t('toolbar.copyAllTitle')}>
             <Copy size={14} aria-hidden="true" />
-            <span className="label">コピー</span>
+            <span className="label">{t('toolbar.copyAll')}</span>
           </button>
           <button
             className={`btn ${prefs.ruler ? 'active' : ''}`}
             onClick={() => setPrefs((p) => ({ ...p, ruler: !p.ruler }))}
-            title="桁のルーラー"
+            title={t('toolbar.rulerTitle')}
             aria-pressed={prefs.ruler}
           >
             <Ruler size={14} aria-hidden="true" />
-            <span className="label">ルーラー</span>
+            <span className="label">{t('toolbar.ruler')}</span>
           </button>
         </div>
       )}
@@ -894,9 +903,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               key={active.id}
               form={active.form}
               onSubmit={(answer) =>
-                answerForm(() => api.submitForm(active.id, answer), '送信しました — AI に答えが渡ります')
+                answerForm(() => api.submitForm(active.id, answer), t('app.formSubmitted'))
               }
-              onCancel={() => answerForm(() => api.cancelForm(active.id), 'やめました — AI には「断った」と伝わります')}
+              onCancel={() => answerForm(() => api.cancelForm(active.id), t('app.formCancelled'))}
             />
           </Suspense>
         ) : activeRun ? (
@@ -931,27 +940,25 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       <footer className="statusbar">
         {/* 項目の間の「·」は CSS で描く (spec 01 D21) */}
         <span className="stats">
-          <span>
-            行 {stats.line}, 桁 {stats.col}
-          </span>
-          <span>{stats.lines}行</span>
-          <span>{stats.chars}文字</span>
+          <span>{t('status.position', { line: stats.line, col: stats.col })}</span>
+          <span>{t('status.lines', { count: stats.lines })}</span>
+          <span>{t('status.chars', { count: stats.chars })}</span>
           {languageLabel && <span>{languageLabel}</span>}
         </span>
         <span className="spacer" />
         {/* キーマクロのキーの案内 (spec 01 D23)。記録中は終了のキーと赤い「記録中」 */}
-        <span className={`macro-hint${macroRecording ? ' recording' : ''}`} role="status" aria-label="キーマクロ">
+        <span className={`macro-hint${macroRecording ? ' recording' : ''}`} role="status" aria-label={t('status.macro')}>
           {macroRecording ? (
             <>
-              <span>マクロ終了</span>
+              <span>{t('status.macroStop')}</span>
               <kbd>Shift+F1</kbd>
-              <span className="macro-rec">記録中</span>
+              <span className="macro-rec">{t('status.macroRecording')}</span>
             </>
           ) : (
             <>
-              <span>マクロ開始</span>
+              <span>{t('status.macroStart')}</span>
               <kbd>Shift+F1</kbd>
-              <span>マクロ実行</span>
+              <span>{t('status.macroPlay')}</span>
               <kbd>Shift+F2</kbd>
             </>
           )}
@@ -982,7 +989,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         <MacroRepeat
           onPlay={(times) => {
             setAskRepeat(false);
-            if (hostRef.current?.playMacro(times)) say(`キー操作を ${times} 回再生しました`);
+            if (hostRef.current?.playMacro(times)) say(t('app.macroPlayed', { count: times }));
           }}
           onCancel={() => {
             setAskRepeat(false);

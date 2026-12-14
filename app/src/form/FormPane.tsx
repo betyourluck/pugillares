@@ -8,6 +8,7 @@ import type { FormState } from '../lib/types';
 import { Check, X } from 'lucide-react';
 import { buttonTemplates } from './buttons';
 import { validator } from './validator';
+import { getLanguage, t } from '../i18n';
 
 interface Props {
   form: FormState;
@@ -15,7 +16,7 @@ interface Props {
   onCancel(): Promise<void>;
 }
 
-/** 部品の決まり文句を日本語に。訳の無いものは英語のまま */
+/** 部品の決まり文句を日本語に (表示の言語が日本語のとき — spec 06)。訳の無いものは英語のまま */
 const JA: Partial<Record<TranslatableString, string>> = {
   [TranslatableString.ArrayItemTitle]: '項目',
   [TranslatableString.EmptyArray]: 'まだありません。下の「＋」で足します。',
@@ -34,14 +35,9 @@ const JA: Partial<Record<TranslatableString, string>> = {
   [TranslatableString.NewStringDefault]: '',
 };
 function translate(s: TranslatableString, params?: string[]): string {
-  return JA[s] ?? englishStringTranslator(s, params);
+  return (getLanguage() === 'ja' ? JA[s] : undefined) ?? englishStringTranslator(s, params);
 }
 
-const STATUS_TEXT: Record<FormState['status'], string> = {
-  pending: '',
-  submitted: '送信済み — この答えを AI に渡しました',
-  cancelled: 'やめました — AI には「断った」と伝わります',
-};
 
 export default function FormPane({ form, onSubmit, onCancel }: Props) {
   const [data, setData] = useState<Record<string, unknown> | undefined>(form.answer ?? undefined);
@@ -60,7 +56,7 @@ export default function FormPane({ form, onSubmit, onCancel }: Props) {
   return (
     <div className="preview form-pane">
       <h2 className="form-heading">{form.title}</h2>
-      {done && <p className={`form-status ${form.status}`}>{STATUS_TEXT[form.status]}</p>}
+      {done && <p className={`form-status ${form.status}`}>{form.status === 'submitted' ? t('form.submitted') : t('app.formCancelled')}</p>}
       <Form
         schema={form.schema as RJSFSchema}
         validator={validator}
@@ -79,11 +75,11 @@ export default function FormPane({ form, onSubmit, onCancel }: Props) {
           <div className="form-actions">
             <button type="submit" className="btn btn-accent btn-labeled" disabled={busy}>
               <Check size={14} aria-hidden="true" />
-              完了
+              {t('form.done')}
             </button>
             <button type="button" className="btn btn-labeled" disabled={busy} onClick={() => void run(onCancel)}>
               <X size={14} aria-hidden="true" />
-              やめる
+              {t('common.cancel')}
             </button>
           </div>
         )}

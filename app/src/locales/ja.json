@@ -1,0 +1,282 @@
+{
+  "app": {
+    "saveFailed": "保存できません: {reason}",
+    "mcpListening": "MCP: 待ち受け中 (127.0.0.1:{port})。押すと設定",
+    "mcpOff": "MCP: 止めています。押すと設定",
+    "mcpFailed": "MCP: 待ち受けられません — {message}。押すと設定",
+    "closedMany": "{count} 枚閉じました（Ctrl+Shift+T で戻す）",
+    "restoreFailed": "戻せません: {reason}",
+    "restoreExpiredOne": "保持期間を過ぎていたので戻せません",
+    "restoreExpiredMany": "{count} 枚は保持期間を過ぎていたので戻せません",
+    "sendFailed": "送れません: {reason}",
+    "archived": "アーカイブしました: {name}（Ctrl+Shift+T で戻す）",
+    "archiveFailed": "アーカイブできません: {reason}",
+    "copiedAll": "全文をコピーしました",
+    "copyFailed": "コピーできません: {reason}",
+    "aiAskedForm": "AI が入力を求めています: {title}",
+    "aiCreatedNote": "AI がメモを作りました: {title}",
+    "aiReplaced": "AI が置き換えました: {title} ({count} 件)",
+    "aiRunning": "AI の頼みで実行しています: {title}",
+    "formSubmitted": "送信しました — AI に答えが渡ります",
+    "formCancelled": "やめました — AI には「断った」と伝わります",
+    "macroPlayed": "キー操作を {count} 回再生しました"
+  },
+  "time": {
+    "expired": "期限切れ",
+    "daysHours": "{d}日 {h}時間"
+  },
+  "duration": {
+    "h1": "1時間",
+    "h6": "6時間",
+    "h12": "12時間",
+    "h24": "24時間",
+    "d3": "3日間",
+    "d7": "7日間"
+  },
+  "countdown": {
+    "title": "作成時刻から数えた残り時間"
+  },
+  "fontLevel": {
+    "xs": "極小",
+    "s": "小",
+    "m": "標準",
+    "l": "大",
+    "xl": "特大"
+  },
+  "toolbar": {
+    "duration": "保持",
+    "durationTitle": "保持期間 (作成時刻から数える)",
+    "language": "言語",
+    "languageTitle": "言語の色分け",
+    "font": "文字",
+    "fontTitle": "文字サイズ (Ctrl+ホイールでも変わる)",
+    "fontSize": "文字サイズ",
+    "stop": "止める",
+    "stopTitle": "実行を止める",
+    "run": "実行",
+    "runTitle": "表示しているコードを実行する",
+    "runBusy": "ほかのタブで実行中",
+    "archive": "アーカイブ",
+    "archiveTitle": "タブをファイルにしまう (Ctrl+S)",
+    "archives": "アーカイブ一覧",
+    "archivesTitle": "アーカイブから戻す (Ctrl+O)",
+    "copyAll": "コピー",
+    "copyAllTitle": "全文をコピー",
+    "ruler": "ルーラー",
+    "rulerTitle": "桁のルーラー"
+  },
+  "status": {
+    "position": "行 {line}, 桁 {col}",
+    "lines": "{count}行",
+    "chars": "{count}文字",
+    "macro": "キーマクロ",
+    "macroStop": "マクロ終了",
+    "macroRecording": "記録中",
+    "macroStart": "マクロ開始",
+    "macroPlay": "マクロ実行"
+  },
+  "note": {
+    "untitled": "無題のメモ"
+  },
+  "settings": {
+    "title": "設定",
+    "back": "エディタに戻る",
+    "backTitle": "エディタに戻る (Esc)",
+    "sections": "設定の項目",
+    "section": {
+      "general": "一般",
+      "display": "表示",
+      "durations": "保持期間",
+      "languages": "メモの言語",
+      "run": "実行",
+      "mcp": "MCP"
+    },
+    "uiLang": "表示の言語",
+    "uiLangAuto": "自動（OS に合わせる）",
+    "closeAction": "窓を閉じたとき",
+    "closeActionLabel": "窓を閉じたとき (✕・Alt+F4)",
+    "closeToTray": "トレイにしまう",
+    "closeQuits": "終了する",
+    "closeHint": "しまっている間も、期限の来たメモは消えます。終えるのはトレイの右クリックの「終了」。",
+    "autostart": "サインインしたら起動する",
+    "autostartHint": "サインインで起動したときは窓を出さず、トレイで待ちます。",
+    "font": "書体",
+    "fontPlaceholder": "既定 (Fira Code ほか)",
+    "fontBase": "標準の文字サイズ (エディタの帯のスライダーは、ここからの比率の 5 段)",
+    "listSep": "・",
+    "fontRange": "{min}〜{max} px。Ctrl+ホイールでも段が変わります。",
+    "durationsHint": "帯の「保持」の欄に出すもの。1 つは残します。",
+    "durationsList": "保持期間の一覧",
+    "languagesHint": "帯の「言語」の欄に出すもの。1 つは残します。",
+    "languagesList": "メモの言語の一覧",
+    "defaultLanguage": "新しいメモの言語",
+    "runHeading": "実行（Python・Lean）",
+    "mcpHeading": "MCP（AI からメモを読み書きする）",
+    "aiSwitchTab": "AI が作ったタブに切り替える",
+    "aiRaiseWindow": "窓も前に出す",
+    "aiSwitchHint": "外すと、AI のタブは末尾に印付きで増えるだけになります（書きながら裏で AI に書かせたいとき）。切り替える間に打っていた文字は、AI のタブに入ります。",
+    "mcpLoading": "状態を読んでいます…",
+    "reset": "既定に戻す",
+    "resetHint": "書体・文字サイズ・一覧・新しいメモの言語・閉じたときを戻します（表示の言語・MCP・サインインで起動はそのまま）。"
+  },
+  "common": {
+    "cancel": "やめる",
+    "loading": "読んでいます…"
+  },
+  "mcp": {
+    "listening": "待ち受け中: 127.0.0.1:{port}",
+    "off": "止めています",
+    "failed": "待ち受けられません: {message}",
+    "copied": "登録コマンドをコピーしました。ターミナルに貼って実行してください",
+    "enable": "待ち受ける",
+    "port": "ポート",
+    "apply": "適用",
+    "portHint": "127.0.0.1 だけで待ち受けます（他の端末からはつながりません）",
+    "copyCommand": "登録コマンドをコピー",
+    "copyHint": "ターミナルで実行してください（Claude Code の設定ファイルには貼らない）。どのフォルダの Claude Code からも使えます。pugillares を終了していると AI からは使えません（トレイにしまっている間は使えます）。",
+    "regenWarn": "作り直すと、今の鍵で登録した Claude Code はつながらなくなります。",
+    "regenDone": "鍵を作り直しました。登録コマンドをコピーして登録し直してください",
+    "regenConfirm": "作り直す",
+    "regen": "鍵を作り直す",
+    "regenHint": "鍵は画面に出しません（登録コマンドに入ります）"
+  },
+  "run": {
+    "pathOf": "{name} の道",
+    "leanProject": "Lean のプロジェクト (Lake)",
+    "leanProjectPlaceholder": "空なら使わない",
+    "checking": "確かめています…",
+    "check": "確かめる",
+    "checkOf": "{name} を確かめる",
+    "pathHintBefore": "道は名前だけ (PATH から探す) か、実行ファイルの場所。Lean のプロジェクトを書くと、そのフォルダで ",
+    "pathHintAfter": " を使います (Mathlib などが使えます)。"
+  },
+  "tabBar": {
+    "formTitle": "{title}（AI のフォーム — {state}）",
+    "formState": {
+      "pending": "入力を待っています",
+      "submitted": "送信済み",
+      "cancelled": "やめました"
+    },
+    "freshTitle": "{title}（AI が作ったメモ）",
+    "fresh": "AI が作ったメモ",
+    "form": "フォーム",
+    "scrollLeft": "左へスクロール",
+    "scrollRight": "右へスクロール",
+    "close": "タブを閉じる",
+    "closeTitle": "閉じる (Ctrl+W)",
+    "new": "新しいメモ",
+    "newTitle": "新しいメモ (Ctrl+T)",
+    "search": "検索",
+    "searchTitle": "検索 (Ctrl+F)",
+    "preview": "プレビュー",
+    "previewTitle": "Markdown のプレビュー",
+    "theme": "テーマ",
+    "toLight": "ライトにする",
+    "toDark": "ダークにする"
+  },
+  "tabMenu": {
+    "label": "タブのメニュー",
+    "close": "閉じる",
+    "closeOthers": "他のタブを閉じる",
+    "closeRight": "右側を閉じる",
+    "closeAll": "すべて閉じる",
+    "archive": "アーカイブにしまう",
+    "reopen": "閉じたタブを開き直す"
+  },
+  "editorMenu": {
+    "label": "エディタのメニュー",
+    "cut": "切り取り",
+    "copy": "コピー",
+    "paste": "貼り付け",
+    "selectAll": "すべて選択",
+    "formatSql": "SQL を整形"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "元に戻す",
+    "close": "閉じる"
+  },
+  "splitter": {
+    "label": "エディタと右のペインの幅",
+    "title": "ドラッグで幅を変える (ダブルクリックで半分ずつ)"
+  },
+  "archive": {
+    "title": "アーカイブ一覧",
+    "count": "{count} 件",
+    "openFolder": "フォルダを開く",
+    "openFolderTitle": "アーカイブのフォルダを開く",
+    "closeTitle": "閉じる (Esc)",
+    "filterPlaceholder": "名前と本文の先頭で絞り込む…",
+    "filter": "絞り込み",
+    "kinds": "種類",
+    "all": "すべて",
+    "empty": "アーカイブはまだありません",
+    "noMatch": "合うものがありません",
+    "list": "アーカイブ",
+    "footSelect": "選択",
+    "footRestore": "戻す（期限付きのタブになり、ファイルは消える）",
+    "footClose": "閉じる"
+  },
+  "runPane": {
+    "stopped": "止めました",
+    "finished": "終わりました",
+    "exitCode": "終了コード {code}",
+    "seconds": "{s} 秒",
+    "truncated": "（1 MB を超えた分は捨てました）",
+    "running": "実行中…",
+    "title": "出力",
+    "close": "出力を閉じる"
+  },
+  "runApproval": {
+    "title": "AI が実行を頼んでいます",
+    "deny": "断る"
+  },
+  "macroRepeat": {
+    "title": "キー操作のリピート再生",
+    "times": "回数",
+    "note": "1〜{max} 回。取り消し 1 回で全部戻る",
+    "play": "再生"
+  },
+  "preview": {
+    "zoom": "プレビューの大きさ",
+    "zoomOut": "プレビューを縮小",
+    "zoomOutTitle": "縮小 (Ctrl+ホイール)",
+    "zoomIn": "プレビューを拡大",
+    "zoomInTitle": "拡大 (Ctrl+ホイール)",
+    "zoomReset": "プレビューの大きさを戻す",
+    "zoomResetTitle": "100% に戻す"
+  },
+  "editor": {
+    "clipboardWriteFailed": "クリップボードに写せません",
+    "pasteFailed": "貼り付けられません — {key} で貼り付けてください",
+    "sqlLoadFailed": "SQL の整形を読めません: {reason}",
+    "sqlFormatFailed": "SQL を整形できません: {reason}"
+  },
+  "macro": {
+    "recorded": "キー操作を記録しました（{count} 手）",
+    "busyRecording": "記録中は再生できません。Shift+F1 で記録を終えてください",
+    "nothing": "キー操作が記録されていません",
+    "noUndo": "記録中は取り消せません"
+  },
+  "form": {
+    "required": "入力してください",
+    "type": "形が合いません",
+    "minLength": "{n} 文字以上で入力してください",
+    "tooShort": "短すぎます",
+    "maxLength": "{n} 文字以内で入力してください",
+    "tooLong": "長すぎます",
+    "minimum": "{n} 以上にしてください",
+    "tooSmall": "小さすぎます",
+    "maximum": "{n} 以下にしてください",
+    "tooLarge": "大きすぎます",
+    "format": "形式が合いません",
+    "enum": "選択肢から選んでください",
+    "minItems": "{n} 個以上にしてください",
+    "tooFew": "少なすぎます",
+    "maxItems": "{n} 個以内にしてください",
+    "tooMany": "多すぎます",
+    "submitted": "送信済み — この答えを AI に渡しました",
+    "done": "完了"
+  }
+}

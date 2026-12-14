@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use crate::error::CommandError;
+use crate::i18n::tr;
 use crate::store::write_atomic;
 
 /// 鍵の字数 (32 バイトの 16 進)
@@ -22,7 +23,7 @@ impl std::fmt::Debug for Token {
 impl Token {
     pub fn generate() -> Result<Token, CommandError> {
         let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| CommandError::new(crate::error::ErrorCode::Io, format!("乱数を得られません: {e}")))?;
+        getrandom::fill(&mut bytes).map_err(|e| CommandError::new(crate::error::ErrorCode::Io, tr(format!("乱数を得られません: {e}"), format!("couldn't get random bytes: {e}"))))?;
         Ok(Token(bytes.iter().map(|b| format!("{b:02x}")).collect()))
     }
 
@@ -46,9 +47,9 @@ impl Token {
     pub fn reset(path: &Path) -> Result<Token, CommandError> {
         let t = Token::generate()?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| CommandError::io("MCP の鍵のフォルダを作れません", &e))?;
+            std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("MCP の鍵のフォルダを作れません", "couldn't create the MCP key folder"), &e))?;
         }
-        write_atomic(path, t.0.as_bytes()).map_err(|e| CommandError::io("MCP の鍵を書けません", &e))?;
+        write_atomic(path, t.0.as_bytes()).map_err(|e| CommandError::io(tr("MCP の鍵を書けません", "couldn't write the MCP key"), &e))?;
         Ok(t)
     }
 

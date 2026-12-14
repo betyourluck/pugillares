@@ -1,6 +1,7 @@
 // キー操作のリピート再生 (spec 01 D23): 回数を聞く窓。秀丸のリピート再生のうち回数指定だけ
 import { useEffect, useRef, useState } from 'react';
 import { MAX_REPEAT } from '../editor/macro';
+import { t } from '../i18n';
 
 interface Props {
   onPlay(times: number): void;
@@ -33,9 +34,9 @@ export function MacroRepeat({ onPlay, onCancel }: Props) {
           }
         }}
       >
-        <h2 id="macro-repeat-title">キー操作のリピート再生</h2>
+        <h2 id="macro-repeat-title">{t('macroRepeat.title')}</h2>
         <label className="macro-repeat-field">
-          <span>回数</span>
+          <span>{t('macroRepeat.times')}</span>
           <input
             ref={inputRef}
             type="number"
@@ -43,16 +44,16 @@ export function MacroRepeat({ onPlay, onCancel }: Props) {
             max={MAX_REPEAT}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            aria-label="回数"
+            aria-label={t('macroRepeat.times')}
           />
-          <span className="macro-repeat-note">1〜{MAX_REPEAT} 回。取り消し 1 回で全部戻る</span>
+          <span className="macro-repeat-note">{t('macroRepeat.note', { max: MAX_REPEAT })}</span>
         </label>
         <div className="modal-actions">
           <button className="btn" onClick={onCancel}>
-            やめる
+            {t('common.cancel')}
           </button>
           <button className="btn btn-primary" onClick={submit} disabled={!valid}>
-            再生
+            {t('macroRepeat.play')}
           </button>
         </div>
       </div>

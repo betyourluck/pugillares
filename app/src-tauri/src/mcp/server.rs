@@ -25,6 +25,7 @@ use tower_service::Service as _;
 use super::tools::PugiTools;
 use super::token::Token;
 use super::{ENDPOINT, Screen};
+use crate::i18n::{Text, tr};
 use crate::notes::Notes;
 
 /// 本文の上限。道具の本文 (1 MB) を JSON の文字に逃がしても収まる大きさ
@@ -50,7 +51,7 @@ impl McpServer {
         extra_hosts: &[String],
         notes: Arc<Notes>,
         screen: Screen,
-    ) -> Result<McpServer, String> {
+    ) -> Result<McpServer, Text> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| bind_error(port, &e))?;
         let port = listener.local_addr().map_err(|e| bind_error(port, &e))?.port();
         let cancel = CancellationToken::new();
@@ -91,12 +92,17 @@ impl Drop for McpServer {
 }
 
 /// 開けないときの文 (data_contract McpServer.port)。別のポートを自分で選ばない
-fn bind_error(port: u16, e: &std::io::Error) -> String {
+fn bind_error(port: u16, e: &std::io::Error) -> Text {
     match e.kind() {
-        std::io::ErrorKind::AddrInUse => format!("ポート {port} は使われています。ポートを変えてください"),
+        std::io::ErrorKind::AddrInUse => {
+            tr(format!("ポート {port} は使われています。ポートを変えてください"), format!("port {port} is in use. Choose another port"))
+        }
         // Windows が予約している範囲 (netsh の除外範囲) は WSAEACCES
-        std::io::ErrorKind::PermissionDenied => format!("ポート {port} は Windows が予約していて使えません。ポートを変えてください"),
-        _ => format!("127.0.0.1:{port} で待ち受けられません: {e}"),
+        std::io::ErrorKind::PermissionDenied => tr(
+            format!("ポート {port} は Windows が予約していて使えません。ポートを変えてください"),
+            format!("port {port} is reserved by Windows. Choose another port"),
+        ),
+        _ => tr(format!("127.0.0.1:{port} で待ち受けられません: {e}"), format!("can't listen on 127.0.0.1:{port}: {e}")),
     }
 }
 

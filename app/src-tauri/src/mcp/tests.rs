@@ -150,6 +150,12 @@ async fn guard_checks_path_token_host_origin_and_size_before_tools() {
     assert_eq!(r.status(), 200, "鍵があり Host が 127.0.0.1 で Origin が無ければ通る");
     let body = r.text().await.unwrap();
     assert!(body.contains(r#""name":"pugillares""#) && body.contains("instructions"), "{body}");
+    assert!(!has_japanese(&body), "サーバの案内は英語 (spec 06 D5): {body}");
+}
+
+/// 日本語の字 (かな・漢字) が入っているか
+fn has_japanese(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -183,6 +189,10 @@ async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
     }
     let run = tools.iter().find(|t| t.name == "run_note").unwrap().annotations.clone().unwrap();
     assert_eq!((run.destructive_hint, run.open_world_hint), (Some(false), Some(true)), "外のプロセスを起こす (spec 05 D10)");
+    for t in &tools {
+        let text = format!("{} {}", t.description.as_deref().unwrap_or(""), serde_json::to_string(&t.input_schema).unwrap());
+        assert!(!has_japanese(&text), "道具の説明と引数の説明は英語 (spec 06 D5): {text}");
+    }
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
     assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");
@@ -224,6 +234,11 @@ async fn create_note_adds_a_tab_and_leaves_the_users_notes_alone() {
     assert_eq!(h.added.lock().unwrap().len(), 1, "断ったときは知らせない");
     let e = err(&call(&c, "read_note", json!({ "id": "00000000-0000-4000-8000-000000000000" })).await);
     assert!(e.starts_with("not_found: ") && e.contains("list_notes"), "{e}");
+    assert_eq!(
+        e,
+        "not_found: note not found (00000000-0000-4000-8000-000000000000) (check the current list with list_notes / list_archives)",
+        "AI に返す文は表示の言語に関係なく英語 (spec 06 D5)"
+    );
 }
 
 fn put(dir: &Path, name: &str, body: &str) {

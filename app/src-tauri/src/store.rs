@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::archive::{self, ArchiveResult};
 use crate::error::CommandError;
+use crate::i18n::tr;
 use crate::note::{self, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note};
 
 const BROKEN_SUFFIX: &str = ".json.broken";
@@ -32,10 +33,10 @@ impl NoteStore {
     /// フォルダを (無ければ作って) 読む。期限切れはここでは消さない — 呼ぶ側が続けて `sweep` する。
     pub fn open(dir: impl Into<PathBuf>) -> Result<(Self, OpenReport), CommandError> {
         let dir = dir.into();
-        std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("メモのフォルダを作れません", &e))?;
+        std::fs::create_dir_all(&dir).map_err(|e| CommandError::io(tr("メモのフォルダを作れません", "couldn't create the notes folder"), &e))?;
         let mut notes = HashMap::new();
         let mut report = OpenReport::default();
-        let entries = std::fs::read_dir(&dir).map_err(|e| CommandError::io("メモのフォルダを読めません", &e))?;
+        let entries = std::fs::read_dir(&dir).map_err(|e| CommandError::io(tr("メモのフォルダを読めません", "couldn't read the notes folder"), &e))?;
         for entry in entries.flatten() {
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
@@ -110,10 +111,13 @@ impl NoteStore {
     /// 本文の入ったメモを末尾に足す (spec 03 D1 — MCP の create_note)。本文が空白だけ・大きすぎるなら断る
     pub fn create_with_content(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String) -> Result<Note, CommandError> {
         if content.trim().is_empty() {
-            return Err(CommandError::invalid("本文が空のメモは作りません"));
+            return Err(CommandError::invalid(tr("本文が空のメモは作りません", "won't create a note with empty content")));
         }
         if content.len() > note::CONTENT_LIMIT_BYTES {
-            return Err(CommandError::invalid(format!("本文が {} MB を超えています", note::CONTENT_LIMIT_BYTES / 1024 / 1024)));
+            return Err(CommandError::invalid(tr(
+                format!("本文が {} MB を超えています", note::CONTENT_LIMIT_BYTES / 1024 / 1024),
+                format!("the content exceeds {} MB", note::CONTENT_LIMIT_BYTES / 1024 / 1024),
+            )));
         }
         self.append(now_ms, language, duration_ms, content)
     }
@@ -123,14 +127,23 @@ impl NoteStore {
         check_duration(duration_ms)?;
         let title = title.trim();
         if title.is_empty() || title.chars().count() > note::FORM_TITLE_MAX_CHARS {
-            return Err(CommandError::invalid(format!("題は 1〜{} 字にしてください", note::FORM_TITLE_MAX_CHARS)));
+            return Err(CommandError::invalid(tr(
+                format!("題は 1〜{} 字にしてください", note::FORM_TITLE_MAX_CHARS),
+                format!("the title must be 1 to {} characters", note::FORM_TITLE_MAX_CHARS),
+            )));
         }
         if schema.get("type").and_then(|t| t.as_str()) != Some("object") {
-            return Err(CommandError::invalid("schema は一番上が type: \"object\" の JSON Schema にしてください"));
+            return Err(CommandError::invalid(tr(
+                "schema は一番上が type: \"object\" の JSON Schema にしてください",
+                "schema must be a JSON Schema whose top level is type: \"object\"",
+            )));
         }
         let content = serde_json::to_string_pretty(&schema).expect("JSON の値は文字にできる");
         if content.len() > note::FORM_SCHEMA_LIMIT_BYTES {
-            return Err(CommandError::invalid(format!("schema が {} KB を超えています", note::FORM_SCHEMA_LIMIT_BYTES / 1024)));
+            return Err(CommandError::invalid(tr(
+                format!("schema が {} KB を超えています", note::FORM_SCHEMA_LIMIT_BYTES / 1024),
+                format!("schema exceeds {} KB", note::FORM_SCHEMA_LIMIT_BYTES / 1024),
+            )));
         }
         let mut n = self.append(now_ms, Language::Json, duration_ms, content)?;
         n.title = note::short_title(title);
@@ -142,11 +155,14 @@ impl NoteStore {
     /// 完了 (spec 04 D1 の 3)。pending のフォームだけ。Schema どおりかは画面が確かめた (D3)。ここは形と大きさだけ
     pub fn submit_form(&mut self, now_ms: i64, id: &str, answer: serde_json::Value) -> Result<Note, CommandError> {
         if !answer.is_object() {
-            return Err(CommandError::invalid("答えは JSON のオブジェクトにしてください"));
+            return Err(CommandError::invalid(tr("答えは JSON のオブジェクトにしてください", "the answer must be a JSON object")));
         }
         let size = serde_json::to_vec(&answer).map(|v| v.len()).unwrap_or(usize::MAX);
         if size > note::FORM_ANSWER_LIMIT_BYTES {
-            return Err(CommandError::invalid(format!("答えが {} MB を超えています", note::FORM_ANSWER_LIMIT_BYTES / 1024 / 1024)));
+            return Err(CommandError::invalid(tr(
+                format!("答えが {} MB を超えています", note::FORM_ANSWER_LIMIT_BYTES / 1024 / 1024),
+                format!("the answer exceeds {} MB", note::FORM_ANSWER_LIMIT_BYTES / 1024 / 1024),
+            )));
         }
         self.answer_form(now_ms, id, FormStatus::Submitted, Some(answer))
     }
@@ -158,9 +174,9 @@ impl NoteStore {
 
     fn answer_form(&mut self, now_ms: i64, id: &str, status: FormStatus, answer: Option<serde_json::Value>) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
-        let form = n.form.as_mut().ok_or_else(|| CommandError::invalid("フォームのタブではありません"))?;
+        let form = n.form.as_mut().ok_or_else(|| CommandError::invalid(tr("フォームのタブではありません", "not a form tab")))?;
         if form.status != FormStatus::Pending {
-            return Err(CommandError::invalid("このフォームはもう送ってあります"));
+            return Err(CommandError::invalid(tr("このフォームはもう送ってあります", "this form has already been sent")));
         }
         form.status = status;
         form.answer = answer;
@@ -175,7 +191,10 @@ impl NoteStore {
         match self.notes.get(id) {
             Some(n) if !n.is_expired(now_ms) => match &n.form {
                 Some(f) => Ok(Some(f.clone())),
-                None => Err(CommandError::invalid("フォームのタブではありません (ask_form の form_id を渡してください)")),
+                None => Err(CommandError::invalid(tr(
+                    "フォームのタブではありません (ask_form の form_id を渡してください)",
+                    "not a form tab (pass the form_id from ask_form)",
+                ))),
             },
             _ => Ok(None),
         }
@@ -190,7 +209,7 @@ impl NoteStore {
     pub fn update_content(&mut self, now_ms: i64, id: &str, content: String) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
         if n.form.is_some() {
-            return Err(CommandError::invalid("フォームのタブの本文は変えられません"));
+            return Err(CommandError::invalid(tr("フォームのタブの本文は変えられません", "the content of a form tab can't be changed")));
         }
         n.title = note::title_from_content(&content);
         n.content = content;
@@ -208,7 +227,7 @@ impl NoteStore {
         // フォームのタブ (spec 04 D6): 完了なら答え、やめたなら Schema を JSON でしまう。待っているものはしまわない
         if let Some(f) = &n.form {
             let body = match f.status {
-                FormStatus::Pending => return Err(CommandError::invalid("完了するか、やめるを押してからしまえます")),
+                FormStatus::Pending => return Err(CommandError::invalid(tr("完了するか、やめるを押してからしまえます", "press Done or Cancel before archiving it"))),
                 FormStatus::Submitted => f.answer.clone().unwrap_or_default(),
                 FormStatus::Cancelled => f.schema.clone(),
             };
@@ -216,13 +235,13 @@ impl NoteStore {
             n.language = Language::Json;
         }
         if n.content.trim().is_empty() {
-            return Err(CommandError::invalid("空のメモはアーカイブしません"));
+            return Err(CommandError::invalid(tr("空のメモはアーカイブしません", "empty notes aren't archived")));
         }
-        std::fs::create_dir_all(dir).map_err(|e| CommandError::io("アーカイブのフォルダを作れません", &e))?;
+        std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("アーカイブのフォルダを作れません", "couldn't create the archive folder"), &e))?;
         let base = archive::base_name(n.created_at_ms, tz, &n.title);
         let path = archive::free_path(dir, &base, archive::extension(n.language))
-            .map_err(|e| CommandError::io("アーカイブの名前を決められません", &e))?;
-        archive::write_durable(&path, n.content.as_bytes()).map_err(|e| CommandError::io("アーカイブを書けません", &e))?;
+            .map_err(|e| CommandError::io(tr("アーカイブの名前を決められません", "couldn't choose a name for the archive"), &e))?;
+        archive::write_durable(&path, n.content.as_bytes()).map_err(|e| CommandError::io(tr("アーカイブを書けません", "couldn't write the archive"), &e))?;
         // ファイルは書けた。メモを消せなくても本文は失われない (両方に残るだけ) ので、エラーはそのまま返す
         self.delete(id)?;
         Ok(ArchiveResult {
@@ -239,7 +258,7 @@ impl NoteStore {
         let n = self.append(now_ms, language, duration_ms, content)?;
         if let Err(e) = std::fs::remove_file(&path) {
             let _ = self.delete(&n.id);
-            return Err(CommandError::io("アーカイブのファイルを消せないので、戻すのを止めました", &e));
+            return Err(CommandError::io(tr("アーカイブのファイルを消せないので、戻すのを止めました", "couldn't delete the archive file, so it wasn't restored"), &e));
         }
         Ok(n)
     }
@@ -256,7 +275,7 @@ impl NoteStore {
     pub fn set_language(&mut self, now_ms: i64, id: &str, language: Language) -> Result<Note, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
         if n.form.is_some() {
-            return Err(CommandError::invalid("フォームのタブの言語は変えられません"));
+            return Err(CommandError::invalid(tr("フォームのタブの言語は変えられません", "the language of a form tab can't be changed")));
         }
         n.language = language;
         self.put(n.clone())?;
@@ -268,7 +287,7 @@ impl NoteStore {
         if !self.notes.contains_key(id) {
             return Err(CommandError::not_found(id));
         }
-        remove_if_exists(&self.note_path(id)).map_err(|e| CommandError::io("メモを消せません", &e))?;
+        remove_if_exists(&self.note_path(id)).map_err(|e| CommandError::io(tr("メモを消せません", "couldn't delete the note"), &e))?;
         self.notes.remove(id);
         Ok(())
     }
@@ -278,7 +297,7 @@ impl NoteStore {
         check_id(&n.id)?;
         check_duration(n.duration_ms)?;
         if self.notes.contains_key(&n.id) {
-            return Err(CommandError::invalid("同じ id のメモが既にあります"));
+            return Err(CommandError::invalid(tr("同じ id のメモが既にあります", "a note with the same id already exists")));
         }
         if n.is_expired(now_ms) {
             return Err(CommandError::expired());
@@ -304,7 +323,7 @@ impl NoteStore {
         current.sort();
         given.sort();
         if current != given {
-            return Err(CommandError::invalid("並べ替えの一覧が今のメモと合いません"));
+            return Err(CommandError::invalid(tr("並べ替えの一覧が今のメモと合いません", "the order doesn't match the current notes")));
         }
         self.apply_order(ids)
     }
@@ -346,8 +365,8 @@ impl NoteStore {
     /// ファイルに書いてからメモリを置き換える (書けなかったらメモリも変えない)
     fn put(&mut self, n: Note) -> Result<(), CommandError> {
         let bytes = serde_json::to_vec_pretty(&n)
-            .map_err(|e| CommandError::new(crate::error::ErrorCode::Io, format!("メモを書き出せません: {e}")))?;
-        write_atomic(&self.note_path(&n.id), &bytes).map_err(|e| CommandError::io("メモを保存できません", &e))?;
+            .map_err(|e| CommandError::new(crate::error::ErrorCode::Io, tr(format!("メモを書き出せません: {e}"), format!("couldn't serialize the note: {e}"))))?;
+        write_atomic(&self.note_path(&n.id), &bytes).map_err(|e| CommandError::io(tr("メモを保存できません", "couldn't save the note"), &e))?;
         self.notes.insert(n.id.clone(), n);
         Ok(())
     }
@@ -391,11 +410,11 @@ impl NoteStore {
 }
 
 fn check_id(id: &str) -> Result<(), CommandError> {
-    if note::is_valid_id(id) { Ok(()) } else { Err(CommandError::invalid("メモの id の形が違います")) }
+    if note::is_valid_id(id) { Ok(()) } else { Err(CommandError::invalid(tr("メモの id の形が違います", "invalid note id"))) }
 }
 
 fn check_duration(ms: i64) -> Result<(), CommandError> {
-    if note::is_valid_duration(ms) { Ok(()) } else { Err(CommandError::invalid(format!("保持期間 {ms} ms は選べません"))) }
+    if note::is_valid_duration(ms) { Ok(()) } else { Err(CommandError::invalid(tr(format!("保持期間 {ms} ms は選べません"), format!("a keep time of {ms} ms isn't allowed")))) }
 }
 
 fn read_note(path: &Path) -> Result<Note, ()> {
@@ -416,11 +435,14 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
 /// UTF-8 で 5 MB まで。ファイルには触らない
 pub fn read_archive(dir: &Path, name: &str) -> Result<(PathBuf, Language, String), CommandError> {
     let (path, language) =
-        archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(format!("アーカイブとして読めないファイル名です: {name}")))?;
+        archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(tr(format!("アーカイブとして読めないファイル名です: {name}"), format!("not a readable archive file name: {name}"))))?;
     let content = archive::read_for_restore(&path).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => CommandError::new(crate::error::ErrorCode::NotFound, format!("アーカイブが見つかりません ({name})")),
-        ErrorKind::InvalidData => CommandError::invalid(e.to_string()),
-        _ => CommandError::io("アーカイブを読めません", &e),
+        ErrorKind::NotFound => CommandError::new(crate::error::ErrorCode::NotFound, tr(format!("アーカイブが見つかりません ({name})"), format!("archive not found ({name})"))),
+        ErrorKind::InvalidData => match e.get_ref().and_then(|r| r.downcast_ref::<archive::RestoreRefusal>()) {
+            Some(r) => CommandError::invalid(r.text()),
+            None => CommandError::invalid(tr(e.to_string(), e.to_string())),
+        },
+        _ => CommandError::io(tr("アーカイブを読めません", "couldn't read the archive"), &e),
     })?;
     Ok((path, language, content))
 }

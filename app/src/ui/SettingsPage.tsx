@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { api } from '../lib/tauri';
 import {
   DEFAULT_FONT_FAMILY,
-  FONT_LEVEL_LABELS,
+  fontLevelLabel,
   MAX_FONT,
   MIN_FONT,
   cssFontFamily,
@@ -16,18 +16,19 @@ import {
   type Prefs,
 } from '../lib/prefs';
 import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus } from '../lib/types';
+import { t, type UiLanguagePref } from '../i18n';
 import McpSettings from './McpSettings';
 import RunSettings from './RunSettings';
 
 export type SettingsSection = 'general' | 'display' | 'durations' | 'languages' | 'run' | 'mcp';
 
-const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
-  { id: 'general', label: '一般' },
-  { id: 'display', label: '表示' },
-  { id: 'durations', label: '保持期間' },
-  { id: 'languages', label: '言語' },
-  { id: 'run', label: '実行' },
-  { id: 'mcp', label: 'MCP' },
+const SECTIONS: readonly SettingsSection[] = ['general', 'display', 'durations', 'languages', 'run', 'mcp'];
+
+/** 表示の言語の選択肢。日本語・English はその言語で書く (spec 06 D2) */
+const UI_LANGS: readonly { value: UiLanguagePref; label: () => string }[] = [
+  { value: 'auto', label: () => t('settings.uiLangAuto') },
+  { value: 'ja', label: () => '日本語' },
+  { value: 'en', label: () => 'English' },
 ];
 
 /** 書体の候補。入っていない書体を選んでも、見本と本文は次の候補 (等幅) で出る */
@@ -46,6 +47,7 @@ const FONT_CANDIDATES = [
   'Osaka',
 ] as const;
 
+/** 書体の見本。日本語の字形も見せる (言語に関係なく同じ) */
 const SAMPLE = '0Oo 1lI |---| => 日本語のメモ';
 
 interface Props {
@@ -94,22 +96,31 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
   };
 
   return (
-    <section className="settings" role="region" aria-label="設定">
-      <button className="settings-back" onClick={onClose} aria-label="エディタに戻る" title="エディタに戻る (Esc)">
+    <section className="settings" role="region" aria-label={t('settings.title')}>
+      <button className="settings-back" onClick={onClose} aria-label={t('settings.back')} title={t('settings.backTitle')}>
         <ArrowLeft size={16} aria-hidden="true" />
       </button>
-      <nav className="settings-nav" aria-label="設定の項目">
+      <nav className="settings-nav" aria-label={t('settings.sections')}>
         {SECTIONS.map((s) => (
-          <button key={s.id} className="settings-nav-item" onClick={() => show(s.id)}>
-            {s.label}
+          <button key={s} className="settings-nav-item" onClick={() => show(s)}>
+            {t(`settings.section.${s}`)}
           </button>
         ))}
       </nav>
       <div className="settings-body" ref={bodyRef}>
         <section id="settings-general" className="settings-section">
-          <h2>一般</h2>
-          <div className="settings-field" role="radiogroup" aria-label="窓を閉じたとき">
-            <span className="settings-label">窓を閉じたとき (✕・Alt+F4)</span>
+          <h2>{t('settings.section.general')}</h2>
+          <div className="settings-field" role="radiogroup" aria-label={t('settings.uiLang')}>
+            <span className="settings-label">{t('settings.uiLang')}</span>
+            {UI_LANGS.map((l) => (
+              <label key={l.value} className="settings-choice">
+                <input type="radio" name="ui-lang" checked={prefs.uiLang === l.value} onChange={() => patch({ uiLang: l.value })} />
+                <span>{l.label()}</span>
+              </label>
+            ))}
+          </div>
+          <div className="settings-field" role="radiogroup" aria-label={t('settings.closeAction')}>
+            <span className="settings-label">{t('settings.closeActionLabel')}</span>
             <label className="settings-choice">
               <input
                 type="radio"
@@ -117,7 +128,7 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
                 checked={prefs.closeAction === 'tray'}
                 onChange={() => patch({ closeAction: 'tray' })}
               />
-              <span>トレイにしまう</span>
+              <span>{t('settings.closeToTray')}</span>
             </label>
             <label className="settings-choice">
               <input
@@ -126,9 +137,9 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
                 checked={prefs.closeAction === 'quit'}
                 onChange={() => patch({ closeAction: 'quit' })}
               />
-              <span>終了する</span>
+              <span>{t('settings.closeQuits')}</span>
             </label>
-            <p className="settings-hint">しまっている間も、期限の来たメモは消えます。終えるのはトレイの右クリックの「終了」。</p>
+            <p className="settings-hint">{t('settings.closeHint')}</p>
           </div>
           <div className="settings-field">
             <label className="settings-choice">
@@ -138,25 +149,25 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
                 disabled={autostart === null}
                 onChange={(e) => void toggleAutostart(e.target.checked)}
               />
-              <span>サインインしたら起動する</span>
+              <span>{t('settings.autostart')}</span>
             </label>
-            <p className="settings-hint">サインインで起動したときは窓を出さず、トレイで待ちます。</p>
+            <p className="settings-hint">{t('settings.autostartHint')}</p>
             {autostartError && <p className="settings-error">{autostartError}</p>}
           </div>
         </section>
 
         <section id="settings-display" className="settings-section">
-          <h2>表示</h2>
+          <h2>{t('settings.section.display')}</h2>
           <div className="settings-field">
             <label className="settings-label" htmlFor="settings-font-family">
-              書体
+              {t('settings.font')}
             </label>
             <input
               id="settings-font-family"
               className="settings-input"
               list="settings-font-candidates"
-              aria-label="書体"
-              placeholder="既定 (Fira Code ほか)"
+              aria-label={t('settings.font')}
+              placeholder={t('settings.fontPlaceholder')}
               value={prefs.fontFamily}
               onChange={(e) => onPrefs((cur) => ({ ...cur, fontFamily: e.target.value }))}
               onBlur={() => patch({})}
@@ -176,21 +187,21 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             </div>
           </div>
           <div className="settings-field">
-            <span className="settings-label">標準の文字サイズ (エディタの帯のスライダーは、ここからの比率の 5 段)</span>
+            <span className="settings-label">{t('settings.fontBase')}</span>
             <div className="settings-levels">
-              <LevelInput label="標準" value={prefs.fontBase} onCommit={(px) => patch({ fontBase: px })} />
+              <LevelInput label={fontLevelLabel(2)} value={prefs.fontBase} onCommit={(px) => patch({ fontBase: px })} />
             </div>
-            <p className="settings-hint">{levelPxs(prefs.fontBase).map((px, i) => `${FONT_LEVEL_LABELS[i]} ${px}`).join('・')} px</p>
+            <p className="settings-hint">{levelPxs(prefs.fontBase).map((px, i) => `${fontLevelLabel(i)} ${px}`).join(t('settings.listSep'))} px</p>
             <p className="settings-hint">
-              {MIN_FONT}〜{MAX_FONT} px。Ctrl+ホイールでも段が変わります。
+              {t('settings.fontRange', { min: MIN_FONT, max: MAX_FONT })}
             </p>
           </div>
         </section>
 
         <section id="settings-durations" className="settings-section">
-          <h2>保持期間</h2>
-          <p className="settings-hint">帯の「保持」の欄に出すもの。1 つは残します。</p>
-          <div className="settings-checks" role="group" aria-label="保持期間の一覧">
+          <h2>{t('settings.section.durations')}</h2>
+          <p className="settings-hint">{t('settings.durationsHint')}</p>
+          <div className="settings-checks" role="group" aria-label={t('settings.durationsList')}>
             {DURATIONS.map((d) => {
               const on = prefs.durations.includes(d.ms);
               return (
@@ -211,9 +222,9 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
         </section>
 
         <section id="settings-languages" className="settings-section">
-          <h2>言語</h2>
-          <p className="settings-hint">帯の「言語」の欄に出すもの。1 つは残します。</p>
-          <div className="settings-checks" role="group" aria-label="言語の一覧">
+          <h2>{t('settings.section.languages')}</h2>
+          <p className="settings-hint">{t('settings.languagesHint')}</p>
+          <div className="settings-checks" role="group" aria-label={t('settings.languagesList')}>
             {LANGUAGES.map((l) => {
               const on = prefs.languages.includes(l.value);
               return (
@@ -233,7 +244,7 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
           </div>
           <div className="settings-field">
             <label className="settings-label" htmlFor="settings-default-language">
-              新しいメモの言語
+              {t('settings.defaultLanguage')}
             </label>
             <select
               id="settings-default-language"
@@ -251,16 +262,16 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
         </section>
 
         <section id="settings-run" className="settings-section">
-          <h2>実行（Python・Lean）</h2>
+          <h2>{t('settings.runHeading')}</h2>
           <RunSettings />
         </section>
 
         <section id="settings-mcp" className="settings-section">
-          <h2>MCP（AI からメモを読み書きする）</h2>
+          <h2>{t('settings.mcpHeading')}</h2>
           <div className="settings-field">
             <label className="settings-choice">
               <input type="checkbox" checked={prefs.aiSwitchTab} onChange={(e) => patch({ aiSwitchTab: e.target.checked })} />
-              <span>AI が作ったタブに切り替える</span>
+              <span>{t('settings.aiSwitchTab')}</span>
             </label>
             <label className="settings-choice settings-sub">
               <input
@@ -269,21 +280,18 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
                 disabled={!prefs.aiSwitchTab}
                 onChange={(e) => patch({ aiRaiseWindow: e.target.checked })}
               />
-              <span>窓も前に出す</span>
+              <span>{t('settings.aiRaiseWindow')}</span>
             </label>
-            <p className="settings-hint">
-              外すと、AI のタブは末尾に印付きで増えるだけになります（書きながら裏で AI に書かせたいとき）。
-              切り替える間に打っていた文字は、AI のタブに入ります。
-            </p>
+            <p className="settings-hint">{t('settings.aiSwitchHint')}</p>
           </div>
-          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} /> : <p className="settings-hint">状態を読んでいます…</p>}
+          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} /> : <p className="settings-hint">{t('settings.mcpLoading')}</p>}
         </section>
 
         <div className="settings-foot">
           <button className="btn" onClick={() => onPrefs(resetPrefs)}>
-            既定に戻す
+            {t('settings.reset')}
           </button>
-          <span className="settings-hint">書体・文字サイズ・一覧・新しいメモの言語・閉じたときを戻します（MCP とサインインで起動はそのまま）。</span>
+          <span className="settings-hint">{t('settings.resetHint')}</span>
         </div>
       </div>
     </section>

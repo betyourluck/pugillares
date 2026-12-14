@@ -7,6 +7,7 @@
 // - 記録は EditorHost が 1 つ持ち、タブをまたいで使える。アプリを閉じるまで覚える (保存しない)
 import { ChangeSet, EditorState, Prec, Transaction, type EditorSelection, type Extension, type Text } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
+import { t } from '../i18n';
 
 export type MacroStep =
   | { kind: 'key'; key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean }
@@ -77,7 +78,7 @@ export class KeyMacro {
     } else {
       this.rec = false;
       this.changed();
-      this.events.onMessage(`キー操作を記録しました（${this.list.length} 手）`, false);
+      this.events.onMessage(t('macro.recorded', { count: this.list.length }), false);
     }
   }
 
@@ -85,11 +86,11 @@ export class KeyMacro {
   play(view: EditorView, times: number): boolean {
     if (this.playing) return false;
     if (this.rec) {
-      this.events.onMessage('記録中は再生できません。Shift+F1 で記録を終えてください', true);
+      this.events.onMessage(t('macro.busyRecording'), true);
       return false;
     }
     if (this.list.length === 0) {
-      this.events.onMessage('キー操作が記録されていません', true);
+      this.events.onMessage(t('macro.nothing'), true);
       return false;
     }
     if (view.state.readOnly) return false;
@@ -183,7 +184,7 @@ export class KeyMacro {
     if (!this.rec || this.playing || isMacroKey(e) || isModifierOnly(e)) return false;
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.key === 'Process') return false;
     if (isUndoKey(e)) {
-      this.events.onMessage('記録中は取り消せません', true);
+      this.events.onMessage(t('macro.noUndo'), true);
       return true;
     }
     // キー割り当てに通して、当たったものだけ記録する (アプリのキー・ふつうの字は当たらない)

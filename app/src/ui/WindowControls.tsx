@@ -2,6 +2,7 @@
 // 絵は SVG を直に書く (起動の束に部品を足さない — spec 01 D9)
 import { useEffect, useState } from 'react';
 import { api } from '../lib/tauri';
+import { t } from '../i18n';
 import type { Platform } from '../lib/platform';
 
 export function WindowControls({ platform }: { platform: Platform }) {
@@ -31,15 +32,15 @@ export function WindowControls({ platform }: { platform: Platform }) {
 
   return (
     <div className="window-controls">
-      <button className="wc-btn" title="最小化" aria-label="最小化" onClick={() => void api.minimizeWindow()}>
+      <button className="wc-btn" title={t('window.minimize')} aria-label={t('window.minimize')} onClick={() => void api.minimizeWindow()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M0 5.5h10" stroke="currentColor" />
         </svg>
       </button>
       <button
         className="wc-btn"
-        title={maximized ? '元に戻す' : '最大化'}
-        aria-label={maximized ? '元に戻す' : '最大化'}
+        title={maximized ? t('window.restore') : t('window.maximize')}
+        aria-label={maximized ? t('window.restore') : t('window.maximize')}
         onClick={() => void api.toggleMaximizeWindow()}
       >
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
@@ -53,7 +54,7 @@ export function WindowControls({ platform }: { platform: Platform }) {
           )}
         </svg>
       </button>
-      <button className="wc-btn wc-close" title="閉じる" aria-label="閉じる" onClick={() => void api.closeWindow()}>
+      <button className="wc-btn wc-close" title={t('window.close')} aria-label={t('window.close')} onClick={() => void api.closeWindow()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" />
         </svg>

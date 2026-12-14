@@ -17,7 +17,22 @@ pub const FORM_TITLE_MAX_CHARS: usize = 100;
 /// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
 pub const MAX_DURATION_MS: i64 = 604_800_000;
 
-pub const UNTITLED: &str = "無題のメモ";
+/// 中身の無いメモの題。作った時の表示の言語で付ける (spec 06 D4)。画面はどちらも今の言語で出す
+pub const UNTITLED_JA: &str = "無題のメモ";
+pub const UNTITLED_EN: &str = "Untitled";
+
+/// 今の表示の言語の無題の題
+pub fn untitled() -> &'static str {
+    match crate::i18n::current() {
+        crate::i18n::UiLanguage::Ja => UNTITLED_JA,
+        crate::i18n::UiLanguage::En => UNTITLED_EN,
+    }
+}
+
+/// どちらかの言語の無題の題か
+pub fn is_untitled(title: &str) -> bool {
+    title == UNTITLED_JA || title == UNTITLED_EN
+}
 const TITLE_MAX_CHARS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
@@ -102,23 +117,23 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// 前身と同じ作り方: 1 行目から先頭の `#` `-` `*` と空白を除き、前後の空白を落として 20 字。空なら「無題のメモ」。
+/// 前身と同じ作り方: 1 行目から先頭の `#` `-` `*` と空白を除き、前後の空白を落として 20 字。空なら無題 (表示の言語で「無題のメモ」か「Untitled」)。
 /// 前身は UTF-16 の単位で 20 だったが、ここは文字 (Unicode のスカラー値) で 20 にする。
 pub fn title_from_content(content: &str) -> String {
     let first = content.split('\n').next().unwrap_or("");
     let stripped = first.trim_start_matches(|c: char| c == '#' || c == '-' || c == '*' || c.is_whitespace());
     let trimmed = stripped.trim();
     if trimmed.is_empty() {
-        return UNTITLED.to_string();
+        return untitled().to_string();
     }
     trimmed.chars().take(TITLE_MAX_CHARS).collect()
 }
 
-/// タブに出すタイトル (メモと同じく 20 字まで)。空なら「無題のメモ」
+/// タブに出すタイトル (メモと同じく 20 字まで)。空なら無題
 pub fn short_title(title: &str) -> String {
     let t = title.trim();
     if t.is_empty() {
-        return UNTITLED.to_string();
+        return untitled().to_string();
     }
     t.chars().take(TITLE_MAX_CHARS).collect()
 }
@@ -138,9 +153,9 @@ mod tests {
     #[test]
     fn title_handles_crlf_and_empty() {
         assert_eq!(title_from_content("一行目\r\n二行目"), "一行目");
-        assert_eq!(title_from_content(""), UNTITLED);
-        assert_eq!(title_from_content("###\n本文"), UNTITLED);
-        assert_eq!(title_from_content("\n二行目だけ"), UNTITLED);
+        assert_eq!(title_from_content(""), UNTITLED_JA);
+        assert_eq!(title_from_content("###\n本文"), UNTITLED_JA);
+        assert_eq!(title_from_content("\n二行目だけ"), UNTITLED_JA);
     }
 
     #[test]
@@ -164,7 +179,7 @@ mod tests {
         let n = Note {
             v: 1,
             id: new_id(),
-            title: UNTITLED.into(),
+            title: UNTITLED_JA.into(),
             content: String::new(),
             language: Language::Markdown,
             created_at_ms: 1_000,
@@ -185,5 +200,15 @@ mod tests {
         assert_eq!(l, Language::Plaintext);
         let l: Language = serde_json::from_str("\"lean\"").unwrap();
         assert_eq!(l, Language::Lean, "spec 05 D1");
+    }
+
+    #[test]
+    fn 無題は作った時の表示の言語で付け_どちらの言語の無題も無題と分かる() {
+        use crate::i18n::{UiLanguage, tests::with_language};
+        assert_eq!(with_language(UiLanguage::En, || title_from_content("")), UNTITLED_EN);
+        assert_eq!(with_language(UiLanguage::En, || short_title("  ")), UNTITLED_EN);
+        assert_eq!(title_from_content(""), UNTITLED_JA);
+        assert!(is_untitled(UNTITLED_EN) && is_untitled(UNTITLED_JA));
+        assert!(!is_untitled("買い物") && !is_untitled("untitled"));
     }
 }

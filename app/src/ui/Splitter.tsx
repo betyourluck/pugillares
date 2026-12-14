@@ -2,6 +2,7 @@
 // ドラッグの間は React の状態を変えず、作業域の CSS 変数 --split だけを書く (描き直さない)。離したときに onCommit で覚える
 import { useRef, type RefObject } from 'react';
 import { DEFAULT_PREFS, clampSplit } from '../lib/prefs';
+import { t } from '../i18n';
 
 const STEP = 0.05;
 
@@ -26,12 +27,12 @@ export function Splitter({ ratio, area, onCommit }: Props) {
       className="splitter"
       role="separator"
       aria-orientation="vertical"
-      aria-label="エディタと右のペインの幅"
+      aria-label={t('splitter.label')}
       aria-valuemin={20}
       aria-valuemax={80}
       aria-valuenow={Math.round(ratio * 100)}
       tabIndex={0}
-      title="ドラッグで幅を変える (ダブルクリックで半分ずつ)"
+      title={t('splitter.title')}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();

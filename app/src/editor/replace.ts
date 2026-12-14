@@ -19,12 +19,12 @@ function invalid(message: string): Failure {
 }
 
 export function regexReplace(text: string, pattern: string, replacement: string, flags: string): Replaced | Failure {
-  if (!/^[gim]*$/.test(flags) || new Set(flags).size !== flags.length) return invalid(`flags は g・i・m の組です (${flags})`);
+  if (!/^[gim]*$/.test(flags) || new Set(flags).size !== flags.length) return invalid(`flags must be a combination of g, i, and m (${flags})`);
   let re: RegExp;
   try {
     re = new RegExp(pattern, flags);
   } catch (e) {
-    return invalid(`正規表現が読めません: ${e instanceof Error ? e.message : String(e)}`);
+    return invalid(`invalid regular expression: ${e instanceof Error ? e.message : String(e)}`);
   }
   let count = 0;
   // 数を数える (同じ式で同じ所に当たる)。置き換えの文字の展開は String.replace に任せる
@@ -35,6 +35,6 @@ export function regexReplace(text: string, pattern: string, replacement: string,
   if (count === 0) return { text, count: 0, change: null };
   re.lastIndex = 0;
   const next = text.replace(re, replacement);
-  if (new TextEncoder().encode(next).length > CONTENT_LIMIT_BYTES) return invalid('置き換えた後の本文が 1 MB を超えます');
+  if (new TextEncoder().encode(next).length > CONTENT_LIMIT_BYTES) return invalid('the note would exceed 1 MB after replacement');
   return { text: next, count, change: minimalChange(text, next) };
 }

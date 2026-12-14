@@ -1,6 +1,7 @@
 // 開いているメモの残り時間。1 秒ごとに描くだけで、消すかどうかは決めない (決めるのは Rust — spec 01 D13)
 import { useEffect, useState } from 'react';
 import { formatRemaining, urgencyOf } from '../lib/time';
+import { t } from '../i18n';
 
 export function Countdown({ expiresAt }: { expiresAt: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -11,7 +12,7 @@ export function Countdown({ expiresAt }: { expiresAt: number }) {
   }, [expiresAt]);
   const left = expiresAt - now;
   return (
-    <span className={`countdown ${urgencyOf(left)}`} title="作成時刻から数えた残り時間">
+    <span className={`countdown ${urgencyOf(left)}`} title={t('countdown.title')}>
       {formatRemaining(left)}
     </span>
   );

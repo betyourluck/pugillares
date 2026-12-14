@@ -2,14 +2,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/tauri';
 import { errorText, type RunSettings as Settings } from '../lib/types';
+import { t } from '../i18n';
 
 type Kind = 'python' | 'lean' | 'lake';
 
-const FIELDS: readonly { key: keyof Settings; label: string; check?: { kind: Kind; name: string }; placeholder: string }[] = [
-  { key: 'python', label: 'Python の道', check: { kind: 'python', name: 'Python' }, placeholder: 'python' },
-  { key: 'lean', label: 'Lean の道', check: { kind: 'lean', name: 'Lean' }, placeholder: 'lean' },
-  { key: 'lake', label: 'Lake の道', check: { kind: 'lake', name: 'Lake' }, placeholder: 'lake' },
-  { key: 'lean_project', label: 'Lean のプロジェクト (Lake)', placeholder: '空なら使わない' },
+/** label・placeholder は描くたびに今の表示の言語で引く (spec 06) */
+const FIELDS: readonly { key: keyof Settings; label: () => string; check?: { kind: Kind; name: string }; placeholder: () => string }[] = [
+  { key: 'python', label: () => t('run.pathOf', { name: 'Python' }), check: { kind: 'python', name: 'Python' }, placeholder: () => 'python' },
+  { key: 'lean', label: () => t('run.pathOf', { name: 'Lean' }), check: { kind: 'lean', name: 'Lean' }, placeholder: () => 'lean' },
+  { key: 'lake', label: () => t('run.pathOf', { name: 'Lake' }), check: { kind: 'lake', name: 'Lake' }, placeholder: () => 'lake' },
+  { key: 'lean_project', label: () => t('run.leanProject'), placeholder: () => t('run.leanProjectPlaceholder') },
 ];
 
 export default function RunSettings() {
@@ -35,7 +37,7 @@ export default function RunSettings() {
   }, []);
 
   if (error && !draft) return <p className="settings-hint settings-error">{error}</p>;
-  if (!draft || !saved) return <p className="settings-hint">読んでいます…</p>;
+  if (!draft || !saved) return <p className="settings-hint">{t('common.loading')}</p>;
 
   const commit = () => {
     if (JSON.stringify(draft) === JSON.stringify(saved)) return;
@@ -53,7 +55,7 @@ export default function RunSettings() {
   const check = async (kind: Kind) => {
     commit();
     await saving.current;
-    setChecks((c) => ({ ...c, [kind]: { ok: true, text: '確かめています…' } }));
+    setChecks((c) => ({ ...c, [kind]: { ok: true, text: t('run.checking') } }));
     try {
       const { version } = await api.checkRuntime(kind);
       setChecks((c) => ({ ...c, [kind]: { ok: true, text: version } }));
@@ -69,22 +71,22 @@ export default function RunSettings() {
         return (
           <div key={f.key} className="settings-field">
             <label className="settings-label" htmlFor={`run-${f.key}`}>
-              {f.label}
+              {f.label()}
             </label>
             <div className="run-settings-row">
               <input
                 id={`run-${f.key}`}
                 className="settings-input"
                 spellCheck={false}
-                placeholder={f.placeholder}
+                placeholder={f.placeholder()}
                 value={draft[f.key]}
                 onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })}
                 onBlur={commit}
                 onKeyDown={(e) => e.key === 'Enter' && commit()}
               />
               {f.check && (
-                <button className="btn" onClick={() => void check(f.check!.kind)} aria-label={`${f.check.name} を確かめる`}>
-                  確かめる
+                <button className="btn" onClick={() => void check(f.check!.kind)} aria-label={t('run.checkOf', { name: f.check.name })}>
+                  {t('run.check')}
                 </button>
               )}
             </div>
@@ -93,7 +95,7 @@ export default function RunSettings() {
         );
       })}
       <p className="settings-hint">
-        道は名前だけ (PATH から探す) か、実行ファイルの場所。Lean のプロジェクトを書くと、そのフォルダで <code>lake env lean</code> を使います (Mathlib などが使えます)。
+        {t('run.pathHintBefore')}<code>lake env lean</code>{t('run.pathHintAfter')}
       </p>
       {error && <p className="settings-hint settings-error">{error}</p>}
     </div>

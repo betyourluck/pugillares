@@ -29,6 +29,19 @@ describe('prefs', () => {
     expect(p.fontFamily).toBe('');
     expect(p.aiSwitchTab).toBe(true);
     expect(p.aiRaiseWindow).toBe(false);
+    expect(p.uiLang).toBe('auto');
+  });
+  it('表示の言語は auto・ja・en。ほかは auto (spec 06 D2)', () => {
+    const s = memoryStorage();
+    s.setItem('pugi.ui_lang', 'en');
+    expect(loadPrefs(s).uiLang).toBe('en');
+    s.setItem('pugi.ui_lang', 'fr');
+    expect(loadPrefs(s).uiLang).toBe('auto');
+    savePrefs({ ...DEFAULT_PREFS, uiLang: 'ja' }, s);
+    expect(s.getItem('pugi.ui_lang')).toBe('ja');
+  });
+  it('既定に戻しても表示の言語は残す', () => {
+    expect(resetPrefs({ ...DEFAULT_PREFS, uiLang: 'en' }).uiLang).toBe('en');
   });
   it('書いて読める', () => {
     const s = memoryStorage();
@@ -48,6 +61,7 @@ describe('prefs', () => {
       previewZoom: 130,
       aiSwitchTab: false,
       aiRaiseWindow: true,
+      uiLang: 'en' as const,
     };
     savePrefs(p, s);
     expect(loadPrefs(s)).toEqual(p);

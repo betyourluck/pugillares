@@ -60,7 +60,7 @@
 文字だけでは誤りの終わりが分からない（誤りの直後に次の `#eval` の結果が続く）。
 - Lean は `--json` で起こす（`lake env lean --json` も）。1 行 1 通の JSON（severity・pos・data）を読み、
   information（`#eval` の結果など）は stdout、error は stderr（赤）、warning は新しい流れ `warning`（琥珀色）。誤りと警告は `行:桁: error: 本文` の形にする。JSON でない行はそのまま stdout。
-- 出力の中の一時ファイルの道は「このタブ」に置き換える（Python の `File "このタブ", line 3`）。
+- 出力の中の一時ファイルの道は「このタブ」に置き換える（Python の `File "このタブ", line 3`）。表示の言語が English なら「this tab」（spec 06 D4）。
 - そのため出力は行ごとに流す（道や JSON が読みの切れ目で割れないように）。改行の無い長い行は 4 KB ずつ出す。
 
 ### D10 確認の窓の細部（2026-12-13 Neo が決めた — P3）

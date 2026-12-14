@@ -11,7 +11,8 @@ use std::time::UNIX_EPOCH;
 use chrono::{DateTime, TimeZone};
 use serde::Serialize;
 
-use crate::note::{self, Language, UNTITLED};
+use crate::i18n::{Text, tr};
+use crate::note::{self, Language};
 
 /// ドキュメントの下に作るフォルダの名前 (spec 02 D1)
 pub const ARCHIVE_DIR_NAME: &str = "pugillares";
@@ -72,7 +73,7 @@ pub fn sanitize_title(title: &str) -> String {
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
         .collect();
     let trimmed = replaced.trim().trim_end_matches(['.', ' ']);
-    if trimmed.is_empty() { UNTITLED.to_string() } else { trimmed.to_string() }
+    if trimmed.is_empty() { note::untitled().to_string() } else { trimmed.to_string() }
 }
 
 /// `{作成日時}_{タイトル}` (拡張子なし — spec 02 D4)。作成日時は `tz` の時刻 (製品では端末の時刻帯)。
@@ -133,7 +134,7 @@ pub fn entry_path(dir: &Path, name: &str) -> Option<(PathBuf, Language)> {
 /// 一覧の題 (spec 02 D14)。本文の 1 行目から作り、そこに字も数字も無ければ (`{` `[` `---` など) ファイル名から作る
 fn entry_title(name: &str, preview: &str) -> String {
     let from_content = note::title_from_content(preview);
-    if from_content != UNTITLED && from_content.chars().any(char::is_alphanumeric) {
+    if !note::is_untitled(&from_content) && from_content.chars().any(char::is_alphanumeric) {
         return from_content;
     }
     title_from_name(name)
@@ -199,15 +200,39 @@ pub fn list(dir: &Path) -> io::Result<Vec<ArchiveEntry>> {
     Ok(out)
 }
 
-/// 戻すために全部読む (spec 02 D10)。UTF-8 でない・大きすぎるファイルは InvalidData。先頭の BOM は落とす
+/// 戻せないファイル (InvalidData の中身)。利用者に見せる文は表示の言語で作る (spec 06 D4)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreRefusal {
+    TooLarge,
+    NotUtf8,
+}
+
+impl RestoreRefusal {
+    pub fn text(self) -> Text {
+        let mb = RESTORE_LIMIT_BYTES / 1024 / 1024;
+        match self {
+            RestoreRefusal::TooLarge => tr(format!("{mb} MB を超えるファイルは戻せません"), format!("files over {mb} MB can't be restored")),
+            RestoreRefusal::NotUtf8 => tr("UTF-8 でないファイルは戻せません", "files that aren't UTF-8 can't be restored"),
+        }
+    }
+}
+
+impl std::fmt::Display for RestoreRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text().en)
+    }
+}
+
+impl std::error::Error for RestoreRefusal {}
+
+/// 戻すために全部読む (spec 02 D10)。UTF-8 でない・大きすぎるファイルは InvalidData (中身は RestoreRefusal)。先頭の BOM は落とす
 pub fn read_for_restore(path: &Path) -> io::Result<String> {
     let len = fs::metadata(path)?.len();
     if len > RESTORE_LIMIT_BYTES {
-        return Err(io::Error::new(ErrorKind::InvalidData, format!("{} MB を超えるファイルは戻せません", RESTORE_LIMIT_BYTES / 1024 / 1024)));
+        return Err(io::Error::new(ErrorKind::InvalidData, RestoreRefusal::TooLarge));
     }
     let bytes = fs::read(path)?;
-    let text = std::str::from_utf8(strip_bom(&bytes))
-        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "UTF-8 でないファイルは戻せません"))?;
+    let text = std::str::from_utf8(strip_bom(&bytes)).map_err(|_| io::Error::new(ErrorKind::InvalidData, RestoreRefusal::NotUtf8))?;
     Ok(text.to_owned())
 }
 
@@ -254,7 +279,7 @@ mod tests {
         assert_eq!(sanitize_title(r#"a<b>c:d"e/f\g|h?i*j"#), "a_b_c_d_e_f_g_h_i_j");
         assert_eq!(sanitize_title("タブ\tと\u{7}"), "タブ_と_");
         assert_eq!(sanitize_title("終わりに点. . "), "終わりに点");
-        assert_eq!(sanitize_title(" .. "), UNTITLED);
+        assert_eq!(sanitize_title(" .. "), note::UNTITLED_JA);
         assert_eq!(sanitize_title("買い物リスト"), "買い物リスト");
     }
 
@@ -364,7 +389,9 @@ mod tests {
         assert_eq!(read_for_restore(&ok).unwrap(), "本文");
         let sjis = tmp.path().join("sjis.txt");
         fs::write(&sjis, [0x82, 0xA0, 0x82, 0xA2]).unwrap(); // Shift_JIS の「あい」
-        assert_eq!(read_for_restore(&sjis).unwrap_err().kind(), ErrorKind::InvalidData);
+        let e = read_for_restore(&sjis).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidData);
+        assert_eq!(e.get_ref().and_then(|r| r.downcast_ref::<RestoreRefusal>()), Some(&RestoreRefusal::NotUtf8), "文は表示の言語で作れるように種類で返す");
         let huge = tmp.path().join("huge.txt");
         fs::File::create(&huge).unwrap().set_len(RESTORE_LIMIT_BYTES + 1).unwrap();
         assert_eq!(read_for_restore(&huge).unwrap_err().kind(), ErrorKind::InvalidData);

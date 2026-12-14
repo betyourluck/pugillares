@@ -12,6 +12,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CommandError, ErrorCode};
+use crate::i18n::tr;
 use crate::note::Language;
 
 /// data_contract RunSettings
@@ -46,7 +47,13 @@ pub enum OutputFormat {
 /// 改行の無い長い行は、これだけずつ出す (D9)
 pub const LINE_PIECE_BYTES: usize = 4096;
 /// 一時ファイルの道の代わりに見せる文字 (D9)
-const THIS_TAB: &str = "このタブ";
+/// 出力の中の一時ファイルの道の代わりに出す語 (表示の言語 — spec 06 D4)
+fn this_tab() -> &'static str {
+    match crate::i18n::current() {
+        crate::i18n::UiLanguage::Ja => "このタブ",
+        crate::i18n::UiLanguage::En => "this tab",
+    }
+}
 
 /// Lean の --json の 1 行 (data_contract では読まない — lean の出力の形)
 #[derive(Deserialize)]
@@ -152,10 +159,13 @@ pub fn settings_path(app_data_dir: &Path) -> PathBuf {
 pub fn load_settings(path: &Path) -> Result<RunSettings, CommandError> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<PartialSettings>(&bytes).map(PartialSettings::fill).map_err(|_| {
-            CommandError::invalid(format!("実行の設定 ({}) の形が違います。設定画面で書き直すか、ファイルを消してください", path.display()))
+            CommandError::invalid(tr(
+                format!("実行の設定 ({}) の形が違います。設定画面で書き直すか、ファイルを消してください", path.display()),
+                format!("the run settings ({}) are malformed. Rewrite them in Settings or delete the file", path.display()),
+            ))
         }),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(RunSettings::default()),
-        Err(e) => Err(CommandError::io(&format!("実行の設定 ({}) を読めません", path.display()), &e)),
+        Err(e) => Err(CommandError::io(tr(format!("実行の設定 ({}) を読めません", path.display()), format!("couldn't read the run settings ({})", path.display())), &e)),
     }
 }
 
@@ -190,10 +200,10 @@ fn normalize(s: RunSettings) -> RunSettings {
 pub fn save_settings(path: &Path, s: RunSettings) -> Result<RunSettings, CommandError> {
     let s = normalize(s);
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| CommandError::io("設定のフォルダを作れません", &e))?;
+        std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("設定のフォルダを作れません", "couldn't create the settings folder"), &e))?;
     }
     let json = serde_json::to_vec_pretty(&s).expect("RunSettings は JSON にできる");
-    crate::store::write_atomic(path, &json).map_err(|e| CommandError::io("実行の設定を書けません", &e))?;
+    crate::store::write_atomic(path, &json).map_err(|e| CommandError::io(tr("実行の設定を書けません", "couldn't write the run settings"), &e))?;
     Ok(s)
 }
 
@@ -227,18 +237,18 @@ pub fn plan(s: &RunSettings, language: Language, file: &Path) -> Result<RunPlan,
             env: vec![],
             format: OutputFormat::LeanJson,
         }),
-        _ => Err(CommandError::invalid("実行できるのは Python と Lean のタブだけです")),
+        _ => Err(CommandError::invalid(tr("実行できるのは Python と Lean のタブだけです", "only Python and Lean tabs can be run"))),
     }
 }
 
 /// 本文を `{dir}/{id}.py|.lean` に書く。id は UUID の文字だけ (道の外に書かない)
 pub fn write_source(dir: &Path, id: &str, language: Language, content: &str) -> Result<PathBuf, CommandError> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(CommandError::invalid(format!("メモの id の形が違います ({id})")));
+        return Err(CommandError::invalid(tr(format!("メモの id の形が違います ({id})"), format!("invalid note id ({id})"))));
     }
-    std::fs::create_dir_all(dir).map_err(|e| CommandError::io("実行用のフォルダを作れません", &e))?;
+    std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("実行用のフォルダを作れません", "couldn't create the folder for running"), &e))?;
     let path = dir.join(format!("{id}.{}", crate::archive::extension(language)));
-    std::fs::write(&path, content).map_err(|e| CommandError::io("実行用のファイルを書けません", &e))?;
+    std::fs::write(&path, content).map_err(|e| CommandError::io(tr("実行用のファイルを書けません", "couldn't write the file to run"), &e))?;
     Ok(path)
 }
 
@@ -293,10 +303,13 @@ impl Runner {
     pub fn start(&self, id: &str, plan: RunPlan, sinks: Sinks) -> Result<String, CommandError> {
         let mut current = self.current.lock().unwrap();
         if current.is_some() {
-            return Err(CommandError::invalid("ほかのタブで実行中です。■ で止めてから実行してください"));
+            return Err(CommandError::invalid(tr("ほかのタブで実行中です。■ で止めてから実行してください", "another tab is running. Stop it with ■ first")));
         }
         if !plan.cwd.is_dir() {
-            return Err(CommandError::invalid(format!("作業フォルダがありません: {}。設定画面の「実行」を確かめてください", plan.cwd.display())));
+            return Err(CommandError::invalid(tr(
+                format!("作業フォルダがありません: {}。設定画面の「実行」を確かめてください", plan.cwd.display()),
+                format!("the working folder doesn't exist: {}. Check Run in Settings", plan.cwd.display()),
+            )));
         }
         let mut cmd = Command::new(&plan.program);
         cmd.args(&plan.args)
@@ -353,7 +366,7 @@ impl Runner {
                 duration_ms: started.elapsed().as_millis() as u64,
                 killed,
                 truncated: budget.lock().unwrap().truncated,
-                error: status.err().map(|e| format!("終わりを待てません: {e}")),
+                error: status.err().map(|e| tr(format!("終わりを待てません: {e}"), format!("couldn't wait for it to finish: {e}")).current().to_owned()),
             };
             {
                 let mut cur = slot.lock().unwrap();
@@ -397,15 +410,21 @@ pub fn version_of(program: &str) -> Result<String, CommandError> {
     if out.status.success() && !line.is_empty() {
         Ok(line)
     } else {
-        Err(CommandError::new(ErrorCode::Io, format!("{program} --version が失敗しました: {line}")))
+        Err(CommandError::new(ErrorCode::Io, tr(format!("{program} --version が失敗しました: {line}"), format!("{program} --version failed: {line}"))))
     }
 }
 
 fn spawn_error(program: &str, e: &std::io::Error) -> CommandError {
     if e.kind() == ErrorKind::NotFound {
-        CommandError::new(ErrorCode::Io, format!("{program} が見つかりません。設定画面の「実行」で道を書いてください"))
+        CommandError::new(
+            ErrorCode::Io,
+            tr(
+                format!("{program} が見つかりません。設定画面の「実行」で道を書いてください"),
+                format!("{program} was not found. Set its path under Run in Settings"),
+            ),
+        )
     } else {
-        CommandError::io(&format!("{program} を起こせません"), e)
+        CommandError::io(tr(format!("{program} を起こせません"), format!("couldn't start {program}")), e)
     }
 }
 
@@ -455,7 +474,7 @@ fn pump(
                 OutputFormat::Plain => (stream, line),
             };
             let text = match hide {
-                Some(h) if !h.is_empty() => text.replace(h, THIS_TAB),
+                Some(h) if !h.is_empty() => text.replace(h, this_tab()),
                 _ => text,
             };
             emit(&text, to, run_id, sinks, budget);

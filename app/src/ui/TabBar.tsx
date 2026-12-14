@@ -11,6 +11,7 @@ import type { Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
 import { TabMenu, type TabAction } from './TabMenu';
+import { noteTitle, t } from '../i18n';
 
 /** 長押しでメニューを出すまで */
 const LONG_PRESS_MS = 500;
@@ -47,10 +48,10 @@ interface Props {
 /** タブの説明。フォーム (spec 04) は今の状態を添える */
 function tabTitle(n: Note, fresh: boolean): string {
   if (n.form) {
-    const state = { pending: '入力を待っています', submitted: '送信済み', cancelled: 'やめました' }[n.form.status];
-    return `${n.form.title}（AI のフォーム — ${state}）`;
+    return t('tabBar.formTitle', { title: n.form.title, state: t(`tabBar.formState.${n.form.status}`) });
   }
-  return fresh ? `${n.title}（AI が作ったメモ）` : n.title;
+  const title = noteTitle(n.title);
+  return fresh ? t('tabBar.freshTitle', { title }) : title;
 }
 
 export function TabBar({
@@ -132,7 +133,7 @@ export function TabBar({
   return (
     <div className={`tabbar platform-${platform}`} data-tauri-drag-region>
       {overflow && (
-        <button className="tab-scroll" disabled={!canLeft} onClick={() => scrollBy(-160)} title="左へスクロール" aria-label="左へスクロール">
+        <button className="tab-scroll" disabled={!canLeft} onClick={() => scrollBy(-160)} title={t('tabBar.scrollLeft')} aria-label={t('tabBar.scrollLeft')}>
           <ChevronLeft size={15} aria-hidden="true" />
         </button>
       )}
@@ -213,17 +214,17 @@ export function TabBar({
             }}
             title={tabTitle(n, fresh.has(n.id))}
           >
-            {fresh.has(n.id) && <span className="tab-fresh" aria-label="AI が作ったメモ" />}
+            {fresh.has(n.id) && <span className="tab-fresh" aria-label={t('tabBar.fresh')} />}
             {n.form && (
-              <span className={`tab-form ${n.form.status}`} aria-label="フォーム">
+              <span className={`tab-form ${n.form.status}`} aria-label={t('tabBar.form')}>
                 ✎
               </span>
             )}
-            <span className="tab-title">{n.title}</span>
+            <span className="tab-title">{noteTitle(n.title)}</span>
             <button
               className="tab-close"
-              title="閉じる (Ctrl+W)"
-              aria-label="タブを閉じる"
+              title={t('tabBar.closeTitle')}
+              aria-label={t('tabBar.close')}
               onClick={(e) => {
                 e.stopPropagation();
                 onClose(n.id);
@@ -235,35 +236,35 @@ export function TabBar({
         ))}
       </div>
       {overflow && (
-        <button className="tab-scroll" disabled={!canRight} onClick={() => scrollBy(160)} title="右へスクロール" aria-label="右へスクロール">
+        <button className="tab-scroll" disabled={!canRight} onClick={() => scrollBy(160)} title={t('tabBar.scrollRight')} aria-label={t('tabBar.scrollRight')}>
           <ChevronRight size={15} aria-hidden="true" />
         </button>
       )}
-      <button className="tab-new" onClick={onNew} title="新しいメモ (Ctrl+T)" aria-label="新しいメモ">
+      <button className="tab-new" onClick={onNew} title={t('tabBar.newTitle')} aria-label={t('tabBar.new')}>
         <Plus size={16} aria-hidden="true" />
       </button>
       <div className="tabbar-drag" data-tauri-drag-region />
       <div className="titlebar-actions">
-        <button className="tb-btn" onClick={onSearch} title="検索 (Ctrl+F)" aria-label="検索">
+        <button className="tb-btn" onClick={onSearch} title={t('tabBar.searchTitle')} aria-label={t('tabBar.search')}>
           <Search size={16} aria-hidden="true" />
         </button>
         <button
           className={`tb-btn${previewOn ? ' pressed' : ''}`}
           onClick={onTogglePreview}
-          title="Markdown のプレビュー"
-          aria-label="プレビュー"
+          title={t('tabBar.previewTitle')}
+          aria-label={t('tabBar.preview')}
           aria-pressed={previewOn}
         >
           <Eye size={17} aria-hidden="true" />
         </button>
-        <button className="tb-btn" onClick={onToggleTheme} title={theme === 'dark' ? 'ライトにする' : 'ダークにする'} aria-label="テーマ">
+        <button className="tb-btn" onClick={onToggleTheme} title={theme === 'dark' ? t('tabBar.toLight') : t('tabBar.toDark')} aria-label={t('tabBar.theme')}>
           {theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
         </button>
         <button
           className={`tb-btn${settingsOn ? ' pressed' : ''}`}
           onClick={onToggleSettings}
-          title="設定"
-          aria-label="設定"
+          title={t('settings.title')}
+          aria-label={t('settings.title')}
           aria-pressed={settingsOn}
         >
           <Settings size={16} aria-hidden="true" />

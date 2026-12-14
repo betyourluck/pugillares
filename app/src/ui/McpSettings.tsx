@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/tauri';
 import { errorText, type McpStatus } from '../lib/types';
+import { t } from '../i18n';
 
 interface Props {
   status: McpStatus;
@@ -11,11 +12,11 @@ interface Props {
 export function statusText(s: McpStatus): string {
   switch (s.state) {
     case 'listening':
-      return `待ち受け中: 127.0.0.1:${s.port}`;
+      return t('mcp.listening', { port: s.port });
     case 'off':
-      return '止めています';
+      return t('mcp.off');
     case 'failed':
-      return `待ち受けられません: ${s.message}`;
+      return t('mcp.failed', { message: s.message });
   }
 }
 
@@ -47,7 +48,7 @@ export default function McpSettings({ status, onStatus }: Props) {
     setError(null);
     try {
       await navigator.clipboard.writeText(await api.mcpConnectLine());
-      setNote('登録コマンドをコピーしました。ターミナルに貼って実行してください');
+      setNote(t('mcp.copied'));
     } catch (e) {
       setError(errorText(e));
     }
@@ -67,10 +68,10 @@ export default function McpSettings({ status, onStatus }: Props) {
           disabled={busy}
           onChange={(e) => void run(() => api.setMcpEnabled(e.target.checked))}
         />
-        <span>待ち受ける</span>
+        <span>{t('mcp.enable')}</span>
       </label>
       <div className="mcp-row">
-        <label htmlFor="mcp-port">ポート</label>
+        <label htmlFor="mcp-port">{t('mcp.port')}</label>
         <input
           id="mcp-port"
           className="mcp-port"
@@ -79,45 +80,42 @@ export default function McpSettings({ status, onStatus }: Props) {
           onChange={(e) => setPort(e.target.value.replace(/[^0-9]/g, ''))}
         />
         <button className="btn" disabled={busy || !portValid} onClick={() => void run(() => api.setMcpPort(portNumber))}>
-          適用
+          {t('mcp.apply')}
         </button>
-        <span className="mcp-hint">127.0.0.1 だけで待ち受けます（他の端末からはつながりません）</span>
+        <span className="mcp-hint">{t('mcp.portHint')}</span>
       </div>
       <div className="mcp-section">
         <div className="mcp-row">
           <button className="btn" onClick={() => void copyLine()}>
-            登録コマンドをコピー
+            {t('mcp.copyCommand')}
           </button>
         </div>
-        <p className="mcp-hint">
-          ターミナルで実行してください（Claude Code の設定ファイルには貼らない）。どのフォルダの Claude Code からも使えます。
-          pugillares を終了していると AI からは使えません（トレイにしまっている間は使えます）。
-        </p>
+        <p className="mcp-hint">{t('mcp.copyHint')}</p>
       </div>
       <div className="mcp-section">
         {confirmRegen ? (
           <div className="mcp-row">
-            <span className="mcp-warn">作り直すと、今の鍵で登録した Claude Code はつながらなくなります。</span>
+            <span className="mcp-warn">{t('mcp.regenWarn')}</span>
             <button
               className="btn btn-danger"
               disabled={busy}
               onClick={() => {
                 setConfirmRegen(false);
-                void run(() => api.regenerateMcpToken(), '鍵を作り直しました。登録コマンドをコピーして登録し直してください');
+                void run(() => api.regenerateMcpToken(), t('mcp.regenDone'));
               }}
             >
-              作り直す
+              {t('mcp.regenConfirm')}
             </button>
             <button className="btn" onClick={() => setConfirmRegen(false)}>
-              やめる
+              {t('common.cancel')}
             </button>
           </div>
         ) : (
           <div className="mcp-row">
             <button className="btn" disabled={busy} onClick={() => setConfirmRegen(true)}>
-              鍵を作り直す
+              {t('mcp.regen')}
             </button>
-            <span className="mcp-hint">鍵は画面に出しません（登録コマンドに入ります）</span>
+            <span className="mcp-hint">{t('mcp.regenHint')}</span>
           </div>
         )}
       </div>

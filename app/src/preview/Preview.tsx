@@ -4,6 +4,7 @@ import { Minus, Plus, RotateCcw } from 'lucide-react';
 import { renderMarkdown } from './markdown';
 import { previewZoomStep, type Theme } from '../lib/prefs';
 import { enhance } from './enhance';
+import { t } from '../i18n';
 
 /** 右の端からこの幅にマウスが入ると、大きさの帯が浮かぶ (spec 01 D29) */
 const EDGE_PX = 56;
@@ -91,15 +92,15 @@ export default function Preview({ text, basePx, zoom, onZoom, theme, onToggleTas
         }}
         dangerouslySetInnerHTML={{ __html: html }}
       />
-      <div ref={barRef} className={`preview-zoom ${shown ? 'shown' : ''}`} role="toolbar" aria-label="プレビューの大きさ">
-        <button type="button" aria-label="プレビューを縮小" title="縮小 (Ctrl+ホイール)" onClick={() => onZoom(previewZoomStep(zoom, -1))}>
+      <div ref={barRef} className={`preview-zoom ${shown ? 'shown' : ''}`} role="toolbar" aria-label={t('preview.zoom')}>
+        <button type="button" aria-label={t('preview.zoomOut')} title={t('preview.zoomOutTitle')} onClick={() => onZoom(previewZoomStep(zoom, -1))}>
           <Minus size={14} aria-hidden="true" />
         </button>
         <span className="preview-zoom-value">{zoom}%</span>
-        <button type="button" aria-label="プレビューを拡大" title="拡大 (Ctrl+ホイール)" onClick={() => onZoom(previewZoomStep(zoom, 1))}>
+        <button type="button" aria-label={t('preview.zoomIn')} title={t('preview.zoomInTitle')} onClick={() => onZoom(previewZoomStep(zoom, 1))}>
           <Plus size={14} aria-hidden="true" />
         </button>
-        <button type="button" aria-label="プレビューの大きさを戻す" title="100% に戻す" onClick={() => onZoom(100)}>
+        <button type="button" aria-label={t('preview.zoomReset')} title={t('preview.zoomResetTitle')} onClick={() => onZoom(100)}>
           <RotateCcw size={14} aria-hidden="true" />
         </button>
       </div>

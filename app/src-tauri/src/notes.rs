@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::Notify;
 
 use crate::error::{CommandError, ErrorCode};
+use crate::i18n::tr;
 use crate::store::NoteStore;
 
 pub struct Notes {
@@ -29,6 +30,6 @@ impl Notes {
     pub fn archive_dir(&self) -> Result<PathBuf, CommandError> {
         self.archive_dir
             .clone()
-            .ok_or_else(|| CommandError::new(ErrorCode::Io, "アーカイブのフォルダ (ドキュメント) が見つかりません"))
+            .ok_or_else(|| CommandError::new(ErrorCode::Io, tr("アーカイブのフォルダ (ドキュメント) が見つかりません", "the archive folder (Documents) was not found")))
     }
 }

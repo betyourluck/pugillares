@@ -17,23 +17,28 @@ use serde::{Deserialize, Serialize};
 use super::{ReplaceRequest, RunRequested, Screen};
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
+use crate::i18n::tr;
 use regex::RegexBuilder;
 use crate::note::{self, FormState, FormStatus, Language};
 use crate::notes::Notes;
 use crate::store::{self, system_now_ms};
 
-/// AI への使い方 (serverInfo の instructions)
-const INSTRUCTIONS: &str = "pugillares (時間が来ると消える書き捨てのエディタ) のメモを読み、新しいメモを作ります。\
-メモはタブ 1 枚で、作成から保持期間 (1h / 6h / 12h / 24h / 3d / 7d) が過ぎると消えます。\
-list_notes でタブの一覧、read_note で本文を読みます。利用者が打っている途中の文字 (300 ms 以内) はまだ届いていないことがあります。\
-create_note は末尾に新しいタブを足します。そのタブに切り替わるか、印付きで増えるだけかは利用者の設定によります。\
-grep_notes でメモとアーカイブを正規表現で探せます。replace_in_note はメモ 1 枚の中を正規表現で置き換えます (利用者は Ctrl+Z で戻せます)。メモを閉じる道具はありません。\
-アーカイブ (利用者がタブからしまったファイル) は list_archives と read_archive で読むだけです。戻すのは利用者が画面で行います。\
-利用者に決まった形の入力 (定型の項目・アンケート) を頼むときは ask_form に JSON Schema を渡します。フォームのタブが増え、\
-利用者が書いて「完了」を押すと、get_form_result が答えの JSON を返します (呼ぶと既定で 50 秒まで完了を待ってから返ります。\
-まだなら status が pending なので、もう一度呼びます)。フォームを出したことは利用者に伝えてください (設定によってはタブが切り替わりません)。\
-Python・Lean のメモは run_note で実行を頼めます。利用者の画面に確認の窓が出て、利用者が「実行」を押したときだけ動きます \
-(窓に出た本文そのものが動きます)。出力と終了コードが返ります。まだなら pending (承認待ち) か running なので get_run_result で続きを待ちます。";
+/// AI への使い方 (serverInfo の instructions)。AI に渡る文は英語 (spec 06 D5)
+const INSTRUCTIONS: &str = "pugillares (a scratch editor whose notes vanish when their time is up): read notes and create new ones. \
+Each note is one tab and disappears once its keep time (1h / 6h / 12h / 24h / 3d / 7d) has passed since \
+it was created. list_notes lists the tabs; read_note reads a note's content. Text the user typed in the \
+last 300 ms may not have arrived yet. create_note adds a new tab at the end; whether the app switches to \
+it or just marks it depends on the user's settings. grep_notes searches notes and archives with a regular \
+expression. replace_in_note replaces text inside one note with a regular expression (the user can undo it \
+with Ctrl+Z). There is no tool to close notes. Archives (files the user saved from tabs) can only be \
+read, with list_archives and read_archive; restoring them is up to the user in the app. To ask the user \
+for structured input (fixed fields, a survey), pass a JSON Schema to ask_form. A form tab is added, and \
+when the user fills it in and presses Done, get_form_result returns the answer as JSON (by default it \
+waits up to 50 seconds for Done; if status is still pending, call it again). Tell the user you showed a \
+form (depending on their settings the tab may not switch). run_note asks to run a Python or Lean note. A \
+confirmation dialog appears in the user's app, and it runs only if the user presses Run (exactly the \
+content shown in the dialog runs). The output and exit code come back; if it is still pending (waiting \
+for approval) or running, wait for the rest with get_run_result.";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;
@@ -79,63 +84,63 @@ impl DurationArg {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct IdArgs {
-    /// list_notes の id
+    /// id from list_notes
     id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct CreateArgs {
-    /// 本文 (1 MB まで。空白だけは断られる)。タイトルは本文の最初の行から作られる
+    /// Content (up to 1 MB; whitespace only is refused). The title is made from the first line
     content: String,
-    /// 言語 (シンタックスハイライトとアーカイブの拡張子)。省くと markdown
+    /// Language (for syntax highlighting and the archive file extension). Defaults to markdown
     #[serde(default)]
     language: Option<Language>,
-    /// 保持期間。省くと 24h
+    /// Keep time. Defaults to 24h
     #[serde(default)]
     duration: Option<DurationArg>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct AskFormArgs {
-    /// フォームの題 (タブに出る。1〜100 字)
+    /// Form title (shown on the tab; 1–100 characters)
     title: String,
-    /// JSON Schema (一番上は type: "object")。title・description・required・enum・format・入れ子・配列・oneOf・$ref を欄に描く
+    /// JSON Schema (top level type: "object"). title, description, required, enum, format, nesting, arrays, oneOf and $ref become fields
     schema: serde_json::Value,
-    /// 保持期間。省くと 24h。過ぎるとフォームのタブは消え、答えも取れなくなる
+    /// Keep time. Defaults to 24h. After it passes the form tab disappears and the answer can't be retrieved
     #[serde(default)]
     duration: Option<DurationArg>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct FormResultArgs {
-    /// ask_form の form_id
+    /// form_id from ask_form
     form_id: String,
-    /// まだ完了していないとき、最長何秒待つか (0〜240。省くと 50。Claude Code は約 60 秒で呼び出しを打ち切るので、長くするのはそれより長く待てる相手のときだけ)。待っている間に完了・やめるが押されたらすぐ返る
+    /// If not done yet, how many seconds to wait at most (0–240, default 50; Claude Code cuts tool calls off after about 60 seconds, so only raise it for clients that wait longer). Returns as soon as the user presses Done or Cancel
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunNoteArgs {
-    /// 実行するメモの id (Python・Lean のメモだけ)
+    /// id of the note to run (Python and Lean notes only)
     id: String,
-    /// 終わるまで最長何秒待つか (0〜240。省くと 50)。承認待ち・実行中のまま過ぎたら pending・running が返る
+    /// How many seconds to wait at most for it to finish (0–240, default 50). If it is still waiting for approval or running, pending or running comes back
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunResultArgs {
-    /// run_note の request_id
+    /// request_id from run_note
     request_id: String,
-    /// まだ終わっていないとき、最長何秒待つか (0〜240。省くと 50)
+    /// If not finished yet, how many seconds to wait at most (0–240, default 50)
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ArchiveQuery {
-    /// タイトルの部分一致で絞る (大文字小文字を問わない)。省くと全部
+    /// Filter by a substring of the title (case-insensitive). Omit for all
     #[serde(default)]
     query: Option<String>,
 }
@@ -143,9 +148,9 @@ struct ArchiveQuery {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum GrepScope {
-    /// 期限内のメモ
+    /// Unexpired notes
     Notes,
-    /// アーカイブのファイル
+    /// Archive files
     Archives,
     #[default]
     All,
@@ -153,37 +158,37 @@ enum GrepScope {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct GrepArgs {
-    /// 正規表現 (Rust の regex の書き方。後ろ読み・後方参照は使えない)。1 行ずつ当てる
+    /// Regular expression (Rust regex syntax; no lookaround or backreferences). Matched line by line
     pattern: String,
-    /// 大文字小文字を区別しない。省くと false
+    /// Ignore case. Defaults to false
     #[serde(default)]
     ignore_case: Option<bool>,
-    /// 当たらない行を返す (grep -v)。省くと false
+    /// Return lines that do not match (grep -v). Defaults to false
     #[serde(default)]
     invert: Option<bool>,
-    /// 探す所。notes (メモ) / archives (アーカイブ) / all (省いたとき)
+    /// Where to search: notes / archives / all (default)
     #[serde(default)]
     scope: Option<GrepScope>,
-    /// メモをこの id だけに絞る (list_notes の id)
+    /// Only these notes (ids from list_notes)
     #[serde(default)]
     ids: Option<Vec<String>>,
-    /// アーカイブをこの name だけに絞る (list_archives の name)
+    /// Only these archives (names from list_archives)
     #[serde(default)]
     names: Option<Vec<String>>,
-    /// 返す行の上限 (1〜2000。省くと 200)。超えたら truncated が true
+    /// Maximum lines to return (1–2000, default 200). truncated is true when exceeded
     #[serde(default)]
     max_results: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ReplaceArgs {
-    /// list_notes の id
+    /// id from list_notes
     id: String,
-    /// 正規表現 (JavaScript の書き方)
+    /// Regular expression (JavaScript syntax)
     pattern: String,
-    /// 置き換える文字 (JavaScript の書き方: $1・$<名前>・$& が使える)
+    /// Replacement (JavaScript syntax: $1, $<name> and $& work)
     replacement: String,
-    /// g (全部 — 省いたとき)・i (大小を区別しない)・m (^ $ を行ごと) の組。g が無ければ最初の 1 つだけ
+    /// A combination of g (all — default), i (ignore case) and m (^ and $ per line). Without g only the first match is replaced
     #[serde(default)]
     flags: Option<String>,
 }
@@ -226,7 +231,7 @@ fn valid_flags(flags: &str) -> bool {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct NameArgs {
-    /// list_archives の name (ファイル名)
+    /// name from list_archives (the file name)
     name: String,
 }
 
@@ -305,10 +310,10 @@ fn ok_json(value: &impl Serialize) -> Result<CallToolResult, ErrorData> {
 
 fn failure(e: &CommandError) -> Result<CallToolResult, ErrorData> {
     let hint = match e.code {
-        ErrorCode::NotFound | ErrorCode::Expired => " (list_notes / list_archives で今の一覧を見てください)",
+        ErrorCode::NotFound | ErrorCode::Expired => " (check the current list with list_notes / list_archives)",
         _ => "",
     };
-    Ok(CallToolResult::error(vec![ContentBlock::text(format!("{}: {}{hint}", e.code.as_str(), e.message))]))
+    Ok(CallToolResult::error(vec![ContentBlock::text(format!("{}: {}{hint}", e.code.as_str(), e.message.en))]))
 }
 
 #[derive(Clone)]
@@ -327,8 +332,8 @@ impl PugiTools {
 #[tool_router]
 impl PugiTools {
     #[tool(
-        description = "期限内のメモ (タブ) の一覧をタブの順に読む。id・タイトル title・言語 language・作成時刻 created_at_ms・期限 expires_at_ms (どちらも UNIX ミリ秒)・\
-                       文字数 chars を返す。本文は read_note で読む。",
+        description = "List the notes (tabs) that haven't expired, in tab order. Returns id, title, language, created_at_ms, \
+                       expires_at_ms (both UNIX ms) and chars. Read the content with read_note.",
         annotations(read_only_hint = true)
     )]
     async fn list_notes(&self) -> Result<CallToolResult, ErrorData> {
@@ -351,7 +356,7 @@ impl PugiTools {
         ok_json(&serde_json::json!({ "notes": notes }))
     }
 
-    #[tool(description = "メモ 1 枚の本文を読む。id は list_notes のもの。期限が過ぎて消えたメモは読めない。", annotations(read_only_hint = true))]
+    #[tool(description = "Read the content of one note. id comes from list_notes. Expired notes are gone and can't be read.", annotations(read_only_hint = true))]
     async fn read_note(&self, Parameters(args): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
         let got = self.notes.store().get(system_now_ms(), &args.id);
         match got {
@@ -369,8 +374,9 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "新しいメモを末尾のタブとして作る。タブへ切り替わるかは利用者の設定による。既存のメモの中の置き換えは replace_in_note で。\
-                       保持期間 duration (既定 24h) が過ぎると消える。作ったメモの id・タイトル・期限 expires_at_ms を返す。",
+        description = "Create a new note as the last tab. Whether the app switches to it depends on the user's settings. To \
+                       replace text inside an existing note, use replace_in_note. The note disappears after duration (default \
+                       24h). Returns the new note's id, title and expires_at_ms.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
     async fn create_note(&self, Parameters(args): Parameters<CreateArgs>) -> Result<CallToolResult, ErrorData> {
@@ -387,9 +393,9 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "利用者に入力フォームを出す。JSON Schema (一番上は type: object) から欄を作ったフォームのタブが末尾に増える \
-                       (利用者が開いているタブは切り替わらない)。利用者が書いて「完了」を押した答えは get_form_result(form_id) で受け取る。\
-                       form_id と期限 expires_at_ms を返す。",
+        description = "Show the user an input form. A form tab with fields built from the JSON Schema (top level type: object) \
+                       is added at the end (the tab the user has open doesn't change). When the user fills it in and presses \
+                       Done, get the answer with get_form_result(form_id). Returns form_id and expires_at_ms.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
     async fn ask_form(&self, Parameters(args): Parameters<AskFormArgs>) -> Result<CallToolResult, ErrorData> {
@@ -406,9 +412,10 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "ask_form で出したフォームの答えを受け取る。status は pending (まだ) / submitted (完了 — answer に答えの JSON) / \
-                       cancelled (利用者がやめた) / gone (閉じた・期限が過ぎた)。pending の間は wait_seconds (既定 50・最長 240) まで待ち、\
-                       その間に完了・やめるが押されればすぐ返る。pending が返ったら、もう一度呼ぶ。",
+        description = "Get the answer to a form shown with ask_form. status is pending (not yet) / submitted (done — answer \
+                       holds the JSON) / cancelled (the user declined) / gone (closed or expired). While pending it waits up to \
+                       wait_seconds (default 50, max 240) and returns as soon as the user presses Done or Cancel. If pending \
+                       comes back, call it again.",
         annotations(read_only_hint = true)
     )]
     async fn get_form_result(&self, Parameters(args): Parameters<FormResultArgs>) -> Result<CallToolResult, ErrorData> {
@@ -429,8 +436,9 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "アーカイブ (利用者がタブからしまったファイル) の一覧を新しい順に読む。name・タイトル title・言語 language・更新時刻 modified_ms・\
-                       大きさ size_bytes を返す。query でタイトルを部分一致で絞れる。本文は read_archive で読む。",
+        description = "List the archives (files the user saved from tabs), newest first. Returns name, title, language, \
+                       modified_ms and size_bytes. query filters by a substring of the title. Read the content with \
+                       read_archive.",
         annotations(read_only_hint = true)
     )]
     async fn list_archives(&self, Parameters(args): Parameters<ArchiveQuery>) -> Result<CallToolResult, ErrorData> {
@@ -440,7 +448,7 @@ impl PugiTools {
         };
         let entries = match archive::list(&dir) {
             Ok(v) => v,
-            Err(e) => return failure(&CommandError::io("アーカイブの一覧を読めません", &e)),
+            Err(e) => return failure(&CommandError::io(tr("アーカイブの一覧を読めません", "couldn't list the archives"), &e)),
         };
         let query = args.query.map(|q| q.to_lowercase()).filter(|q| !q.trim().is_empty());
         let archives: Vec<ArchiveItem> = entries
@@ -452,7 +460,8 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "アーカイブ 1 つの本文を読む。name は list_archives のもの。ファイルは消えない (戻すのは利用者が画面で行う)。",
+        description = "Read the content of one archive. name comes from list_archives. The file isn't removed (only the user \
+                       restores archives, from the app).",
         annotations(read_only_hint = true)
     )]
     async fn read_archive(&self, Parameters(args): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
@@ -469,15 +478,16 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "メモ (期限内のタブ) とアーカイブを正規表現で行ごとに探す (grep)。当たった行の source (note / archive)・id か name・\
-                       タイトル title・行番号 line (1 から)・行 text (500 字まで) を返す。scope・ids・names で探す所を絞れる。\
-                       ignore_case で大小を区別しない、invert で当たらない行。max_results (既定 200) を超えたら truncated が true。",
+        description = "Search notes (unexpired tabs) and archives line by line with a regular expression (grep). Returns each \
+                       matching line's source (note / archive), id or name, title, line (1-based) and text (up to 500 chars). \
+                       scope, ids and names narrow where to search. ignore_case ignores case; invert returns non-matching lines. \
+                       truncated is true when more than max_results (default 200) lines match.",
         annotations(read_only_hint = true)
     )]
     async fn grep_notes(&self, Parameters(args): Parameters<GrepArgs>) -> Result<CallToolResult, ErrorData> {
         let re = match RegexBuilder::new(&args.pattern).case_insensitive(args.ignore_case.unwrap_or(false)).size_limit(1 << 20).build() {
             Ok(r) => r,
-            Err(e) => return failure(&CommandError::invalid(format!("正規表現が読めません: {e}"))),
+            Err(e) => return failure(&CommandError::invalid(tr(format!("正規表現が読めません: {e}"), format!("invalid regular expression: {e}")))),
         };
         let invert = args.invert.unwrap_or(false);
         let limit = args.max_results.unwrap_or(GREP_DEFAULT_RESULTS).clamp(1, GREP_MAX_RESULTS);
@@ -505,7 +515,7 @@ impl PugiTools {
             if let Ok(dir) = self.notes.archive_dir() {
                 let entries = match archive::list(&dir) {
                     Ok(v) => v,
-                    Err(e) => return failure(&CommandError::io("アーカイブの一覧を読めません", &e)),
+                    Err(e) => return failure(&CommandError::io(tr("アーカイブの一覧を読めません", "couldn't list the archives"), &e)),
                 };
                 for a in entries.iter().filter(|a| args.names.as_ref().is_none_or(|names| names.contains(&a.name))) {
                     // 読めない・UTF-8 でない・大きすぎるファイルは飛ばす (read_archive と同じ検査)
@@ -528,25 +538,27 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "メモ 1 枚の中を正規表現で置き換える (sed s///)。書き方は JavaScript の正規表現と置き換え ($1・$<名前>・$&)。\
-                       flags は g (全部 — 既定)・i・m の組。利用者の画面のエディタを通して入るので、打っている途中の文字にも当たり、\
-                       利用者は Ctrl+Z 1 回で戻せる。置き換えた数 replaced を返す (0 なら書き換えない)。フォームのタブは書き換えられない。",
+        description = "Replace text inside one note with a regular expression (sed s///), using JavaScript regex and replacement \
+                       syntax ($1, $<name>, $&). flags is a combination of g (all — default), i and m. The change goes through \
+                       the editor in the user's app, so it also applies to text being typed, and the user can undo it with one \
+                       Ctrl+Z. Returns replaced, the number of replacements (0 means nothing changed). Form tabs can't be \
+                       modified.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false)
     )]
     async fn replace_in_note(&self, Parameters(args): Parameters<ReplaceArgs>) -> Result<CallToolResult, ErrorData> {
         let flags = args.flags.unwrap_or_else(|| "g".to_owned());
         if !valid_flags(&flags) {
-            return failure(&CommandError::invalid(format!("flags は g・i・m の組です ({flags})")));
+            return failure(&CommandError::invalid(tr(format!("flags は g・i・m の組です ({flags})"), format!("flags must be a combination of g, i, and m ({flags})"))));
         }
         if args.pattern.is_empty() {
-            return failure(&CommandError::invalid("pattern が空です"));
+            return failure(&CommandError::invalid(tr("pattern が空です", "pattern is empty")));
         }
         let note = match self.notes.store().get(system_now_ms(), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
         };
         if note.form.is_some() {
-            return failure(&CommandError::invalid("フォームのタブは書き換えられません"));
+            return failure(&CommandError::invalid(tr("フォームのタブは書き換えられません", "form tabs cannot be modified")));
         }
         let (request_id, rx) = self.screen.asks.open();
         (self.screen.on_replace)(&ReplaceRequest {
@@ -560,12 +572,15 @@ impl PugiTools {
             Ok(Ok(v)) => v,
             _ => {
                 self.screen.asks.forget(&request_id);
-                return failure(&CommandError::new(ErrorCode::Unavailable, "画面が答えません (pugillares の窓が開いていないかもしれません)"));
+                return failure(&CommandError::new(
+                    ErrorCode::Unavailable,
+                    tr("画面が答えません (pugillares の窓が開いていないかもしれません)", "the app did not answer (its window may not be open)"),
+                ));
             }
         };
         if let Some(e) = answer.get("error") {
             let code = e.get("code").and_then(|c| c.as_str()).unwrap_or("invalid_argument");
-            let message = e.get("message").and_then(|m| m.as_str()).unwrap_or("置き換えられません");
+            let message = e.get("message").and_then(|m| m.as_str()).unwrap_or("could not replace");
             return Ok(CallToolResult::error(vec![ContentBlock::text(format!("{code}: {message}"))]));
         }
         let replaced = answer.get("replaced").and_then(serde_json::Value::as_u64).unwrap_or(0);
@@ -573,11 +588,13 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "Python・Lean のメモを実行するよう利用者に頼む (spec 05 D7)。利用者の画面に確認の窓 (本文の全部) が出て、\
-                       利用者が「実行」を押したときだけ、窓に出た本文が動く。出力は利用者の画面の右にも出る。\
-                       返すのは request_id と status: pending (承認待ち) / running / done (stdout・stderr・exit_code・duration_ms・killed・\
-                       truncated・error) / denied (利用者が断った) / gone (タブが閉じられた)。Lean の誤りと警告は stderr に '行:桁: error: …' の形。\
-                       wait_seconds (既定 50・最長 240) まで終わるのを待つ。pending・running が返ったら get_run_result(request_id) で続きを待つ。",
+        description = "Ask the user to run a Python or Lean note (spec 05 D7). A confirmation dialog showing the whole content \
+                       appears in the user's app, and the content shown there runs only if the user presses Run. The output also \
+                       appears on the right side of the user's app. Returns request_id and status: pending (waiting for \
+                       approval) / running / done (stdout, stderr, exit_code, duration_ms, killed, truncated, error) / denied \
+                       (the user declined) / gone (the tab was closed). Lean errors and warnings appear in stderr as 'line:col: \
+                       error: …'. Waits up to wait_seconds (default 50, max 240) for it to finish. If pending or running comes \
+                       back, wait for the rest with get_run_result(request_id).",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
     async fn run_note(&self, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
@@ -586,7 +603,7 @@ impl PugiTools {
             Err(e) => return failure(&e),
         };
         if note.form.is_some() || !matches!(note.language, Language::Python | Language::Lean) {
-            return failure(&CommandError::invalid("実行できるのは Python・Lean のメモだけです"));
+            return failure(&CommandError::invalid(tr("実行できるのは Python・Lean のメモだけです", "only Python and Lean notes can be run")));
         }
         let request_id = self.screen.runs.open(&note.id);
         (self.screen.on_run_request)(&RunRequested { request_id: request_id.clone(), id: note.id });
@@ -594,8 +611,9 @@ impl PugiTools {
     }
 
     #[tool(
-        description = "run_note で頼んだ実行の状態を読む。pending (承認待ち)・running の間は wait_seconds (既定 50・最長 240) まで待ち、\
-                       終わればすぐ返る。running のときも途中までの stdout・stderr を返す。知らない request_id は gone。",
+        description = "Read the state of a run requested with run_note. While pending (waiting for approval) or running it waits \
+                       up to wait_seconds (default 50, max 240) and returns as soon as it finishes. While running it also \
+                       returns the stdout and stderr so far. An unknown request_id is gone.",
         annotations(read_only_hint = true)
     )]
     async fn get_run_result(&self, Parameters(args): Parameters<RunResultArgs>) -> Result<CallToolResult, ErrorData> {

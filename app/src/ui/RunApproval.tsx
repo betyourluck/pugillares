@@ -1,5 +1,6 @@
 // AI の実行の頼み (spec 05 D7・D10): 確認の窓。本文の全部を見せ、「実行」で窓に出した本文を起こす
 import { useEffect, useRef } from 'react';
+import { noteTitle, t } from '../i18n';
 
 interface Props {
   title: string;
@@ -31,18 +32,18 @@ export function RunApproval({ title, language, content, busy, onRun, onDeny }: P
           }
         }}
       >
-        <h2 id="run-approval-title">AI が実行を頼んでいます</h2>
+        <h2 id="run-approval-title">{t('runApproval.title')}</h2>
         <p className="run-approval-meta">
-          {title || '（無題）'} · {language}
+          {title ? noteTitle(title) : t('note.untitled')} · {language}
         </p>
         <pre className="run-approval-code">{content}</pre>
         <div className="modal-actions">
-          {busy && <span className="run-approval-note">ほかのタブで実行中</span>}
+          {busy && <span className="run-approval-note">{t('toolbar.runBusy')}</span>}
           <button ref={denyRef} className="btn" onClick={onDeny}>
-            断る
+            {t('runApproval.deny')}
           </button>
           <button className="btn btn-primary" onClick={onRun} disabled={busy}>
-            実行
+            {t('toolbar.run')}
           </button>
         </div>
       </div>

@@ -1,0 +1,282 @@
+{
+  "app": {
+    "saveFailed": "Couldn't save: {reason}",
+    "mcpListening": "MCP: listening on 127.0.0.1:{port}. Click for settings",
+    "mcpOff": "MCP: off. Click for settings",
+    "mcpFailed": "MCP: can't listen — {message}. Click for settings",
+    "closedMany": "Closed {count} tabs (Ctrl+Shift+T to reopen)",
+    "restoreFailed": "Couldn't reopen: {reason}",
+    "restoreExpiredOne": "Couldn't reopen: its time was up",
+    "restoreExpiredMany": "Couldn't reopen {count} tabs: their time was up",
+    "sendFailed": "Couldn't send: {reason}",
+    "archived": "Archived: {name} (Ctrl+Shift+T to undo)",
+    "archiveFailed": "Couldn't archive: {reason}",
+    "copiedAll": "Copied the whole note",
+    "copyFailed": "Couldn't copy: {reason}",
+    "aiAskedForm": "AI is asking for input: {title}",
+    "aiCreatedNote": "AI created a note: {title}",
+    "aiReplaced": "AI replaced text: {title} ({count})",
+    "aiRunning": "Running at the AI's request: {title}",
+    "formSubmitted": "Sent — the AI will get your answers",
+    "formCancelled": "Cancelled — the AI will be told you declined",
+    "macroPlayed": "Played the key macro {count} times"
+  },
+  "time": {
+    "expired": "Expired",
+    "daysHours": "{d}d {h}h"
+  },
+  "duration": {
+    "h1": "1 hour",
+    "h6": "6 hours",
+    "h12": "12 hours",
+    "h24": "24 hours",
+    "d3": "3 days",
+    "d7": "7 days"
+  },
+  "countdown": {
+    "title": "Time left, counted from when the note was created"
+  },
+  "fontLevel": {
+    "xs": "XS",
+    "s": "S",
+    "m": "M",
+    "l": "L",
+    "xl": "XL"
+  },
+  "toolbar": {
+    "duration": "Keep",
+    "durationTitle": "How long to keep the note (from when it was created)",
+    "language": "Language",
+    "languageTitle": "Syntax highlighting",
+    "font": "Text",
+    "fontTitle": "Font size (Ctrl+wheel also works)",
+    "fontSize": "Font size",
+    "stop": "Stop",
+    "stopTitle": "Stop running",
+    "run": "Run",
+    "runTitle": "Run the code in this tab",
+    "runBusy": "Already running in another tab",
+    "archive": "Archive",
+    "archiveTitle": "Save this tab to a file and close it (Ctrl+S)",
+    "archives": "Archives",
+    "archivesTitle": "Restore from the archive (Ctrl+O)",
+    "copyAll": "Copy",
+    "copyAllTitle": "Copy the whole note",
+    "ruler": "Ruler",
+    "rulerTitle": "Column ruler"
+  },
+  "status": {
+    "position": "Ln {line}, Col {col}",
+    "lines": "{count} lines",
+    "chars": "{count} chars",
+    "macro": "Key macro",
+    "macroStop": "Stop macro",
+    "macroRecording": "Recording",
+    "macroStart": "Record macro",
+    "macroPlay": "Play macro"
+  },
+  "note": {
+    "untitled": "Untitled"
+  },
+  "settings": {
+    "title": "Settings",
+    "back": "Back to the editor",
+    "backTitle": "Back to the editor (Esc)",
+    "sections": "Settings sections",
+    "section": {
+      "general": "General",
+      "display": "Display",
+      "durations": "Keep times",
+      "languages": "Note languages",
+      "run": "Run",
+      "mcp": "MCP"
+    },
+    "uiLang": "Display language",
+    "uiLangAuto": "Auto (follow the OS)",
+    "closeAction": "When the window is closed",
+    "closeActionLabel": "When the window is closed (✕, Alt+F4)",
+    "closeToTray": "Hide to the tray",
+    "closeQuits": "Quit",
+    "closeHint": "Notes still expire while hidden. To quit, right-click the tray icon and choose Quit.",
+    "autostart": "Start when I sign in",
+    "autostartHint": "When started at sign-in, it waits in the tray without opening a window.",
+    "font": "Font",
+    "fontPlaceholder": "Default (Fira Code and others)",
+    "fontBase": "Base font size (the toolbar slider has 5 steps scaled from this)",
+    "listSep": ", ",
+    "fontRange": "{min}–{max} px. Ctrl+wheel also changes the step.",
+    "durationsHint": "Shown in the toolbar's Keep list. At least one stays.",
+    "durationsList": "Keep times",
+    "languagesHint": "Shown in the toolbar's Language list. At least one stays.",
+    "languagesList": "Note languages",
+    "defaultLanguage": "Language for new notes",
+    "runHeading": "Run (Python, Lean)",
+    "mcpHeading": "MCP (let AI read and write notes)",
+    "aiSwitchTab": "Switch to tabs the AI creates",
+    "aiRaiseWindow": "Also bring the window to the front",
+    "aiSwitchHint": "When off, the AI's tabs are added at the end with a mark (useful when the AI writes in the background while you type). Text typed during the switch goes into the AI's tab.",
+    "mcpLoading": "Reading the status…",
+    "reset": "Restore defaults",
+    "resetHint": "Resets the font, font size, lists, language for new notes, and close behavior (display language, MCP, and start at sign-in stay as they are)."
+  },
+  "common": {
+    "cancel": "Cancel",
+    "loading": "Loading…"
+  },
+  "mcp": {
+    "listening": "Listening on 127.0.0.1:{port}",
+    "off": "Off",
+    "failed": "Can't listen: {message}",
+    "copied": "Copied the registration command. Paste it into a terminal and run it",
+    "enable": "Listen",
+    "port": "Port",
+    "apply": "Apply",
+    "portHint": "Listens on 127.0.0.1 only (other devices can't connect)",
+    "copyCommand": "Copy registration command",
+    "copyHint": "Run it in a terminal (don't paste it into Claude Code's settings file). It works from Claude Code in any folder. The AI can't use it while pugillares is closed (it works while hidden in the tray).",
+    "regenWarn": "After regenerating, Claude Code registered with the current key can no longer connect.",
+    "regenDone": "Regenerated the key. Copy the registration command and register again",
+    "regenConfirm": "Regenerate",
+    "regen": "Regenerate key",
+    "regenHint": "The key is never shown (it's included in the registration command)"
+  },
+  "run": {
+    "pathOf": "{name} path",
+    "leanProject": "Lean project (Lake)",
+    "leanProjectPlaceholder": "Leave empty to not use one",
+    "checking": "Checking…",
+    "check": "Check",
+    "checkOf": "Check {name}",
+    "pathHintBefore": "A path is either just a name (searched in PATH) or the location of the executable. With a Lean project, pugillares uses ",
+    "pathHintAfter": " in that folder (so Mathlib and the like work)."
+  },
+  "tabBar": {
+    "formTitle": "{title} (AI form — {state})",
+    "formState": {
+      "pending": "waiting for input",
+      "submitted": "sent",
+      "cancelled": "cancelled"
+    },
+    "freshTitle": "{title} (created by AI)",
+    "fresh": "Created by AI",
+    "form": "Form",
+    "scrollLeft": "Scroll left",
+    "scrollRight": "Scroll right",
+    "close": "Close tab",
+    "closeTitle": "Close (Ctrl+W)",
+    "new": "New note",
+    "newTitle": "New note (Ctrl+T)",
+    "search": "Search",
+    "searchTitle": "Search (Ctrl+F)",
+    "preview": "Preview",
+    "previewTitle": "Markdown preview",
+    "theme": "Theme",
+    "toLight": "Switch to light",
+    "toDark": "Switch to dark"
+  },
+  "tabMenu": {
+    "label": "Tab menu",
+    "close": "Close",
+    "closeOthers": "Close other tabs",
+    "closeRight": "Close tabs to the right",
+    "closeAll": "Close all",
+    "archive": "Archive",
+    "reopen": "Reopen closed tab"
+  },
+  "editorMenu": {
+    "label": "Editor menu",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select all",
+    "formatSql": "Format SQL"
+  },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close"
+  },
+  "splitter": {
+    "label": "Width of the editor and the right pane",
+    "title": "Drag to resize (double-click to split evenly)"
+  },
+  "archive": {
+    "title": "Archives",
+    "count": "{count} items",
+    "openFolder": "Open folder",
+    "openFolderTitle": "Open the archive folder",
+    "closeTitle": "Close (Esc)",
+    "filterPlaceholder": "Filter by name or the start of the text…",
+    "filter": "Filter",
+    "kinds": "Kinds",
+    "all": "All",
+    "empty": "No archives yet",
+    "noMatch": "No matches",
+    "list": "Archives",
+    "footSelect": "Select",
+    "footRestore": "Restore (it becomes a tab with a time limit, and the file is removed)",
+    "footClose": "Close"
+  },
+  "runPane": {
+    "stopped": "Stopped",
+    "finished": "Finished",
+    "exitCode": "Exit code {code}",
+    "seconds": "{s} s",
+    "truncated": " (output over 1 MB was dropped)",
+    "running": "Running…",
+    "title": "Output",
+    "close": "Close output"
+  },
+  "runApproval": {
+    "title": "The AI is asking to run code",
+    "deny": "Decline"
+  },
+  "macroRepeat": {
+    "title": "Repeat the key macro",
+    "times": "Times",
+    "note": "1 to {max}. One undo reverts all of it",
+    "play": "Play"
+  },
+  "preview": {
+    "zoom": "Preview size",
+    "zoomOut": "Zoom out the preview",
+    "zoomOutTitle": "Zoom out (Ctrl+wheel)",
+    "zoomIn": "Zoom in the preview",
+    "zoomInTitle": "Zoom in (Ctrl+wheel)",
+    "zoomReset": "Reset the preview size",
+    "zoomResetTitle": "Reset to 100%"
+  },
+  "editor": {
+    "clipboardWriteFailed": "Couldn't copy to the clipboard",
+    "pasteFailed": "Couldn't paste — use {key} instead",
+    "sqlLoadFailed": "Couldn't load the SQL formatter: {reason}",
+    "sqlFormatFailed": "Couldn't format the SQL: {reason}"
+  },
+  "macro": {
+    "recorded": "Recorded the key macro ({count} steps)",
+    "busyRecording": "Can't play while recording. Press Shift+F1 to stop recording",
+    "nothing": "No key macro recorded",
+    "noUndo": "Can't undo while recording"
+  },
+  "form": {
+    "required": "Required",
+    "type": "Wrong type",
+    "minLength": "Enter at least {n} characters",
+    "tooShort": "Too short",
+    "maxLength": "Enter at most {n} characters",
+    "tooLong": "Too long",
+    "minimum": "Must be {n} or more",
+    "tooSmall": "Too small",
+    "maximum": "Must be {n} or less",
+    "tooLarge": "Too large",
+    "format": "Invalid format",
+    "enum": "Pick one of the options",
+    "minItems": "Add at least {n} items",
+    "tooFew": "Too few",
+    "maxItems": "Use at most {n} items",
+    "tooMany": "Too many",
+    "submitted": "Sent — these answers went to the AI",
+    "done": "Done"
+  }
+}

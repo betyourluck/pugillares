@@ -49,6 +49,7 @@ const { api } = vi.hoisted(() => ({
     quitApp: vi.fn(async () => {}),
     raiseWindow: vi.fn(async () => {}),
     autostartStatus: vi.fn(async () => false),
+    setUiLanguage: vi.fn(async () => null),
     setAutostart: vi.fn(async (on: boolean) => on),
     onTrayNewNote: vi.fn(),
     onQuitRequested: vi.fn(),
@@ -187,7 +188,7 @@ afterEach(cleanup);
 function start(prefs: Partial<Prefs> = {}) {
   return render(
     <StrictMode>
-      <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, ...prefs }} />
+      <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, uiLang: 'ja', ...prefs }} />
     </StrictMode>,
   );
 }
@@ -633,7 +634,7 @@ describe('App', () => {
     expect(last.disabled).toBe(true);
     await waitFor(() => expect(localStorage.getItem('pugi.durations')).toBe('259200000'));
 
-    const languages = screen.getByRole('group', { name: '言語の一覧' });
+    const languages = screen.getByRole('group', { name: 'メモの言語の一覧' });
     for (const l of LANGS_TO_DROP) fireEvent.click(within(languages).getByRole('checkbox', { name: l }));
     fireEvent.change(screen.getByRole('combobox', { name: '新しいメモの言語' }), { target: { value: 'python' } });
     await waitFor(() => expect(localStorage.getItem('pugi.default_language')).toBe('python'));
@@ -770,7 +771,7 @@ describe('App', () => {
   it('エディタと右のペインの間の仕切りは、← → で動き、ダブルクリックで半分に戻り、位置を覚える (spec 01 D16)', async () => {
     const { container } = render(
       <StrictMode>
-        <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, preview: 'split', splitRatio: 0.5 }} />
+        <App initialPrefs={{ ...DEFAULT_PREFS, ruler: false, uiLang: 'ja', preview: 'split', splitRatio: 0.5 }} />
       </StrictMode>,
     );
     const bar = await screen.findByRole('separator', { name: /幅/ });
@@ -1203,6 +1204,44 @@ describe('App', () => {
       fireEvent.click(t);
       expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
       expect(item('右側を閉じる').disabled).toBe(true);
+    });
+  });
+
+  describe('表示の言語 (spec 06)', () => {
+    afterEach(async () => {
+      const { setLanguage } = await import('./i18n');
+      setLanguage('ja');
+    });
+
+    it('English なら画面の文言が英語になり、無題のメモは Untitled と出る。<html lang> も en', async () => {
+      start({ uiLang: 'en' });
+      await screen.findByRole('tab', { name: /見出し/ });
+      expect(document.documentElement.lang).toBe('en');
+      // Rust へは window_ready より先に知らせる (トレイのメニュー・エラー文・無題の題 — spec 06 D4)
+      expect(api.setUiLanguage).toHaveBeenCalledWith('en');
+      expect(api.setUiLanguage.mock.invocationCallOrder[0]).toBeLessThan(api.windowReady.mock.invocationCallOrder[0]);
+      expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'New note' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'New note' }));
+      expect(await screen.findByRole('tab', { name: /Untitled/ })).toBeTruthy();
+      expect(screen.queryByText(/無題のメモ/)).toBeNull();
+    });
+
+    it('設定画面の「表示の言語」で English を選ぶと、すぐに画面が英語になり、次の起動のために残る', async () => {
+      start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      fireEvent.click(screen.getByRole('button', { name: '設定' }));
+      const group = await screen.findByRole('radiogroup', { name: '表示の言語' });
+      fireEvent.click(within(group).getByLabelText('English'));
+      expect(await screen.findByRole('radiogroup', { name: 'Display language' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Note languages' })).toBeTruthy();
+      await waitFor(() => expect(localStorage.getItem('pugi.ui_lang')).toBe('en'));
+      expect(api.setUiLanguage).toHaveBeenLastCalledWith('en');
+
+      fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Display language' })).getByLabelText('日本語'));
+      expect(await screen.findByRole('button', { name: '設定' })).toBeTruthy();
+      expect(document.documentElement.lang).toBe('ja');
     });
   });
 });

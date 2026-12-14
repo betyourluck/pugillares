@@ -1,5 +1,7 @@
 // 名詞の形の正本は data_contract.yaml (Note・ArchiveEntry・ArchiveResult・Language・RetentionPolicy・CommandError)。ここはその写し。
 
+import { t } from '../i18n';
+
 export type Language =
   | 'markdown'
   | 'javascript'
@@ -77,13 +79,14 @@ export const LANGUAGES: readonly { value: Language; label: string }[] = [
 /** ▶ で実行できる言語 (spec 05 D2) */
 export const RUNNABLE: readonly Language[] = ['python', 'lean'];
 
-export const DURATIONS: readonly { ms: number; label: string }[] = [
-  { ms: 3_600_000, label: '1時間' },
-  { ms: 21_600_000, label: '6時間' },
-  { ms: 43_200_000, label: '12時間' },
-  { ms: 86_400_000, label: '24時間' },
-  { ms: 259_200_000, label: '3日間' },
-  { ms: 604_800_000, label: '7日間' },
+/** label は読むたびに今の表示の言語で引く (spec 06) */
+export const DURATIONS: readonly { ms: number; readonly label: string }[] = [
+  { ms: 3_600_000, get label() { return t('duration.h1'); } },
+  { ms: 21_600_000, get label() { return t('duration.h6'); } },
+  { ms: 43_200_000, get label() { return t('duration.h12'); } },
+  { ms: 86_400_000, get label() { return t('duration.h24'); } },
+  { ms: 259_200_000, get label() { return t('duration.d3'); } },
+  { ms: 604_800_000, get label() { return t('duration.d7'); } },
 ];
 
 export const DEFAULT_DURATION_MS = 86_400_000;

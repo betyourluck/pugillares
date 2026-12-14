@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import type { UiLanguage } from '../i18n';
 import type {
   ArchiveEntry,
   ArchiveResult,
@@ -54,6 +55,8 @@ export const api = {
   /** 窓を出して前に出す (spec 03 D7) */
   raiseWindow: () => invoke<void>('raise_window'),
   /** サインインで起動するよう OS に登録されているか */
+  /** 表示の言語を Rust に知らせる (spec 06 D4 — トレイのメニュー・エラー文・無題の題) */
+  setUiLanguage: (lang: UiLanguage) => invoke<null>('set_ui_language', { lang }),
   autostartStatus: () => invoke<boolean>('autostart_status'),
   setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
   /** トレイのメニューの「新しいメモ」。Rust が窓を出してから送る */

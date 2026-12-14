@@ -5,6 +5,7 @@
 mod archive;
 mod bench;
 mod error;
+mod i18n;
 mod mcp;
 mod note;
 mod notes;
@@ -16,12 +17,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_window_state::StateFlags;
 use tokio::sync::Notify;
 
 use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
+use crate::i18n::{UiLanguage, tr};
 use crate::mcp::{ANSWER_TIMEOUT, Asks, McpHost, McpStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
 use crate::note::{Language, Note};
 use crate::notes::Notes;
@@ -158,7 +160,7 @@ fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult,
 #[tauri::command]
 fn list_archives(state: State<'_, AppState>) -> Result<Vec<ArchiveEntry>, CommandError> {
     let dir = state.notes.archive_dir()?;
-    archive::list(&dir).map_err(|e| CommandError::io("アーカイブの一覧を読めません", &e))
+    archive::list(&dir).map_err(|e| CommandError::io(tr("アーカイブの一覧を読めません", "couldn't list the archives"), &e))
 }
 
 #[tauri::command]
@@ -172,8 +174,8 @@ fn restore_archive(state: State<'_, AppState>, name: String, duration_ms: i64) -
 #[tauri::command]
 fn open_archive_folder(state: State<'_, AppState>) -> Result<String, CommandError> {
     let dir = state.notes.archive_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("アーカイブのフォルダを作れません", &e))?;
-    archive::open_in_file_manager(&dir).map_err(|e| CommandError::io("フォルダを開けません", &e))?;
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::io(tr("アーカイブのフォルダを作れません", "couldn't create the archive folder"), &e))?;
+    archive::open_in_file_manager(&dir).map_err(|e| CommandError::io(tr("フォルダを開けません", "couldn't open the folder"), &e))?;
     Ok(dir.to_string_lossy().into_owned())
 }
 
@@ -202,11 +204,11 @@ fn run_code(
     if let Some(rid) = &request_id
         && !state.runs.started(rid)
     {
-        return Err(CommandError::invalid("この頼みはもう承認できません (断った・終わった・AI の側で忘れた)"));
+        return Err(CommandError::invalid(tr("この頼みはもう承認できません (断った・終わった・AI の側で忘れた)", "this request can no longer be approved (declined, finished, or forgotten by the AI)")));
     }
     let started = start_run(&app, &state, &id, language, &content, request_id.clone());
     if let (Err(e), Some(rid)) = (&started, &request_id) {
-        state.runs.failed(rid, &e.message);
+        state.runs.failed(rid, e.message.current());
     }
     started
 }
@@ -219,8 +221,8 @@ fn start_run(
     content: &str,
     request_id: Option<String>,
 ) -> Result<RunStarted, CommandError> {
-    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
-    let cache = app.path().app_cache_dir().map_err(|e| CommandError::invalid(format!("一時のフォルダが引けません: {e}")))?;
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
+    let cache = app.path().app_cache_dir().map_err(|e| CommandError::invalid(tr(format!("一時のフォルダが引けません: {e}"), format!("couldn't find the temporary folder: {e}"))))?;
     let settings = run::load_settings(&run::settings_path(&data))?;
     // 先に言語を確かめる (Python・Lean でなければファイルも書かない)
     run::plan(&settings, language, std::path::Path::new(""))?;
@@ -259,31 +261,31 @@ fn stop_run(state: State<'_, AppState>, run_id: String) {
 
 #[tauri::command]
 fn run_settings(app: tauri::AppHandle) -> Result<run::RunSettings, CommandError> {
-    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
     run::load_settings(&run::settings_path(&data))
 }
 
 #[tauri::command]
 fn set_run_settings(app: tauri::AppHandle, settings: run::RunSettings) -> Result<run::RunSettings, CommandError> {
-    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
     run::save_settings(&run::settings_path(&data), settings)
 }
 
 /// 設定画面の「確かめる」(spec 05 D5)。'{道} --version' の 1 行目
 #[tauri::command]
 async fn check_runtime(app: tauri::AppHandle, kind: String) -> Result<RuntimeVersion, CommandError> {
-    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(format!("設定のフォルダが引けません: {e}")))?;
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
     let s = run::load_settings(&run::settings_path(&data))?;
     let program = match kind.as_str() {
         "python" => s.python,
         "lean" => s.lean,
         "lake" => s.lake,
-        _ => return Err(CommandError::invalid(format!("知らない種類です ({kind})"))),
+        _ => return Err(CommandError::invalid(tr(format!("知らない種類です ({kind})"), format!("unknown kind ({kind})")))),
     };
     let task = tauri::async_runtime::spawn_blocking(move || run::version_of(&program));
     match tokio::time::timeout(Duration::from_secs(30), task).await {
         Ok(Ok(r)) => r.map(|version| RuntimeVersion { version }),
-        _ => Err(CommandError::invalid("30 秒待っても答えがありません")),
+        _ => Err(CommandError::invalid(tr("30 秒待っても答えがありません", "no answer after waiting 30 seconds"))),
     }
 }
 
@@ -291,6 +293,13 @@ async fn check_runtime(app: tauri::AppHandle, kind: String) -> Result<RuntimeVer
 #[tauri::command]
 fn answer_replace(state: State<'_, AppState>, request_id: String, result: serde_json::Value) {
     state.asks.answer(&request_id, result);
+}
+
+/// 表示の言語 (spec 06 D4)。画面は起動時 (window_ready の前) と切り替えたときに呼ぶ
+#[tauri::command]
+fn set_ui_language(app: AppHandle, lang: UiLanguage) {
+    i18n::set(lang);
+    tray::relabel(&app);
 }
 
 #[tauri::command]
@@ -493,6 +502,7 @@ pub fn run() {
             set_mcp_port,
             regenerate_mcp_token,
             mcp_connect_line,
+            set_ui_language,
             tray::window_ready,
             tray::quit_app,
             tray::raise_window,

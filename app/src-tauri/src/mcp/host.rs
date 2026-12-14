@@ -9,6 +9,7 @@ use super::server::McpServer;
 use super::token::Token;
 use super::{DEFAULT_PORT, McpStatus, OnStatus, Screen};
 use crate::error::CommandError;
+use crate::i18n::{Text, tr};
 use crate::notes::Notes;
 use crate::store::write_atomic;
 
@@ -33,15 +34,23 @@ impl Default for McpSettings {
 }
 
 /// 設定を読む。無ければ既定 (書かない)。読めない・形が違えば中身を載せない文で断る (Fuseforks #70 — 上書きしない)
-fn load_settings(path: &Path) -> Result<McpSettings, String> {
-    let malformed = || format!("MCP の設定 ({}) の形が違うので待ち受けません。直すか消してください", path.display());
+fn load_settings(path: &Path) -> Result<McpSettings, Text> {
+    let malformed = || {
+        tr(
+            format!("MCP の設定 ({}) の形が違うので待ち受けません。直すか消してください", path.display()),
+            format!("the MCP settings ({}) are malformed, so MCP is off. Fix or delete the file", path.display()),
+        )
+    };
     match std::fs::read(path) {
         Ok(bytes) => {
             let s: McpSettings = serde_json::from_slice(&bytes).map_err(|_| malformed())?;
             if s.allowed_hosts.iter().all(|h| is_host_name(h)) { Ok(s) } else { Err(malformed()) }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(McpSettings::default()),
-        Err(e) => Err(format!("MCP の設定 ({}) を読めないので待ち受けません: {e}", path.display())),
+        Err(e) => Err(tr(
+            format!("MCP の設定 ({}) を読めないので待ち受けません: {e}", path.display()),
+            format!("couldn't read the MCP settings ({}), so MCP is off: {e}", path.display()),
+        )),
     }
 }
 
@@ -118,9 +127,9 @@ impl McpHost {
         let path = self.settings_path();
         let mut s = load_settings(&path).map_err(|m| CommandError::new(crate::error::ErrorCode::Io, m))?;
         f(&mut s);
-        std::fs::create_dir_all(&self.dir).map_err(|e| CommandError::io("MCP の設定のフォルダを作れません", &e))?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| CommandError::io(tr("MCP の設定のフォルダを作れません", "couldn't create the MCP settings folder"), &e))?;
         let bytes = serde_json::to_vec_pretty(&s).expect("設定は JSON にできる");
-        write_atomic(&path, &bytes).map_err(|e| CommandError::io("MCP の設定を書けません", &e))?;
+        write_atomic(&path, &bytes).map_err(|e| CommandError::io(tr("MCP の設定を書けません", "couldn't write the MCP settings"), &e))?;
         Ok(self.apply().await)
     }
 
@@ -130,7 +139,7 @@ impl McpHost {
 
     pub async fn set_port(&mut self, port: u16) -> Result<McpStatus, CommandError> {
         if port < 1024 {
-            return Err(CommandError::invalid("ポートは 1024〜65535 で選んでください"));
+            return Err(CommandError::invalid(tr("ポートは 1024〜65535 で選んでください", "choose a port from 1024 to 65535")));
         }
         self.change(|s| s.port = port).await
     }

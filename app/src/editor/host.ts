@@ -38,6 +38,7 @@ import { platform } from '../lib/platform';
 import { KeyMacro, type MacroInfo } from './macro';
 import { loadLanguage } from './languages';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
+import { t } from '../i18n';
 
 export const SAVE_DELAY_MS = 300;
 const TEXT_LISTENER_DELAY_MS = 150;
@@ -264,7 +265,7 @@ export class EditorHost {
   replaceIn(note: Note, pattern: string, replacement: string, flags: string): ReplaceAnswer {
     const active = note.id === this.activeId;
     const state = active ? this.view.state : this.stateOf(note);
-    if (state.readOnly) return { error: { code: 'invalid_argument', message: 'フォームのタブは書き換えられません' } };
+    if (state.readOnly) return { error: { code: 'invalid_argument', message: 'form tabs cannot be modified' } };
     const r = regexReplace(state.doc.toString(), pattern, replacement, flags);
     if ('error' in r) return r;
     if (r.change) {
@@ -351,7 +352,7 @@ export class EditorHost {
         try {
           await navigator.clipboard.writeText(text);
         } catch {
-          this.cb.onMessage('クリップボードに写せません', true);
+          this.cb.onMessage(t('editor.clipboardWriteFailed'), true);
         }
         return;
       }
@@ -361,7 +362,7 @@ export class EditorHost {
         try {
           text = await navigator.clipboard.readText();
         } catch {
-          this.cb.onMessage(`貼り付けられません — ${PASTE_KEY} で貼り付けてください`, true);
+          this.cb.onMessage(t('editor.pasteFailed', { key: PASTE_KEY }), true);
           return;
         }
         if (text) this.macro.unrecorded(() => clipboardIn(view, text));
@@ -381,7 +382,7 @@ export class EditorHost {
       try {
         this.sqlFormat = await import('./sqlformat');
       } catch (e) {
-        this.cb.onMessage(`SQL の整形を読めません: ${e instanceof Error ? e.message : String(e)}`, true);
+        this.cb.onMessage(t('editor.sqlLoadFailed', { reason: e instanceof Error ? e.message : String(e) }), true);
         return;
       }
       if (this.activeId !== id) return; // 読んでいる間にタブが変わった
@@ -390,7 +391,7 @@ export class EditorHost {
     const { from, to } = state.selection.main;
     const r = this.sqlFormat.formatSqlRange(state.doc.toString(), from, to);
     if ('error' in r) {
-      this.cb.onMessage(`SQL を整形できません: ${r.error}`, true);
+      this.cb.onMessage(t('editor.sqlFormatFailed', { reason: r.error }), true);
       return;
     }
     if (!r.change) return;

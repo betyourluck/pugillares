@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { RunOutput, RunResult } from '../lib/types';
+import { t } from '../i18n';
 
 /** タブごとの出力。保存しない (閉じる・再起動で消える) */
 export interface RunView {
@@ -13,8 +14,9 @@ export interface RunView {
 }
 
 export function summary(r: RunResult): string {
-  const head = r.killed ? '止めました' : r.exit_code === null ? '終わりました' : `終了コード ${r.exit_code}`;
-  return `${head} · ${(r.duration_ms / 1000).toFixed(2)} 秒${r.truncated ? '（1 MB を超えた分は捨てました）' : ''}`;
+  const head = r.killed ? t('runPane.stopped') : r.exit_code === null ? t('runPane.finished') : t('runPane.exitCode', { code: r.exit_code });
+  const time = t('runPane.seconds', { s: (r.duration_ms / 1000).toFixed(2) });
+  return `${head} · ${time}${r.truncated ? t('runPane.truncated') : ''}`;
 }
 
 export default function RunPane({ view, onClose }: { view: RunView; onClose(): void }) {
@@ -26,13 +28,13 @@ export default function RunPane({ view, onClose }: { view: RunView; onClose(): v
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [view.chunks]);
   const failed = view.error ?? view.result?.error ?? null;
-  const status = view.error ? null : view.result ? summary(view.result) : '実行中…';
+  const status = view.error ? null : view.result ? summary(view.result) : t('runPane.running');
   return (
-    <section className="preview run-pane" role="region" aria-label="出力">
+    <section className="preview run-pane" role="region" aria-label={t('runPane.title')}>
       <header className="run-head">
-        <span className="run-title">出力</span>
+        <span className="run-title">{t('runPane.title')}</span>
         {status && <span className={`run-status ${view.result ? '' : 'running'}`}>{status}</span>}
-        <button className="btn btn-icon" onClick={onClose} aria-label="出力を閉じる" title="出力を閉じる">
+        <button className="btn btn-icon" onClick={onClose} aria-label={t('runPane.close')} title={t('runPane.close')}>
           <X size={14} aria-hidden="true" />
         </button>
       </header>

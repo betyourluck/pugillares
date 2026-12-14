@@ -1,6 +1,7 @@
 // 画面の設定 (data_contract UiPrefs)。localStorage に置く — 起動直後に同期で読めるので、最初の描画から正しいテーマで出せる
 
 import { DURATIONS, LANGUAGES, type Language } from './types';
+import { t, type UiLanguagePref } from '../i18n';
 
 export type Theme = 'dark' | 'light';
 export type PreviewMode = 'off' | 'split';
@@ -32,12 +33,19 @@ export interface Prefs {
   aiSwitchTab: boolean;
   /** 切り替えるとき、窓も前に出すか。aiSwitchTab が false なら効かない (spec 03 D7) */
   aiRaiseWindow: boolean;
+  /** 表示の言語。auto は OS に合わせる (spec 06 D2) */
+  uiLang: UiLanguagePref;
 }
 
-export const FONT_LEVEL_LABELS = ['極小', '小', '標準', '大', '特大'] as const;
+/** 文字サイズの段の名前 (極小・小・標準・大・特大)。今の表示の言語で引く */
+const FONT_LEVEL_KEYS = ['fontLevel.xs', 'fontLevel.s', 'fontLevel.m', 'fontLevel.l', 'fontLevel.xl'] as const;
+export const FONT_LEVEL_COUNT = FONT_LEVEL_KEYS.length;
+export function fontLevelLabel(level: number): string {
+  return t(FONT_LEVEL_KEYS[level] ?? FONT_LEVEL_KEYS[2]);
+}
 /** 各段の比率 (spec 01 D28 — 利用者が選んだ。標準 14 で 11・12・14・18・21) */
 export const FONT_RATIOS = [0.75, 0.875, 1, 1.25, 1.5] as const;
-const MAX_LEVEL = FONT_LEVEL_LABELS.length - 1;
+const MAX_LEVEL = FONT_LEVEL_COUNT - 1;
 export const MIN_FONT = 8;
 export const MAX_FONT = 48;
 /** 既定の書体の並び。Fira Code は合字で |---| が線の絵になる */
@@ -63,6 +71,7 @@ const KEYS = {
   previewZoom: 'pugi.preview_zoom',
   aiSwitchTab: 'pugi.ai_switch_tab',
   aiRaiseWindow: 'pugi.ai_raise_window',
+  uiLang: 'pugi.ui_lang',
 } as const;
 
 export const DEFAULT_PREFS: Prefs = {
@@ -80,6 +89,7 @@ export const DEFAULT_PREFS: Prefs = {
   previewZoom: 100,
   aiSwitchTab: true,
   aiRaiseWindow: false,
+  uiLang: 'auto',
 };
 export const MIN_SPLIT = 0.2;
 export const MAX_SPLIT = 0.8;
@@ -190,7 +200,7 @@ export function normalizePrefs(p: Prefs): Prefs {
   };
 }
 
-/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・プレビュー・仕切りは残す (spec 01 D25)。
+/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・プレビュー・仕切り・表示の言語は残す (spec 01 D25・spec 06)。
  *  AI のタブの切り替えも残す (MCP の設定と同じく別に決めるもの — spec 03 D7) */
 export function resetPrefs(p: Prefs): Prefs {
   return {
@@ -201,6 +211,7 @@ export function resetPrefs(p: Prefs): Prefs {
     splitRatio: p.splitRatio,
     aiSwitchTab: p.aiSwitchTab,
     aiRaiseWindow: p.aiRaiseWindow,
+    uiLang: p.uiLang,
   };
 }
 
@@ -240,6 +251,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
     previewZoom: zoom === null ? DEFAULT_PREFS.previewZoom : clampPreviewZoom(Number.parseInt(zoom, 10)),
     aiSwitchTab: storage.getItem(KEYS.aiSwitchTab) !== 'false',
     aiRaiseWindow: storage.getItem(KEYS.aiRaiseWindow) === 'true',
+    uiLang: parseUiLang(storage.getItem(KEYS.uiLang)),
   });
 }
 
@@ -261,4 +273,9 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.previewZoom, String(p.previewZoom));
   storage.setItem(KEYS.aiSwitchTab, p.aiSwitchTab ? 'true' : 'false');
   storage.setItem(KEYS.aiRaiseWindow, p.aiRaiseWindow ? 'true' : 'false');
+  storage.setItem(KEYS.uiLang, p.uiLang);
+}
+
+function parseUiLang(raw: string | null): UiLanguagePref {
+  return raw === 'ja' || raw === 'en' ? raw : 'auto';
 }

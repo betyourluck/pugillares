@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::i18n::Text;
 use crate::note::Note;
 
 pub use host::McpHost;
@@ -270,5 +271,6 @@ impl Asks {
 pub enum McpStatus {
     Off,
     Listening { port: u16 },
-    Failed { port: u16, message: String },
+    /// message は利用者に見せる文。画面へは今の表示の言語で送る (spec 06 D4)
+    Failed { port: u16, message: Text },
 }
