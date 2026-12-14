@@ -50,7 +50,8 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - uses: tauri-apps/tauri-action@v0
+      - id: tauri
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -68,3 +69,18 @@ jobs:
             - macOS: `pugillares___VERSION___universal.dmg`（実機では確かめていません — README の「動く環境」）
 
             **署名していません。** Windows は SmartScreen の「詳細情報」→「実行」、macOS は初回だけ右クリック →「開く」で開きます。
+
+      # tauri-action は mac の .app を必ず .app.tar.gz にして上げる（自動更新用。pugillares は使わない — spec 01 D31）。
+      # 外す設定が無いので、上げた後で Release から消す。
+      - name: Release から .app.tar.gz を外す
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/$RELEASE_ID/assets" --paginate \
+            --jq '.[] | select(.name | endswith(".app.tar.gz")) | "\(.id) \(.name)"' |
+          while read -r id name; do
+            echo "外す: $name"
+            gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$id"
+          done

@@ -54,7 +54,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`、Mac は `measure-mac.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
 | `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
 | `.github/workflows/ci.yml` | Windows の確認（spec 01 D31）: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request | Windows で通るかを見るとき |
-| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる。bundle は `app/src-tauri/release/*.json` で重ねる | 版を出すとき |
+| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる | 版を出すとき |
 | `README.md`・`LICENSE` | 利用者に見せる説明（日本語だけ）と MIT | 機能を足したら README の「できること」「使い方」「MCP」を直す |
 
 ### spec の一覧
@@ -67,7 +67,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | 04 `specs/04_form.md` | フォーム: AI が JSON Schema を送ると、プレビュー側が入力フォームになり、完了で答えが AI に戻る | rev3（D1〜D6。P0〜P2 着地 — 実機で答えを受け取れた） |
 | 05 `specs/05_run.md` | コードの実行: Python・Lean のタブに ▶、出力は右のペイン、AI からは確認の窓で承認して実行 | rev1（D1〜D10。P1 = spec 03 D8・D9 着地。P2 着地 — 利用者が実機で確かめた。P3 着地 — 利用者が実機で確かめた） |
 
-## 現状（2026-12-13）
+## 現状（2026-12-14）
 
 - **P1（揮発メモの本体）を実装した**（`app/`）。Rust のテスト 20 本・画面のテスト 13 本が緑。起動時間は入力できるまで中央値 919 ms
   （D9 の目安 1.1 秒以内）。Done の残りは、利用者が Windows の実機で使って確かめることと、Mac のランナー（リポジトリ待ち）。
@@ -107,7 +107,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **アプリのアイコンを利用者の絵にした**（spec 01 D24。元は `images/image.png`、`npx tauri icon` で作り直す）。実行ファイルは利用者が確かめた。タスクバーは控えの入れ替わり待ち。
 - **設定画面・トレイ常駐・サインインで起動を足した**（spec 01 D25）: タイトルバーの目の右に ⚙。設定画面はエディタの所と入れ替わり（一般・表示・保持期間・言語・MCP）、右上の ← か Esc で戻る。
   ✕ は既定でトレイにしまう（選べる）。文字サイズは 4 段（px は設定で）。MCP の窓は設定画面へ移した（spec 03 D4）。Rust 56 本・画面 73 本。
-  起動時間は差が見分けられない（トレイの絵は画面ができてから作る）。常駐は private 約 210 MB。トレイの操作と自動起動の登録は実機の確認待ち。
+  起動時間は差が見分けられない（トレイの絵は画面ができてから作る）。常駐は private 約 210 MB。トレイ常駐・✕ でしまう・サインインで起動は利用者が実機で確かめた（2026-12-14）。
 - **全消去を外し、タブの右クリック／長押しにメニューを出した**（spec 01 D26）: 閉じる・他のタブを閉じる・右側を閉じる・すべて閉じる・アーカイブにしまう・閉じたタブを開き直す。
   まとめて閉じても確認せず、Ctrl+Shift+T 1 回でまとめて戻す。`delete_all_notes` は外した（data_contract v13）。ルーラーがメニューや一覧の窓の前に出ていたのを直した（failures #13 —
   `isolation` で閉じ込めると起動が約 +50 ms 遅くなったので、CodeMirror の欄の z-index を下げる形）。Rust 55 本・画面 85 本。起動時間は差が見分けられない。利用者が実機で確かめた（2026-12-13）。
@@ -130,7 +130,7 @@ Windows のメモ帳はバグが多く機能が少ない。
   道は設定画面の「実行」（Rust の `run.json`。画面は道を渡さない）、Lake のプロジェクトを書けば `lake env lean`。Lean は `--json` で読み、誤りは赤・警告は琥珀色（D9）。Rust 76 本・画面 125 本。起動時間は見分けられない。実行ファイル 19.17 MB（+0.29 MB）。利用者が実機で確かめた。
 - **AI から実行を頼めるようにした**（spec 05 P3・D7・D10・data_contract v25）: MCP の `run_note` で確認の窓（本文の全部）が出て、利用者が「実行」を押したときだけ、窓に出した本文が動く。結果は `get_run_result` でも取れる。道具は 11。Rust 80 本・画面 127 本。起動時間は見分けられない。実行ファイル 19.29 MB（+0.12 MB）。利用者が実機で確かめた（実行・断る）。
 - **README・LICENSE（MIT）・Windows の CI・配布の workflow を足した**（spec 01 D31）: README は日本語だけ、配布は署名なしで Release の下書きまで、winget は英語の UI ができるまで登録しない。
-- GitHub に公開して push 済み（main）。残り: D25 のトレイ・✕ でしまう・サインインで起動の実機の確認 / Mac で `window_ready`・`list_notes` が遅い理由（IPC そのものか中身か — spec 01「P1 の結果 — Mac」の内訳）。
+- GitHub に公開して push 済み（main）。残り: Mac で `window_ready`・`list_notes` が遅い理由（IPC そのものか中身か — spec 01「P1 の結果 — Mac」の内訳）。
 
 ## コマンド
 
