@@ -6,7 +6,12 @@ export function mark(name: string): void {
   benchMarks[name] = performance.timeOrigin + performance.now();
 }
 
-/** 送る形。nav_start は WebKit / WebView2 がページを開き始めた時刻 */
+/** 送る形。nav_start は WebKit / WebView2 がページを開き始めた時刻。
+ *  描画の時刻 (first-paint・first-contentful-paint) は取れた分だけ足す (v29 — 取れない WebView もある) */
 export function collectMarks(): Record<string, number> {
-  return { nav_start: performance.timeOrigin, ...benchMarks };
+  const paint: Record<string, number> = {};
+  for (const e of performance.getEntriesByType?.('paint') ?? []) {
+    paint[e.name.replace(/-/g, '_')] = performance.timeOrigin + e.startTime;
+  }
+  return { nav_start: performance.timeOrigin, ...benchMarks, ...paint };
 }
