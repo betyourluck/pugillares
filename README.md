@@ -94,8 +94,8 @@ AI はタブを閉じられません。アーカイブを戻すのも利用者�
 
 メモは 1 枚 1 ファイルで、ここに置かれます。
 
-- Windows: `%APPDATA%\dev.pugillares.app\notes\`
-- macOS: `~/Library/Application Support/dev.pugillares.app/notes/`
+- Windows: `%APPDATA%\jp.outcasts.pugillares\notes\`
+- macOS: `~/Library/Application Support/jp.outcasts.pugillares/notes/`
 
 期限が来たメモはファイルを消して消えます。**SSD ではウェアレベリングのため、消したデータが物理的に残ることがあります。**
 パスワードや秘密の鍵のように、確実に消えなければ困るものの置き場には使わないでください。

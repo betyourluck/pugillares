@@ -45,7 +45,7 @@ foreach ($v in $Variants) {
   $exe = Join-Path $BinDir "p0-$v.exe"
   if (-not (Test-Path $exe)) { Write-Warning "無い: $exe"; continue }
   $size = (Get-Item $exe).Length
-  $dataDir = Join-Path $env:LOCALAPPDATA "dev.pugillares.p0.$v"
+  $dataDir = Join-Path $env:LOCALAPPDATA "jp.outcasts.pugillares.p0.$v"
   for ($i = 1; $i -le $Runs; $i++) {
     if ($i -eq 1 -and (Test-Path $dataDir)) { Remove-Item -Recurse -Force $dataDir }
     $runId = "$v-$i"

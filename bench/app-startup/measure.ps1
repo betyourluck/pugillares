@@ -55,7 +55,7 @@ foreach ($v in $Variants) {
   $exe = Join-Path $BinDir "app-$v.exe"
   if (-not (Test-Path $exe)) { Write-Warning "無い: $exe (先に build.ps1)"; continue }
   $size = (Get-Item $exe).Length
-  $id = "dev.pugillares.bench.$v"
+  $id = "jp.outcasts.pugillares.bench.$v"
   $dataDirs = @((Join-Path $env:APPDATA $id), (Join-Path $env:LOCALAPPDATA $id))
   for ($i = 1; $i -le $Runs; $i++) {
     if ($i -eq 1) { foreach ($d in $dataDirs) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } } }

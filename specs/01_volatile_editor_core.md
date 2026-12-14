@@ -96,6 +96,7 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
   - 桁のルーラー（#11 — U7-a）は Neo が案を出さずに「残すか？」と聞いていたので、「案のとおり」では決めず、別に聞いた → D14。
 - **D13 P1 の設計 rev1 を採る（2026-12-10 利用者の決定 — 同じ発言）。** メモは Rust 側に 1 メモ 1 ファイル（案 A2）、
   期限切れの判定は Rust だけ、identifier は `dev.pugillares.app`（以後変えない）。形は data_contract.yaml v4。
+  （2026-12-14 D32 で identifier を `jp.outcasts.pugillares` に変えた）
 - **D15 窓は起動してすぐ出す（2026-12-10 利用者の決定 — U10）。** 利用者の言葉: 「すぐ出すのまま」。P1 で測った 2 形のうち、
   入力できるまでが速い方（窓 86 ms・入力 919 ms。画面ができてから出す形は窓 838 ms・入力 1038 ms）。引き換えに、画面ができるまでの
   約 0.8 秒は窓が描かれる途中の状態で見える。窓を出す呼び出し（`showWindow`）と 3 秒の保険は残す — 窓が出ていれば何もしないので
@@ -118,7 +119,7 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
   「このままで副題をつければいいか」。ラテン語の名は日本人に印象が薄く読みも迷うので、副題で中身を伝える。
   名前を変えると identifier（D13）・アーカイブのフォルダ・MCP のサーバ名が変わるので、変えない方が安い。GitHub は `betyourluck/pugillares`（公開）。
   - （2026-12-14 追記）README の見出しは「Outcasts Pugillares」（利用者が 84f4e91 で直した）。利用者「README の見出しだけ」— アプリの名前は pugillares のまま。
-    窓の題・identifier・アーカイブのフォルダ・MCP のサーバ名・配布物の名前は変えない。
+    窓の題・アーカイブのフォルダ・MCP のサーバ名・配布物の名前は変えない（identifier は同日 D32 で変えた — 名前とは別の裁定）。
 - **D19 タイトルバーは画面側で描き、タブ列と一体にする（2026-12-11 利用者裁定 — 2 つの問いにどちらも推した案）。** 利用者の言葉:
   「Fuseforks などのようにウインドウタイトルバーは WebForm で作りたい。そのほうが改造がらくなので」。
   - Windows: OS のタイトルバーを外す（`decorations: false`。縁の影と縁でのリサイズは Tauri の `shadow` で残る）。タブ列の空いた所
@@ -361,6 +362,19 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
     dmg を作る途中で `.app` ができると Neo は読んだ — 確かめていない）。そこで mac のジョブの最後に、Release から名前が `.app.tar.gz` で終わるものを消す手順を置いた。
     v0.1.0 に載っていた `pugillares_universal.app.tar.gz` は手で消した。workflow の手順は次の版を出すときに初めて動く（v0.1.0 で流し直すと公開済みの版に上げ直すので流していない）。
 
+- **D32 identifier を `jp.outcasts.pugillares` に変える（2026-12-14 利用者の決定）。** 利用者の言葉: 「ごめんここはドメイン変えたい。ダウンロードされていないので今のうちだし」。
+  D13 の「変えない」を改める。v0.1.0 は `dev.pugillares.app` のまま出ているが、まだ誰も入れていない（利用者）。次の版から新しい identifier。
+  - 置き場が変わるもの: `app_data_dir`（`notes/`・`mcp_token`・`mcp.json`・`run.json`・窓の位置）と、画面の `localStorage`（WebView2 は
+    `%LOCALAPPDATA%\{identifier}\EBWebView`）。何もしないとメモは空、設定は既定、MCP の鍵は作り直し（登録した AI がつながらない）になる。
+  - 変わらないもの: アーカイブのフォルダ（ドキュメント\pugillares）・MCP のサーバ名とポート・productName（`pugillares`）。サインインで起動の登録は
+    productName から名前を取るので変わらない見込み（Neo の読み — 確かめていない）。
+  - 引き継ぎ（利用者が案 A を選んだ）: コードは書かない。利用者の機械で一度だけ、アプリを閉じて `%APPDATA%\dev.pugillares.app` と
+    `%LOCALAPPDATA%\dev.pugillares.app` の中身を新しい名前のフォルダへ写す。古いフォルダは新しい版で確かめてもらうまで消さない。
+    案 B（Rust の起動時に古い置き場から写す）は、引き継ぐのがこの機械だけなのに起動の道筋へ確認がずっと残るので採らなかった（D9）。
+  - 計測用の identifier も `jp.outcasts.pugillares.bench.<形>`・`jp.outcasts.pugillares.p0.<形>` にそろえた（`bench/`、`macos.yml`）。
+    計測の結果のファイルに残る古い名前は、その時の記録なので直さない。
+  - 副産物: Mac で `.app` で終わる identifier に出ていた Tauri の警告が消える。
+
 ## 案（未裁定 — 2026-12-10 に Neo が示したもの）
 
 - ~~A1 器は Tauri 2 + Rust~~ → D6。
@@ -539,7 +553,7 @@ Verificator・gifrecord）。以下の「← 」はそこで踏んだ罠。
 - 読めないファイル（壊れた JSON）は消さずに `<id>.json.broken` へ名前を変えて脇に置き、7 日（保持期間の最長）たったら消す。
   黙って消すと、壊れた原因が分からないまま中身も失う。
 - メモを消すのはファイルの削除。SSD では物理的に残りうる（前身の注意書きと同じ。README に書く）。
-- **identifier は最初に決めて変えない**（案: `dev.pugillares.app`）。identifier を変えると `app_data_dir` も画面の保存場所も
+- **identifier は最初に決めて変えない**（案: `dev.pugillares.app`。2026-12-14 D32 で配布の前に `jp.outcasts.pugillares` へ一度だけ変えた）。identifier を変えると `app_data_dir` も画面の保存場所も
   別の場所になり、メモが消える。← Kataribe → Lorekeel の改名で設定が消えた。
 - 画面の設定（テーマ・文字サイズ・ルーラー・プレビュー）は画面の `localStorage`。起動直後に同期で読めるので、最初の描画から
   正しいテーマで出せる。MCP から見る必要もない。

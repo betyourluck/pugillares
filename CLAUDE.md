@@ -24,7 +24,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 
 - **Tauri 2 + React（画面）+ Rust（バックエンド）**（spec 01 D6・D8）。エディタ部品は CodeMirror 6（D7）。
 - メモは Rust 側（`app_data_dir/notes/` に 1 メモ 1 ファイル）。期限切れを決めるのは Rust だけ。identifier は
-  `dev.pugillares.app` で変えない（spec 01 D13、形は data_contract の NoteStore）。
+  `jp.outcasts.pugillares` でこれ以上変えない（spec 01 D32 — 配布の前に D13 の `dev.pugillares.app` から一度だけ変えた。形は data_contract の NoteStore）。
 - MCP は GUI のプロセスの中の Streamable HTTP（`127.0.0.1:39643/mcp`、鍵・Host・Origin を確かめる — spec 03 D2）。
   tailnet から使うときは `tailscale serve` で中継し、`mcp.json` の `allowedHosts` に MagicDNS 名を書く（D6。bind は変えない）。
   AI は読むことと新しいタブに書くことだけ（D1）。形は data_contract の `McpServer`・`McpTools`。
@@ -139,7 +139,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - `npm install` — 初回
 - `npm test` — 画面のテスト（vitest）。`npm run typecheck` — 型
 - `cargo test` / `cargo clippy --all-targets` — `app/src-tauri/` で。Rust のテスト
-- `npx tauri dev` — 開発用に起動（Vite は 1421 番）。**本物のメモ（identifier `dev.pugillares.app`）を使う**
+- `npx tauri dev` — 開発用に起動（Vite は 1421 番）。**本物のメモ（identifier `jp.outcasts.pugillares`）を使う**
 - `npx tauri build --no-bundle` — `app/src-tauri/target/release/pugillares.exe`
 - 起動時間: `pwsh -File bench/app-startup/build.ps1` → `pwsh -File bench/app-startup/measure.ps1`
 - Mac: `gh workflow run macos.yml`（`main` への push でも流れる）→ `gh run download <id> -n macos-startup`

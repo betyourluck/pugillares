@@ -24,8 +24,8 @@ $lib = Join-Path $HOME 'Library'
 
 # 測る相手。知らせの環境変数は製品 (BenchHook) と P0 (p0_ready) で名前が違う。
 # bundle にしない実行ファイルなので、WebKit が identifier ではなく実行ファイルの名前で置くこともある。データフォルダはどちらも消す
-$apps = @([pscustomobject]@{ name = 'app-visible'; exe = $Exe; env = 'PUGI_BENCH'; ids = @('dev.pugillares.bench.visible', (Split-Path $Exe -Leaf)) })
-if ($Blank) { $apps += [pscustomobject]@{ name = 'p0-blank'; exe = $Blank; env = 'PUGI_P0'; ids = @('dev.pugillares.p0.blank', (Split-Path $Blank -Leaf)) } }
+$apps = @([pscustomobject]@{ name = 'app-visible'; exe = $Exe; env = 'PUGI_BENCH'; ids = @('jp.outcasts.pugillares.bench.visible', (Split-Path $Exe -Leaf)) })
+if ($Blank) { $apps += [pscustomobject]@{ name = 'p0-blank'; exe = $Blank; env = 'PUGI_P0'; ids = @('jp.outcasts.pugillares.p0.blank', (Split-Path $Blank -Leaf)) } }
 foreach ($a in $apps) { if (-not (Test-Path $a.exe)) { throw "無い: $($a.exe)" } }
 
 function Get-UnixMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }

@@ -1,5 +1,5 @@
 # spec 01 P1: 製品 (app/) を計測用の identifier でビルドし、C: (NVMe) にコピーする。
-# identifier を変えるのは、計測が利用者の本物のメモ (dev.pugillares.app) に触らないため。
+# identifier を変えるのは、計測が利用者の本物のメモ (jp.outcasts.pugillares) に触らないため。
 # 使い方: pwsh -File build.ps1 [-Variants visible,hidden]
 param(
   [string[]]$Variants = @('visible', 'hidden'),
