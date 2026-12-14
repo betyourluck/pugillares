@@ -98,7 +98,11 @@ struct ContentSaved {
 
 #[tauri::command]
 fn list_notes(state: State<'_, AppState>) -> Vec<Note> {
-    state.notes.store().list(system_now_ms())
+    // 入口と出口の時刻 (data_contract BenchHook.marks v27 — Mac で画面から呼んで返るまでが遅い内訳を分ける)
+    bench::mark("list_notes_in");
+    let notes = state.notes.store().list(system_now_ms());
+    bench::mark("list_notes_out");
+    notes
 }
 
 #[tauri::command]

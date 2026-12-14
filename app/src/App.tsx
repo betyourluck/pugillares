@@ -404,6 +404,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     if (initialPrefs.preview === 'split') host.setTextListener(setPreviewText);
 
     (async () => {
+      mark('list_notes_call');
       let list = await api.listNotes();
       if (cancelled) return;
       if (list.length === 0) {
@@ -420,6 +421,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       host.focus();
       mark('opened');
       // 窓を隠したまま起動する形では、ここで初めて窓が出る (サインインで起動したときは出さない)。出てから「入力できる」を知らせる
+      mark('window_ready_call');
       await api.windowReady().catch(() => {});
       if (cancelled) return;
       mark('window_ready');

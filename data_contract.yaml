@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 26
+  version: 27
   updated: 2026-12-14
   changes:
+    - "v27 (2026-12-14, spec 01 D5 の内訳の続き): BenchHook.marks に list_notes・window_ready の行き・中身・帰りを分ける段を足した (画面の *_call、Rust の *_in・*_out)。Rust の段は最初の 1 回だけ覚える"
     - "v26 (2026-12-14, spec 01 D32): NoteStore.identifier を dev.pugillares.app から jp.outcasts.pugillares に変えた (配布物を誰も入れていないうちに)。引き継ぐコードは書かない — 利用者の機械のフォルダを一度だけ写す。計測用も jp.outcasts.pugillares.bench.<形>・jp.outcasts.pugillares.p0.<形>"
     - "v25 (2026-12-13, spec 05 D7・D10): McpTools に run_note・get_run_result、events に run_requested、commands に deny_run_request、run_code に request_id? を足した。RunRequest の状態"
     - "v24 (2026-12-13, spec 05 D9): run_output の stream に warning を足した。Lean は --json で起こし、1 通ずつ読んで #eval は stdout・誤りは stderr・警告は warning にする。出力の中の一時ファイルの道は「このタブ」にする"
@@ -318,7 +319,7 @@ BenchHook:
     PUGI_BENCH_RUN: "行に入れる回の名前 (台本が付ける)"
     PUGI_BENCH_EXIT: "'1' なら書いた後に終わる"
   line: "{ variant: 'app', run, pid, main_unix_ms, ready_unix_ms, marks } — bench/p0-startup の ready.jsonl からメモリの 2 つ (mem_tree_bytes・proc_count) を除き、marks を足した形"
-  marks: # 起動の各段の UNIX ミリ秒 (spec 01 D5 の内訳 — Mac のランナーで製品が blank より約 1.5 秒遅い理由を測る)。取れなかった段は書かない
+  marks: # 起動の各段の UNIX ミリ秒 (spec 01 D5 の内訳 — Mac のランナーで製品が blank より約 1.5 秒遅い理由を測る)。取れなかった段は書かない。Rust の段は最初の 1 回だけ覚える (v27 — list_notes は起動の後も呼ばれる)
     setup_start: "Rust: setup の始め (プラグインを組み込んだ後)"
     window_built: "Rust: 主窓を作った (create_main_window の後)"
     setup_end: "Rust: setup の終わり"
@@ -327,8 +328,14 @@ BenchHook:
     main_eval: "画面: main.tsx の本文 (全モジュールを評価した — React の描画の前)"
     app_effect: "画面: 起動の effect の始め (React の最初の描画の後)"
     host_created: "画面: EditorHost (CodeMirror) ができた"
+    list_notes_call: "画面: list_notes を呼ぶ直前 (v27)"
+    list_notes_in: "Rust: list_notes の入口 (v27)"
+    list_notes_out: "Rust: list_notes の出口 — 返す値を作った後 (v27)"
     notes_listed: "画面: list_notes が返った (無ければ create_note の後)"
     opened: "画面: 最初のメモを開いて focus した"
+    window_ready_call: "画面: window_ready を呼ぶ直前 (v27)"
+    window_ready_in: "Rust: window_ready の入口 (v27)"
+    window_ready_shown: "Rust: window_ready の中で窓の show() が返った — 出口と同じ (v27)"
     window_ready: "画面: window_ready が返った"
   p0_line: "bench/p0-startup の行にも nav_start_unix_ms・script_unix_ms を足した (同じ意味。blank と区間を並べるため)"
   measure: "bench/app-startup/build.ps1 と measure.ps1 (計測用の identifier jp.outcasts.pugillares.bench.<形> でビルドし、利用者のメモに触らない)。Mac は .github/workflows/macos.yml が計測用の版を作り measure-mac.ps1 で測る (t_ready だけ — spec 01 D5)。区間の中央値は marks.ps1 (どちらの OS でも)"

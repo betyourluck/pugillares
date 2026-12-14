@@ -5,7 +5,7 @@
 # 使い方: pwsh -File marks.ps1 -Dir <結果のフォルダ>  (summary は <Dir>/marks.csv にも書く)
 param([Parameter(Mandatory)][string]$Dir)
 $ErrorActionPreference = 'Stop'
-$order = @('setup_start', 'window_built', 'setup_end', 'nav_start', 'script', 'main_eval', 'app_effect', 'host_created', 'notes_listed', 'opened', 'window_ready', 'ready')
+$order = @('setup_start', 'window_built', 'setup_end', 'nav_start', 'script', 'main_eval', 'app_effect', 'host_created', 'list_notes_call', 'list_notes_in', 'list_notes_out', 'notes_listed', 'opened', 'window_ready_call', 'window_ready_in', 'window_ready_shown', 'window_ready', 'ready')
 
 function Get-Median([double[]]$xs) {
   if (-not $xs -or $xs.Count -eq 0) { return $null }

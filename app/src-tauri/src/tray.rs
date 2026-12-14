@@ -115,12 +115,15 @@ fn request_quit(app: &AppHandle) {
 /// 画面ができた。窓を出す。ただしサインインで起動したときは出さない (トレイで待つ)
 #[tauri::command]
 pub fn window_ready(app: AppHandle, launch: State<'_, Launch>) {
+    // 入口と show() の後の時刻 (data_contract BenchHook.marks v27 — Mac で画面から呼んで返るまでが遅い内訳を分ける)
+    crate::bench::mark("window_ready_in");
     build_tray_later(&app, TRAY_DELAY);
     if !launch.hidden
         && let Some(w) = app.get_webview_window("main")
     {
         let _ = w.show();
     }
+    crate::bench::mark("window_ready_shown");
 }
 
 /// AI が足したタブへ切り替えるとき、窓も前に出す (spec 03 D7)。トレイの「開く」と同じ

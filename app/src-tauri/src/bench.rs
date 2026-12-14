@@ -15,10 +15,17 @@ pub fn mark_main() {
     let _ = MAIN_UNIX_MS.set(crate::store::system_now_ms());
 }
 
-/// 起動の 1 段の時刻を覚える。計測しないときも呼ばれるが、時刻を 1 つ取るだけ
+/// 起動の 1 段の時刻を覚える。計測しないときも呼ばれるが、時刻を 1 つ取るだけ。
+/// 覚えるのは最初の 1 回だけ (list_notes のように起動の後も呼ばれるコマンドの段があるので、増えも上書きもしない — data_contract v27)
 pub fn mark(name: &'static str) {
     if let Ok(mut m) = RUST_MARKS.lock() {
-        m.push((name, crate::store::system_now_ms()));
+        push_first(&mut m, name, crate::store::system_now_ms());
+    }
+}
+
+fn push_first(m: &mut Vec<(&'static str, i64)>, name: &'static str, t: i64) {
+    if !m.iter().any(|(n, _)| *n == name) {
+        m.push((name, t));
     }
 }
 
@@ -73,6 +80,16 @@ pub fn bench_ready(app: tauri::AppHandle, marks: Option<BTreeMap<String, f64>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stage_keeps_only_its_first_time() {
+        // list_notes は起動の後も呼ばれる。起動の段は最初の 1 回で、後の呼び出しで上書きも増えもしない (data_contract v27)
+        let mut m = Vec::new();
+        push_first(&mut m, "list_notes_in", 100);
+        push_first(&mut m, "list_notes_out", 101);
+        push_first(&mut m, "list_notes_in", 500);
+        assert_eq!(m, vec![("list_notes_in", 100), ("list_notes_out", 101)]);
+    }
 
     #[test]
     fn ready_line_carries_rust_and_page_marks_as_whole_unix_ms() {
