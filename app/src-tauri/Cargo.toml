@@ -1,6 +1,6 @@
 [package]
 name = "pugillares"
-version = "0.1.0"
+version = "0.2.0"
 description = "時間が来ると消える書き捨てのエディタ"
 edition = "2024"
 license = "MIT"
