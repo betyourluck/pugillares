@@ -901,6 +901,11 @@ describe('App', () => {
     expect(bar.classList.contains('shown')).toBe(false);
     fireEvent.mouseMove(pane, { clientX: 960, clientY: 300 });
     expect(bar.classList.contains('shown')).toBe(true);
+    // 端の幅は 96px (2026-12-15 に 56px から広げた — 利用者「ホバー判定が小さい」)
+    fireEvent.mouseMove(pane, { clientX: 895, clientY: 300 });
+    expect(bar.classList.contains('shown')).toBe(false);
+    fireEvent.mouseMove(pane, { clientX: 910, clientY: 300 });
+    expect(bar.classList.contains('shown')).toBe(true);
     fireEvent.mouseLeave(pane);
     expect(bar.classList.contains('shown')).toBe(false);
   });

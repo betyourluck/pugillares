@@ -6,8 +6,8 @@ import { previewZoomStep, type Theme } from '../lib/prefs';
 import { enhance } from './enhance';
 import { t } from '../i18n';
 
-/** 右の端からこの幅にマウスが入ると、大きさの帯が浮かぶ (spec 01 D29) */
-const EDGE_PX = 56;
+/** 右の端からこの幅にマウスが入ると、大きさの帯が浮かぶ (spec 01 D29。2026-12-15 に 56 から広げた) */
+const EDGE_PX = 96;
 
 interface Props {
   text: string;
