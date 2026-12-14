@@ -37,6 +37,8 @@ import type { EditorAction, EditorMenuState } from '../ui/EditorMenu';
 import { platform } from '../lib/platform';
 import { KeyMacro, type MacroInfo } from './macro';
 import { loadLanguage } from './languages';
+import { phrasesExtension } from './phrases';
+import { subscribeLanguage } from '../i18n';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
 import { t } from '../i18n';
 
@@ -178,6 +180,9 @@ export class EditorHost {
   private readonly fontC = new Compartment();
   private readonly rulerC = new Compartment();
   private readonly langC = new Compartment();
+  /** CodeMirror の文言 (検索の欄など) — 表示の言語 (spec 06 D8) */
+  private readonly phrasesC = new Compartment();
+  private readonly unsubscribeLanguage: () => void;
   private readonly macro: KeyMacro;
   /** SQL の整形の部品。初めて整形したときに読む (spec 01 D33 — 起動の道筋に入れない) */
   private sqlFormat: SqlFormatModule | null = null;
@@ -198,6 +203,7 @@ export class EditorHost {
     parent.addEventListener('wheel', this.onWheel, { passive: false });
     // 本文と行番号の所だけ (検索の欄は入力の既定のメニューのまま)
     this.view.scrollDOM.addEventListener('contextmenu', this.onContextMenu);
+    this.unsubscribeLanguage = subscribeLanguage(this.onUiLanguage);
   }
 
   destroy(): void {
@@ -206,6 +212,7 @@ export class EditorHost {
     if (this.textTimer) clearTimeout(this.textTimer);
     this.parent.removeEventListener('wheel', this.onWheel);
     this.view.scrollDOM.removeEventListener('contextmenu', this.onContextMenu);
+    this.unsubscribeLanguage();
     this.view.destroy();
   }
 
@@ -239,6 +246,7 @@ export class EditorHost {
         this.themeC.reconfigure(themeExtension(this.settings.theme)),
         this.fontC.reconfigure(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.reconfigure(this.settings.ruler ? rulerExtension() : []),
+        this.phrasesC.reconfigure(phrasesExtension()),
       ],
     });
     this.cb.onStats(statsOf(this.view.state));
@@ -477,6 +485,7 @@ export class EditorHost {
         this.fontC.of(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.of(this.settings.ruler ? rulerExtension() : []),
         this.langC.of([]),
+        this.phrasesC.of(phrasesExtension()),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && this.activeId) {
             this.schedule(this.activeId);
@@ -524,6 +533,19 @@ export class EditorHost {
     if (now) run();
     else this.textTimer = setTimeout(run, TEXT_LISTENER_DELAY_MS);
   }
+
+  /**
+   * 表示の言語が変わった。CodeMirror は開いている検索の欄を描き直さないので、開いていれば閉じて開き直す
+   * (打ちかけの語は検索の状態に残っている)。開き直すと欄に入力が移るので、元の所へ返す (設定画面で切り替えたとき)
+   */
+  private readonly onUiLanguage = () => {
+    this.view.dispatch({ effects: this.phrasesC.reconfigure(phrasesExtension()) });
+    if (!searchPanelOpen(this.view.state)) return;
+    const focused = document.activeElement;
+    closeSearchPanel(this.view);
+    openSearchPanel(this.view);
+    if (focused instanceof HTMLElement && !this.view.dom.contains(focused)) focused.focus();
+  };
 
   private readonly onContextMenu = (e: MouseEvent) => {
     e.preventDefault();

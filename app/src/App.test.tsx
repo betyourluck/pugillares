@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import type { ArchiveEntry, McpStatus, Note, ReplaceRequest, RunOutput, RunRequested, RunResult } from './lib/types';
@@ -1242,6 +1242,25 @@ describe('App', () => {
       fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Display language' })).getByLabelText('日本語'));
       expect(await screen.findByRole('button', { name: '設定' })).toBeTruthy();
       expect(document.documentElement.lang).toBe('ja');
+    });
+
+    it('エディタの検索の欄 (CodeMirror) も表示の言語に合わせ、開いたまま言語が変わっても付いていく', async () => {
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      fireEvent.click(screen.getByRole('button', { name: '検索' }));
+      const field = () => container.querySelector<HTMLInputElement>('.cm-search input[name=search]');
+      await waitFor(() => expect(field()).not.toBeNull());
+      expect(field()!.placeholder).toBe('検索');
+      const panel = () => container.querySelector<HTMLElement>('.cm-search')!;
+      expect(within(panel()).getByRole('button', { name: '次へ' })).toBeTruthy();
+      expect(within(panel()).getByLabelText('大文字と小文字を区別')).toBeTruthy();
+
+      fireEvent.change(field()!, { target: { value: 'abc' } });
+      const { setLanguage } = await import('./i18n');
+      act(() => setLanguage('en'));
+      await waitFor(() => expect(field()!.placeholder).toBe('Find'));
+      expect(within(panel()).getByRole('button', { name: 'next' })).toBeTruthy();
+      expect(field()!.value).toBe('abc'); // 開き直しても打ちかけの語は残る
     });
   });
 });
