@@ -497,6 +497,12 @@ select {
   flex: 0 0 calc((100% - 5px) * var(--split, 0.5));
 }
 
+/* プレビューをエディタの所まで広げる (spec 01 D34)。エディタは隠すだけで、AI の置き換えと TODO の入れ替えはそのまま効く */
+.workspace.preview-max .editor,
+.workspace.preview-max .splitter {
+  display: none;
+}
+
 .splitter {
   flex: none;
   width: 5px;
@@ -587,6 +593,11 @@ body.resizing {
 .preview-zoom button:hover {
   background: var(--bg-hover);
   color: var(--text-main);
+}
+
+/* 広げるボタンは大きさの − ＋ ↺ と働きが違うので、少し離す (spec 01 D34) */
+.preview-zoom .preview-wide {
+  margin-right: 4px;
 }
 
 .preview-zoom-value {

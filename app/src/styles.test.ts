@@ -40,6 +40,10 @@ describe('styles.css', () => {
     expect(rule('.preview-zoom.shown')).toMatch(/pointer-events:\s*auto/);
   });
 
+  it('プレビューを広げている間は、エディタと仕切りを隠す (spec 01 D34)', () => {
+    expect(css).toMatch(/\n\.workspace\.preview-max \.editor,\s*\n\.workspace\.preview-max \.splitter \{\s*display:\s*none;/);
+  });
+
   it('エディタの所には重なりの層を足さない (isolation は起動を平均 +50 ms 遅くした — failures #13)', () => {
     expect(rule('.workspace')).not.toMatch(/isolation/);
   });

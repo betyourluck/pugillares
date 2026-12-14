@@ -245,7 +245,10 @@
     "zoomIn": "プレビューを拡大",
     "zoomInTitle": "拡大 (Ctrl+ホイール)",
     "zoomReset": "プレビューの大きさを戻す",
-    "zoomResetTitle": "100% に戻す"
+    "zoomResetTitle": "100% に戻す",
+    "wide": "プレビューを広げる",
+    "wideOnTitle": "エディタの所まで広げる (Esc で戻る)",
+    "wideOffTitle": "元の幅に戻す (Esc)"
   },
   "editor": {
     "clipboardWriteFailed": "クリップボードに写せません",

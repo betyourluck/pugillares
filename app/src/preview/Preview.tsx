@@ -1,6 +1,6 @@
 // Markdown の左右分割プレビュー。開いたときにだけ読む (React.lazy — 起動時には読まない)
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { Minus, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw } from 'lucide-react';
 import { renderMarkdown } from './markdown';
 import { previewZoomStep, type Theme } from '../lib/prefs';
 import { enhance } from './enhance';
@@ -16,13 +16,16 @@ interface Props {
   /** 大きさ (%) */
   zoom: number;
   onZoom(zoom: number): void;
+  /** エディタの所まで広げているか (spec 01 D34) */
+  wide: boolean;
+  onToggleWide(): void;
   /** Mermaid の色 (spec 01 D30) */
   theme: Theme;
   /** n 番目 (0 から) の TODO を押した (spec 01 D30) */
   onToggleTask(n: number): void;
 }
 
-export default function Preview({ text, basePx, zoom, onZoom, theme, onToggleTask }: Props) {
+export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide, theme, onToggleTask }: Props) {
   const html = useMemo(() => renderMarkdown(text), [text]);
   const paneRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -93,6 +96,17 @@ export default function Preview({ text, basePx, zoom, onZoom, theme, onToggleTas
         dangerouslySetInnerHTML={{ __html: html }}
       />
       <div ref={barRef} className={`preview-zoom ${shown ? 'shown' : ''}`} role="toolbar" aria-label={t('preview.zoom')}>
+        {/* 窓の最大化 (四角) とは別の意味なので、左の欄を畳む絵 (spec 01 D34) */}
+        <button
+          type="button"
+          className="preview-wide"
+          aria-label={t('preview.wide')}
+          aria-pressed={wide}
+          title={wide ? t('preview.wideOffTitle') : t('preview.wideOnTitle')}
+          onClick={onToggleWide}
+        >
+          {wide ? <PanelLeftOpen size={14} aria-hidden="true" /> : <PanelLeftClose size={14} aria-hidden="true" />}
+        </button>
         <button type="button" aria-label={t('preview.zoomOut')} title={t('preview.zoomOutTitle')} onClick={() => onZoom(previewZoomStep(zoom, -1))}>
           <Minus size={14} aria-hidden="true" />
         </button>

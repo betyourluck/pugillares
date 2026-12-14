@@ -902,6 +902,65 @@ describe('App', () => {
     expect(bar.classList.contains('shown')).toBe(false);
   });
 
+  it('帯のボタンでプレビューをエディタの所まで広げ、もう一度押すと戻る。窓の最大化とは別のボタン (spec 01 D34)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const workspace = container.querySelector('main.workspace') as HTMLElement;
+    const widen = screen.getByRole('button', { name: 'プレビューを広げる' });
+    expect(widen.closest('.preview-zoom')).not.toBeNull();
+    expect(widen.getAttribute('aria-pressed')).toBe('false');
+    expect(workspace.classList.contains('preview-max')).toBe(false);
+
+    fireEvent.click(widen);
+    expect(workspace.classList.contains('preview-max')).toBe(true);
+    expect(widen.getAttribute('aria-pressed')).toBe('true');
+    // 仕切りの割合は変えない
+    expect(workspace.style.getPropertyValue('--split')).toBe('0.5');
+
+    fireEvent.click(widen);
+    expect(workspace.classList.contains('preview-max')).toBe(false);
+    expect(widen.getAttribute('aria-pressed')).toBe('false');
+    // 戻したらエディタで打てる
+    await waitFor(() => expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(true));
+  });
+
+  it('広げている間も AI の足したタブ・TODO の入れ替えが映り、Esc で戻る。プレビューを閉じると覚えていない (spec 01 D34)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const workspace = container.querySelector('main.workspace') as HTMLElement;
+    fireEvent.click(screen.getByRole('button', { name: 'プレビューを広げる' }));
+    expect(workspace.classList.contains('preview-max')).toBe(true);
+
+    // AI が TODO のメモを足す → そのタブへ切り替わっても広げたまま
+    const fromAi: Note = { ...note, id: '3f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '進捗', content: '# 進捗\n\n- [ ] 調べる\n- [ ] 書く', order: 2 };
+    noteAdded!(fromAi);
+    const tab = await screen.findByRole('tab', { name: /進捗/ });
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(container.querySelectorAll('.preview input[data-task]')).toHaveLength(2), { timeout: 5000 });
+    expect(workspace.classList.contains('preview-max')).toBe(true);
+
+    // プレビューの TODO を押すと本文が変わる (エディタは隠れているだけ)
+    fireEvent.click(container.querySelectorAll('.preview input[data-task]')[0]);
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    expect(view.state.doc.toString()).toBe('# 進捗\n\n- [x] 調べる\n- [ ] 書く');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(workspace.classList.contains('preview-max')).toBe(false);
+
+    // 広げたままプレビューを閉じて開き直すと、ふつうの左右
+    fireEvent.click(screen.getByRole('button', { name: 'プレビューを広げる' }));
+    const eye = screen.getByRole('button', { name: 'プレビュー' });
+    fireEvent.click(eye);
+    await waitFor(() => expect(container.querySelector('.preview')).toBeNull());
+    expect(workspace.classList.contains('preview-max')).toBe(false);
+    fireEvent.click(eye);
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    expect(workspace.classList.contains('preview-max')).toBe(false);
+  });
+
   it('タイトルバーの検索で、エディタの検索の欄を開け閉めする (spec 01 D21)', async () => {
     const { container } = start();
     await screen.findByRole('tab', { name: /見出し/ });

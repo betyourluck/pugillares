@@ -122,6 +122,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   modalRef.current = showArchives || askRepeat || tabMenuOpen || !!editorMenu || !!approval;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  /** プレビューをエディタの所まで広げているか (spec 01 D34)。覚えない — プレビューを閉じると戻る */
+  const [previewMax, setPreviewMax] = useState(false);
+  /** 今その形で見えているか (右がプレビューのとき)。Esc はこれを見る */
+  const previewWideRef = useRef(false);
+  /** 広げたのを戻した後、エディタに焦点を返す */
+  const refocusRef = useRef(false);
 
   // イベントの受け口から最新の値を読むため
   const notesRef = useRef(notes);
@@ -624,6 +630,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         setShowSettings(false);
         return;
       }
+      if (e.key === 'Escape' && previewWideRef.current && !modalRef.current && !showSettingsRef.current) {
+        e.preventDefault();
+        refocusRef.current = true;
+        setPreviewMax(false);
+        return;
+      }
       if (!mod && e.key !== 'F5') return;
       const k = e.key.toLowerCase();
       if (mod && k === 'o') {
@@ -735,6 +747,15 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const runnable = !!active && !active.form && RUNNABLE.includes(active.language);
   /** 右のペイン (プレビュー・フォーム・出力) が出ているか */
   const paneOpen = prefs.preview === 'split' || !!active?.form || !!activeRun;
+  /** 右がプレビューで、広げている (spec 01 D34)。フォーム・出力のタブではふつうの左右 */
+  const previewWide = previewMax && prefs.preview === 'split' && !active?.form && !activeRun;
+  previewWideRef.current = previewWide;
+  // 戻したらエディタで打てるように。隠れている間は焦点を当てられないので、描いた後に当てる
+  useEffect(() => {
+    if (previewWide || !refocusRef.current) return;
+    refocusRef.current = false;
+    hostRef.current?.focus();
+  }, [previewWide]);
   const languageLabel = LANGUAGES.find((l) => l.value === active?.language)?.label ?? '';
   /** スライダーの塗りの長さ (0〜100%) */
   const fontPct = (prefs.fontLevel / (FONT_LEVEL_COUNT - 1)) * 100;
@@ -775,7 +796,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onMove={(from, to) => void moveTab(from, to)}
         onNew={() => void newNote()}
         previewOn={prefs.preview === 'split'}
-        onTogglePreview={() => setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }))}
+        onTogglePreview={() => {
+          // 閉じたら広げていたことは覚えない (spec 01 D34)
+          setPreviewMax(false);
+          setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }));
+        }}
         onSearch={() => {
           setShowSettings(false);
           hostRef.current?.toggleSearch();
@@ -889,7 +914,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       <main
         hidden={showSettings}
         ref={workspaceEl}
-        className={`workspace ${paneOpen ? 'split' : ''}`}
+        className={`workspace ${paneOpen ? 'split' : ''} ${previewWide ? 'preview-max' : ''}`}
         style={{ '--split': String(prefs.splitRatio) } as CSSProperties}
       >
         <div className="editor" ref={editorEl} />
@@ -930,6 +955,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               basePx={prefs.fontBase}
               zoom={prefs.previewZoom}
               onZoom={(z) => setPrefs((p) => ({ ...p, previewZoom: z }))}
+              wide={previewWide}
+              onToggleWide={() => {
+                refocusRef.current = previewWide;
+                setPreviewMax(!previewWide);
+              }}
               theme={prefs.theme}
               onToggleTask={(n) => hostRef.current?.toggleTask(n)}
             />

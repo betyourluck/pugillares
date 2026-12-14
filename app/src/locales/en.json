@@ -245,7 +245,10 @@
     "zoomIn": "Zoom in the preview",
     "zoomInTitle": "Zoom in (Ctrl+wheel)",
     "zoomReset": "Reset the preview size",
-    "zoomResetTitle": "Reset to 100%"
+    "zoomResetTitle": "Reset to 100%",
+    "wide": "Widen the preview",
+    "wideOnTitle": "Cover the editor (Esc to restore)",
+    "wideOffTitle": "Back to the split (Esc)"
   },
   "editor": {
     "clipboardWriteFailed": "Couldn't copy to the clipboard",
