@@ -405,6 +405,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
 
     (async () => {
       mark('list_notes_call');
+      // 空の仕事を 1 つ積む。返事より遅れて動けば画面のスレッドが塞がっている (data_contract BenchHook.marks v28)
+      setTimeout(() => mark('list_notes_idle'), 0);
       let list = await api.listNotes();
       if (cancelled) return;
       if (list.length === 0) {
@@ -422,6 +424,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       mark('opened');
       // 窓を隠したまま起動する形では、ここで初めて窓が出る (サインインで起動したときは出さない)。出てから「入力できる」を知らせる
       mark('window_ready_call');
+      setTimeout(() => mark('window_ready_idle'), 0);
       await api.windowReady().catch(() => {});
       if (cancelled) return;
       mark('window_ready');
