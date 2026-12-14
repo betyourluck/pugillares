@@ -85,7 +85,7 @@
     "sections": "Settings sections",
     "section": {
       "general": "General",
-      "display": "Display",
+      "display": "Fonts",
       "durations": "Keep times",
       "languages": "Note languages",
       "run": "Run",
@@ -102,6 +102,7 @@
     "autostartHint": "When started at sign-in, it waits in the tray without opening a window.",
     "font": "Font",
     "fontPlaceholder": "Default (Fira Code and others)",
+    "fontSample": "0Oo 1lI |---| => quick notes",
     "fontBase": "Base font size (the toolbar slider has 5 steps scaled from this)",
     "listSep": ", ",
     "fontRange": "{min}–{max} px. Ctrl+wheel also changes the step.",

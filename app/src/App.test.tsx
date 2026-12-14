@@ -614,6 +614,9 @@ describe('App', () => {
     fireEvent.change(family, { target: { value: 'BIZ UDGothic' } });
     await waitFor(() => expect(localStorage.getItem('pugi.font_family')).toBe('BIZ UDGothic'));
     expect((screen.getByTestId('font-sample') as HTMLElement).style.fontFamily).toContain('BIZ UDGothic');
+    // 見出しは「フォント表示」、見本は日本語の表示の文 (spec 01 D35)
+    expect(screen.getByRole('heading', { name: 'フォント表示' })).toBeTruthy();
+    expect(screen.getByTestId('font-sample').textContent).toBe('0Oo 1lI |---| => 日本語のメモ');
 
     fireEvent.click(screen.getByRole('button', { name: '設定' }));
     expect(await screen.findByText('特大 24px')).toBeTruthy();
@@ -1284,6 +1287,16 @@ describe('App', () => {
       fireEvent.click(screen.getByRole('button', { name: 'New note' }));
       expect(await screen.findByRole('tab', { name: /Untitled/ })).toBeTruthy();
       expect(screen.queryByText(/無題のメモ/)).toBeNull();
+    });
+
+    it('設定画面の書体の見本は表示の言語の文。English では日本語の字を見せない (spec 01 D35)', async () => {
+      start({ uiLang: 'en' });
+      await screen.findByRole('tab', { name: /見出し/ });
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      expect(await screen.findByRole('heading', { name: 'Fonts' })).toBeTruthy();
+      const sample = screen.getByTestId('font-sample');
+      expect(sample.textContent).toBe('0Oo 1lI |---| => quick notes');
+      expect(/[぀-ヿ一-鿿]/.test(sample.textContent ?? '')).toBe(false);
     });
 
     it('設定画面の「表示の言語」で English を選ぶと、すぐに画面が英語になり、次の起動のために残る', async () => {

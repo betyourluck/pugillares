@@ -85,7 +85,7 @@
     "sections": "設定の項目",
     "section": {
       "general": "一般",
-      "display": "表示",
+      "display": "フォント表示",
       "durations": "保持期間",
       "languages": "メモの言語",
       "run": "実行",
@@ -102,6 +102,7 @@
     "autostartHint": "サインインで起動したときは窓を出さず、トレイで待ちます。",
     "font": "書体",
     "fontPlaceholder": "既定 (Fira Code ほか)",
+    "fontSample": "0Oo 1lI |---| => 日本語のメモ",
     "fontBase": "標準の文字サイズ (エディタの帯のスライダーは、ここからの比率の 5 段)",
     "listSep": "・",
     "fontRange": "{min}〜{max} px。Ctrl+ホイールでも段が変わります。",

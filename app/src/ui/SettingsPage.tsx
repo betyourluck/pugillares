@@ -47,9 +47,6 @@ const FONT_CANDIDATES = [
   'Osaka',
 ] as const;
 
-/** 書体の見本。日本語の字形も見せる (言語に関係なく同じ) */
-const SAMPLE = '0Oo 1lI |---| => 日本語のメモ';
-
 interface Props {
   prefs: Prefs;
   onPrefs(update: (p: Prefs) => Prefs): void;
@@ -183,7 +180,8 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
               style={{ fontFamily: cssFontFamily(prefs.fontFamily), fontSize: `${fontPx(prefs)}px` }}
               title={prefs.fontFamily ? undefined : DEFAULT_FONT_FAMILY}
             >
-              {SAMPLE}
+              {/* 書体の見本は表示の言語の文。知らない字は見せない (spec 01 D35) */}
+              {t('settings.fontSample')}
             </div>
           </div>
           <div className="settings-field">

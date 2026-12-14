@@ -44,6 +44,13 @@ describe('styles.css', () => {
     expect(css).toMatch(/\n\.workspace\.preview-max \.editor,\s*\n\.workspace\.preview-max \.splitter \{\s*display:\s*none;/);
   });
 
+  it('書体の見本は枠なしで、地は設定画面と同じ色 (spec 01 D35)', () => {
+    const sample = rule('.settings-sample');
+    expect(sample).not.toBe('');
+    expect(sample).not.toMatch(/border:\s*1px/);
+    expect(sample).not.toMatch(/--bg-secondary/);
+  });
+
   it('エディタの所には重なりの層を足さない (isolation は起動を平均 +50 ms 遅くした — failures #13)', () => {
     expect(rule('.workspace')).not.toMatch(/isolation/);
   });

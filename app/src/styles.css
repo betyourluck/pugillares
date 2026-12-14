@@ -1510,12 +1510,11 @@ body.resizing {
   border-color: var(--accent-primary);
 }
 
+/* 書体の見本 (spec 01 D35)。枠を付けず、地は設定画面 (= エディタ) と同じ色。本文の上での見え方を見せる */
 .settings-sample {
   max-width: 560px;
-  padding: 10px 12px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  padding: 6px 0;
+  background: var(--bg-primary);
   color: var(--text-main);
   white-space: nowrap;
   overflow: hidden;
