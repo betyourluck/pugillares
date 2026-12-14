@@ -63,6 +63,9 @@ pub struct Note {
     pub created_at_ms: i64,
     pub duration_ms: i64,
     pub order: u32,
+    /// タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。無いファイル (v32 より前) は false として読む
+    #[serde(default)]
+    pub pinned: bool,
     /// フォームのタブのときだけ (spec 04 D4)。無いファイル (spec 04 より前) は None として読む
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<FormState>,
@@ -185,6 +188,7 @@ mod tests {
             created_at_ms: 1_000,
             duration_ms: 3_600_000,
             order: 0,
+            pinned: false,
             form: None,
         };
         assert_eq!(n.expires_at_ms(), 3_601_000);

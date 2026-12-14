@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 31
-  updated: 2026-12-14
+  version: 32
+  updated: 2026-12-15
   changes:
+    - "v32 (2026-12-15, spec 01 D36): Note.pinned (タブの固定) を足した。固定したタブは order の頭にまとまる。コマンド set_note_pinned、reorder_notes は固定がふつうの後ろに来る並びを断る、restore_note は固定の列に合わせて差し込む。McpTools の list_notes に pinned"
     - "v31 (2026-12-14, spec 06): 表示の言語 UiLanguage (ja・en) を足した。UiPrefs.pugi.ui_lang、コマンド set_ui_language、CommandError.message は表示の言語、Note.title の無題は言語ごと、McpTools の文言は英語"
     - "v30 (2026-12-14, spec 01 D33): Language の sql は整形できる (sql-formatter の PostgreSQL、キーワードと型は大文字、字下げ 2)。保存の形・コマンドは変わらない"
     - "v29 (2026-12-14, spec 01 D5 の内訳の続き): BenchHook.marks に first_paint・first_contentful_paint を足した (performance の paint の項目。取れた分だけ)。opened の後の約 0.9 秒の止まりが最初の描画と重なるかを見る"
@@ -88,7 +89,8 @@ Note:
     language: "Language"
     created_at_ms: "integer — Unix 時刻 ms (UTC)。保持期間の起点 (spec 01 D2)。作った後は変えない"
     duration_ms: "integer — RetentionPolicy.choices_ms のどれか"
-    order: "integer — タブの並び。0 から"
+    order: "integer — タブの並び。0 から。固定したタブ (pinned) はいつも頭にまとまる (spec 01 D36)"
+    pinned: "boolean — タブを固定している (spec 01 D36、v32)。保持期間には関わらない。古い版のファイルには無い (無ければ false として読む)"
     form: "FormState? — フォームのタブ (spec 04 D4) のときだけ。無ければふつうのメモ。古い版のファイルには無い (無ければ null として読む)"
   derived:
     expires_at_ms: "created_at_ms + duration_ms。保存しない"
@@ -176,8 +178,9 @@ commands:
   set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
   set_note_language: { args: { id: string, language: Language }, returns: Note }
   delete_note: { args: { id: string }, returns: null }
-  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。まとめて閉じたとき (spec 01 D26) は画面が元の並びの順に 1 枚ずつ呼ぶ。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
-  reorder_notes: { args: { ids: "string[]" }, returns: null }
+  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。まとめて閉じたとき (spec 01 D26) は画面が元の並びの順に 1 枚ずつ呼ぶ。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。固定したタブは固定の列の中、ふつうのタブは列の外に寄せる (spec 01 D36)。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
+  reorder_notes: { args: { ids: "string[]" }, returns: null, doc: "ids は期限内のメモ全部をちょうど 1 回ずつ。固定したタブがふつうのタブの後ろに来る並びは invalid_argument (spec 01 D36)" }
+  set_note_pinned: { args: { id: string, pinned: boolean }, returns: "Note[] — 並べ直した後の期限内の全部 (list_notes と同じ)", doc: "spec 01 D36。固定すると固定の列の末尾、外すと固定の列のすぐ右へ移す。保持期間は変えない" }
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけなら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
@@ -254,7 +257,7 @@ McpTools:
   doc: "読むことと、新しいタブに書くこと。利用者のタブは replace_in_note の置き換えだけで書き換える (画面のエディタを通し、取り消しで戻る — spec 03 D9)。閉じない。アーカイブは読むだけ"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code、message は英語 — spec 06 D5)"
   language: "サーバの案内・道具の説明・引数の説明・エラー文は英語 (spec 06 D5。表示の言語に関係しない)"
-  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, pinned (v32), chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
   read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
   create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)" }, returns: "{ id, title, expires_at_ms }", doc: "末尾にメモを足し note_added を出す。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }

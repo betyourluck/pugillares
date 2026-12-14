@@ -242,6 +242,8 @@ struct NoteItem {
     language: Language,
     created_at_ms: i64,
     expires_at_ms: i64,
+    /// 利用者がタブを固定している (spec 01 D36)。AI は固定できない — 見るだけ
+    pinned: bool,
     chars: usize,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -333,7 +335,8 @@ impl PugiTools {
 impl PugiTools {
     #[tool(
         description = "List the notes (tabs) that haven't expired, in tab order. Returns id, title, language, created_at_ms, \
-                       expires_at_ms (both UNIX ms) and chars. Read the content with read_note.",
+                       expires_at_ms (both UNIX ms), pinned (the user pinned the tab; pinned tabs come first and still \
+                       expire) and chars. Read the content with read_note.",
         annotations(read_only_hint = true)
     )]
     async fn list_notes(&self) -> Result<CallToolResult, ErrorData> {
@@ -344,6 +347,7 @@ impl PugiTools {
             .into_iter()
             .map(|n| NoteItem {
                 expires_at_ms: n.expires_at_ms(),
+                pinned: n.pinned,
                 chars: n.content.chars().count(),
                 kind: if n.form.is_some() { "form" } else { "note" },
                 form_status: n.form.as_ref().map(|f| f.status),

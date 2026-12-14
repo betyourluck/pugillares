@@ -15,6 +15,7 @@ const note: Note = {
   created_at_ms: Date.now(),
   duration_ms: 3_600_000,
   order: 0,
+  pinned: false,
 };
 const other: Note = { ...note, id: '1f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '別のメモ', content: '別のメモ', order: 1, duration_ms: 259_200_000 };
 const ARCHIVE_NAME = '2026-12-10_0815_見出し.md';
@@ -39,6 +40,7 @@ const { api } = vi.hoisted(() => ({
     deleteNote: vi.fn(),
     restoreNote: vi.fn(),
     reorderNotes: vi.fn(),
+    setNotePinned: vi.fn(),
     archiveNote: vi.fn(),
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
@@ -376,6 +378,56 @@ describe('App', () => {
 
     fireEvent.click(within(pane).getByRole('button', { name: '出力を閉じる' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: '出力' })).toBeNull());
+  });
+
+  it('F5 で ▶、Shift+F5 で ■。実行中・連打・ほかの言語・設定画面・確認の窓では起こさない。再読み込みは止めたまま (spec 05 D11)', async () => {
+    api.listNotes.mockResolvedValue([py, note]);
+    const { container } = start();
+    await screen.findByRole('tab', { name: /print/ });
+    await waitFor(() => expect(runOutput && runFinished && runRequested).toBeTruthy());
+    expect(screen.getByRole('button', { name: '実行' }).title).toContain('(F5)');
+
+    // 押しっぱなしの連打では起こさない
+    fireEvent.keyDown(window, { key: 'F5', repeat: true });
+    expect(api.runCode).not.toHaveBeenCalled();
+
+    typeInto(container, '\nprint(2)');
+    // false = 既定の動き (WebView の再読み込み) を止めた
+    expect(fireEvent.keyDown(window, { key: 'F5' })).toBe(false);
+    await waitFor(() => expect(api.runCode).toHaveBeenCalledWith(py.id, 'python', 'print(1)\nprint(2)'));
+    const stop = await screen.findByRole('button', { name: '止める' });
+    expect(stop.title).toContain('(Shift+F5)');
+
+    // 実行中にもう一度 F5 を押しても何もしない
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(api.runCode).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'F5', shiftKey: true });
+    await waitFor(() => expect(api.stopRun).toHaveBeenCalledWith('run-1'));
+    runFinished!({ run_id: 'run-1', id: py.id, exit_code: null, duration_ms: 10, killed: true, truncated: false });
+    await screen.findByRole('button', { name: '実行' });
+
+    // Markdown のタブでは起こさないが、再読み込みは止める
+    fireEvent.click(screen.getByRole('tab', { name: /見出し/ }));
+    expect(fireEvent.keyDown(window, { key: 'F5' })).toBe(false);
+    expect(api.runCode).toHaveBeenCalledTimes(1);
+
+    // 設定画面の間は、見えていないタブを起こさない
+    fireEvent.click(screen.getByRole('tab', { name: /print/ }));
+    await screen.findByRole('button', { name: '実行' });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(api.runCode).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+
+    // AI の実行の確認の窓が出ている間は、F5 で起こさない (窓の「実行」を押す)
+    runRequested!({ request_id: 'req-1', id: py.id });
+    const dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(api.runCode).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '断る' }));
   });
 
   it('起こせなかったら出力のペインに理由。実行中のタブを閉じると止める。ほかのタブの ▶ は押せない (spec 05 D5・D8)', async () => {
@@ -1123,7 +1175,8 @@ describe('App', () => {
   describe('タブのメニュー (spec 01 D26)', () => {
     const third: Note = { ...note, id: '4f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '三つ目', content: '三つ目', order: 2 };
     const tabNamed = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });
-    const tabNames = () => screen.getAllByRole('tab').map((t) => t.querySelector('.tab-title')?.textContent);
+    // 固定したタブは題の字を出さない (spec 01 D36)。名前は aria-label に残る
+    const tabNames = () => screen.getAllByRole('tab').map((t) => t.querySelector('.tab-title')?.textContent ?? t.getAttribute('aria-label'));
     const menu = () => screen.getByRole('menu', { name: 'タブのメニュー' });
     const item = (name: string) => within(menu()).getByRole('menuitem', { name }) as HTMLButtonElement;
 
@@ -1150,6 +1203,7 @@ describe('App', () => {
       await screen.findByRole('tab', { name: /三つ目/ });
       fireEvent.contextMenu(tabNamed('三つ目'), { clientX: 40, clientY: 12 });
       expect(within(menu()).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label'))).toEqual([
+        '固定する',
         '閉じる',
         '他のタブを閉じる',
         '右側を閉じる',
@@ -1253,6 +1307,70 @@ describe('App', () => {
       await waitFor(() => expect(calls).toContain(`archive:${other.id}`));
       await waitFor(() => expect(tabNames()).toEqual(['見出し', '三つ目']));
       expect(tabNamed('見出し').getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('「固定する」でタブは左端へ移って細くなり ✕ が消える。「固定を外す」で戻る。保持期間は変えない (spec 01 D36)', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      api.setNotePinned.mockResolvedValueOnce([
+        { ...third, pinned: true, order: 0 },
+        { ...note, order: 1 },
+        { ...other, order: 2 },
+      ]);
+      fireEvent.contextMenu(tabNamed('三つ目'));
+      fireEvent.click(item('固定する'));
+      await waitFor(() => expect(tabNames()).toEqual(['三つ目', '見出し', '別のメモ']));
+      expect(api.setNotePinned).toHaveBeenCalledWith(third.id, true);
+      expect(api.setNoteDuration).not.toHaveBeenCalled();
+      const pinned = tabNamed('三つ目');
+      expect(pinned.classList.contains('pinned')).toBe(true);
+      expect(within(pinned).queryByRole('button', { name: 'タブを閉じる' })).toBeNull();
+      // 📌 だけ。題の字は出さず、名前と吹き出しに残す (2026-12-15 利用者「タイトルの文字はいらない」)
+      expect(pinned.querySelector('.tab-title')).toBeNull();
+      expect(pinned.querySelector('.tab-pin')).not.toBeNull();
+      expect(pinned.getAttribute('aria-label')).toBe('三つ目');
+      expect(pinned.title).toBe('三つ目');
+      expect(within(tabNamed('見出し')).getByRole('button', { name: 'タブを閉じる' })).toBeTruthy();
+
+      api.setNotePinned.mockResolvedValueOnce([{ ...third, order: 0 }, { ...note, order: 1 }, { ...other, order: 2 }]);
+      fireEvent.contextMenu(pinned);
+      fireEvent.click(item('固定を外す'));
+      await waitFor(() => expect(tabNamed('三つ目').classList.contains('pinned')).toBe(false));
+      expect(api.setNotePinned).toHaveBeenLastCalledWith(third.id, false);
+    });
+
+    it('まとめて閉じても固定したタブは残る。閉じるものが無ければ灰色。Ctrl+W では閉じる (spec 01 D36)', async () => {
+      api.listNotes.mockResolvedValue([{ ...third, pinned: true, order: 0 }, { ...note, order: 1 }, { ...other, order: 2 }]);
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.contextMenu(tabNamed('見出し'));
+      fireEvent.click(item('すべて閉じる'));
+      await waitFor(() => expect(tabNames()).toEqual(['三つ目']));
+      // 固定したタブが残るので、空のメモは作らない
+      expect(api.createNote).not.toHaveBeenCalled();
+      expect(tabNamed('三つ目').getAttribute('aria-selected')).toBe('true');
+
+      fireEvent.contextMenu(tabNamed('三つ目'));
+      expect(item('他のタブを閉じる').disabled).toBe(true);
+      expect(item('すべて閉じる').disabled).toBe(true);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+      fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+      await waitFor(() => expect(calls).toContain(`delete:${third.id}`));
+    });
+
+    it('ドラッグは同じ列の中だけ。ふつうのタブを固定の列に落とすと列の端に止まる (spec 01 D36)', async () => {
+      api.listNotes.mockResolvedValue([{ ...third, pinned: true, order: 0 }, { ...note, order: 1 }, { ...other, order: 2 }]);
+      api.reorderNotes.mockResolvedValue(undefined);
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      const dt = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+      fireEvent.dragStart(tabNamed('別のメモ'), { dataTransfer: dt });
+      fireEvent.dragOver(tabNamed('三つ目'), { dataTransfer: dt });
+      fireEvent.drop(tabNamed('三つ目'), { dataTransfer: dt });
+      await waitFor(() => expect(api.reorderNotes).toHaveBeenCalledWith([third.id, other.id, note.id]));
+      expect(tabNames()).toEqual(['三つ目', '別のメモ', '見出し']);
     });
 
     it('長押し (約 0.5 秒) でもメニューが出て、離してもタブは切り替わらない。動かしたら出さない', async () => {

@@ -3,13 +3,17 @@ import { platform } from '../lib/platform';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../i18n';
 
-export type TabAction = 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'reopen';
+export type TabAction = 'pin' | 'unpin' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'reopen';
 
 const MOD = platform === 'mac' ? '⌘' : 'Ctrl+';
 const SHIFT_MOD = platform === 'mac' ? '⇧⌘' : 'Ctrl+Shift+';
 const ARIA_MOD = platform === 'mac' ? 'Meta' : 'Control';
 
-const GROUPS: readonly (readonly MenuItem<TabAction>[])[] = [
+/** 頭は固定する・外す (spec 01 D36)。押したタブが固定しているかで入れ替わる */
+const PIN: readonly MenuItem<TabAction>[] = [{ action: 'pin', get label() { return t('tabMenu.pin'); } }];
+const UNPIN: readonly MenuItem<TabAction>[] = [{ action: 'unpin', get label() { return t('tabMenu.unpin'); } }];
+
+const REST: readonly (readonly MenuItem<TabAction>[])[] = [
   [
     { action: 'close', get label() { return t('tabMenu.close'); }, keys: `${MOD}W`, aria: `${ARIA_MOD}+W` },
     { action: 'closeOthers', get label() { return t('tabMenu.closeOthers'); } },
@@ -25,12 +29,14 @@ const GROUPS: readonly (readonly MenuItem<TabAction>[])[] = [
 interface Props {
   x: number;
   y: number;
+  /** 押したタブが固定しているか */
+  pinned: boolean;
   /** 効かない項目 (灰色にする) */
   disabled: ReadonlySet<TabAction>;
   onAction(action: TabAction): void;
   onDismiss(): void;
 }
 
-export function TabMenu(props: Props) {
-  return <ContextMenu label={t('tabMenu.label')} groups={GROUPS} {...props} />;
+export function TabMenu({ pinned, ...props }: Props) {
+  return <ContextMenu label={t('tabMenu.label')} groups={[pinned ? UNPIN : PIN, ...REST]} {...props} />;
 }

@@ -149,6 +149,12 @@ fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), Com
     state.notes.store().reorder(system_now_ms(), &ids)
 }
 
+/// タブを固定する・外す (spec 01 D36)。並べ直した後の全部を返す
+#[tauri::command]
+fn set_note_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Result<Vec<Note>, CommandError> {
+    state.notes.store().set_pinned(system_now_ms(), &id, pinned)
+}
+
 #[tauri::command]
 fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult, CommandError> {
     let dir = state.notes.archive_dir()?;
@@ -484,6 +490,7 @@ pub fn run() {
             delete_note,
             restore_note,
             reorder_notes,
+            set_note_pinned,
             archive_note,
             list_archives,
             restore_archive,

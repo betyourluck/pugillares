@@ -29,6 +29,8 @@ export const api = {
   deleteNote: (id: string) => invoke<void>('delete_note', { id }),
   restoreNote: (note: Note) => invoke<Note>('restore_note', { note }),
   reorderNotes: (ids: string[]) => invoke<void>('reorder_notes', { ids }),
+  /** タブを固定する・外す (spec 01 D36)。並べ直した後の全部が返る */
+  setNotePinned: (id: string, pinned: boolean) => invoke<Note[]>('set_note_pinned', { id, pinned }),
   /** メモをアーカイブにしまう (spec 02 D8)。ファイルに書けたらメモは消える。呼ぶ前に書きかけを保存しておく */
   archiveNote: (id: string) => invoke<ArchiveResult>('archive_note', { id }),
   listArchives: () => invoke<ArchiveEntry[]>('list_archives'),

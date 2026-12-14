@@ -52,9 +52,9 @@
     "fontTitle": "Font size (Ctrl+wheel also works)",
     "fontSize": "Font size",
     "stop": "Stop",
-    "stopTitle": "Stop running",
+    "stopTitle": "Stop running (Shift+F5)",
     "run": "Run",
-    "runTitle": "Run the code in this tab",
+    "runTitle": "Run the code in this tab (F5)",
     "runBusy": "Already running in another tab",
     "archive": "Archive",
     "archiveTitle": "Save this tab to a file and close it (Ctrl+S)",
@@ -182,7 +182,9 @@
     "closeRight": "Close tabs to the right",
     "closeAll": "Close all",
     "archive": "Archive",
-    "reopen": "Reopen closed tab"
+    "reopen": "Reopen closed tab",
+    "pin": "Pin",
+    "unpin": "Unpin"
   },
   "editorMenu": {
     "label": "Editor menu",

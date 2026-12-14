@@ -26,6 +26,8 @@ export interface Note {
   created_at_ms: number;
   duration_ms: number;
   order: number;
+  /** タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。保持期間には関わらない */
+  pinned: boolean;
   /** フォームのタブのときだけ (spec 04 D4)。エディタ側は読むだけ、右がフォームになる */
   form?: FormState | null;
 }

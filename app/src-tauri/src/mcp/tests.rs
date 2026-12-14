@@ -232,6 +232,13 @@ async fn create_note_adds_a_tab_and_leaves_the_users_notes_alone() {
     let read = ok(&call(&c, "read_note", json!({ "id": mine.id })).await);
     assert_eq!(read["content"], "打っている途中");
     assert_eq!(h.notes.store().get(system_now_ms(), &mine.id).unwrap(), mine, "利用者のメモは変わらない");
+    assert_eq!(list["notes"][0]["pinned"], false);
+
+    // 固定 (spec 01 D36) は一覧で見えるだけ
+    h.notes.store().set_pinned(system_now_ms(), made["id"].as_str().unwrap(), true).unwrap();
+    let list = ok(&call(&c, "list_notes", json!({})).await);
+    assert_eq!(list["notes"][0]["id"], made["id"], "固定したタブは頭");
+    assert_eq!(list["notes"][0]["pinned"], true);
 
     let e = err(&call(&c, "create_note", json!({ "content": "  \n " })).await);
     assert!(e.starts_with("invalid_argument: "), "{e}");

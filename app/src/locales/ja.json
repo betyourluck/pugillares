@@ -52,9 +52,9 @@
     "fontTitle": "文字サイズ (Ctrl+ホイールでも変わる)",
     "fontSize": "文字サイズ",
     "stop": "止める",
-    "stopTitle": "実行を止める",
+    "stopTitle": "実行を止める (Shift+F5)",
     "run": "実行",
-    "runTitle": "表示しているコードを実行する",
+    "runTitle": "表示しているコードを実行する (F5)",
     "runBusy": "ほかのタブで実行中",
     "archive": "アーカイブ",
     "archiveTitle": "タブをファイルにしまう (Ctrl+S)",
@@ -182,7 +182,9 @@
     "closeRight": "右側を閉じる",
     "closeAll": "すべて閉じる",
     "archive": "アーカイブにしまう",
-    "reopen": "閉じたタブを開き直す"
+    "reopen": "閉じたタブを開き直す",
+    "pin": "固定する",
+    "unpin": "固定を外す"
   },
   "editorMenu": {
     "label": "エディタのメニュー",

@@ -307,8 +307,15 @@ impl NoteStore {
             Some(f) => note::short_title(&f.title),
             None => note::title_from_content(&n.content),
         };
-        let mut ids: Vec<String> = self.list(now_ms).into_iter().map(|x| x.id).collect();
-        let at = (n.order as usize).min(ids.len());
+        let listed = self.list(now_ms);
+        let pinned_count = listed.iter().filter(|x| x.pinned).count();
+        let mut ids: Vec<String> = listed.into_iter().map(|x| x.id).collect();
+        // 固定したタブは固定の列の中、ふつうのタブは列の外 (spec 01 D36)
+        let at = if n.pinned {
+            (n.order as usize).min(pinned_count)
+        } else {
+            (n.order as usize).clamp(pinned_count, ids.len())
+        };
         ids.insert(at, n.id.clone());
         n.order = at as u32;
         self.put(n.clone())?;
@@ -325,7 +332,29 @@ impl NoteStore {
         if current != given {
             return Err(CommandError::invalid(tr("並べ替えの一覧が今のメモと合いません", "the order doesn't match the current notes")));
         }
+        // 固定したタブはいつも左にまとまる (spec 01 D36)
+        let pinned: Vec<bool> = ids.iter().map(|id| self.notes.get(id).is_some_and(|n| n.pinned)).collect();
+        if pinned.windows(2).any(|w| !w[0] && w[1]) {
+            return Err(CommandError::invalid(tr(
+                "固定したタブは左にまとめてください",
+                "pinned tabs must stay together on the left",
+            )));
+        }
         self.apply_order(ids)
+    }
+
+    /// タブを固定する・外す (spec 01 D36)。固定すると固定の列の末尾、外すと列のすぐ右へ移す。保持期間は変えない。
+    /// 返すのは並べ直した後の期限内の全部
+    pub fn set_pinned(&mut self, now_ms: i64, id: &str, pinned: bool) -> Result<Vec<Note>, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        let mut others: Vec<Note> = self.list(now_ms).into_iter().filter(|x| x.id != id).collect();
+        let at = others.iter().filter(|x| x.pinned).count();
+        n.pinned = pinned;
+        others.insert(at, n.clone());
+        self.put(n)?;
+        let ids: Vec<String> = others.into_iter().map(|x| x.id).collect();
+        self.apply_order(&ids)?;
+        Ok(self.list(now_ms))
     }
 
     // --- 内側 ---
@@ -343,6 +372,7 @@ impl NoteStore {
             created_at_ms: now_ms,
             duration_ms,
             order,
+            pinned: false,
             form: None,
         };
         self.put(n.clone())?;
@@ -575,6 +605,85 @@ mod tests {
         let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
         let ids: Vec<String> = again.list(T0).into_iter().map(|n| n.id).collect();
         assert_eq!(ids, vec![c.id, a.id, b.id]);
+    }
+
+    fn ids_of(s: &NoteStore, now: i64) -> Vec<String> {
+        s.list(now).into_iter().map(|n| n.id).collect()
+    }
+
+    #[test]
+    fn pinning_moves_to_the_end_of_the_pinned_run_and_keeps_the_duration() {
+        // spec 01 D36: 固定は左端の列の末尾へ、外すと列のすぐ右へ。保持期間は変えない (案 B)
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let b = s.create(T0, None, None).unwrap();
+        let c = s.create(T0, None, None).unwrap();
+        assert!(!a.pinned);
+
+        let listed = s.set_pinned(T0, &c.id, true).unwrap();
+        assert_eq!(listed.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), vec![c.id.clone(), a.id.clone(), b.id.clone()]);
+        assert!(listed[0].pinned);
+        s.set_pinned(T0, &b.id, true).unwrap();
+        assert_eq!(ids_of(&s, T0), vec![c.id.clone(), b.id.clone(), a.id.clone()]);
+        let pinned_a = s.set_pinned(T0, &a.id, true).unwrap();
+        assert_eq!(pinned_a[2].duration_ms, HOUR, "保持期間は変えない");
+
+        // 外すと固定の列のすぐ右 (ふつうのタブの先頭)
+        s.set_pinned(T0, &c.id, false).unwrap();
+        assert_eq!(ids_of(&s, T0), vec![b.id.clone(), a.id.clone(), c.id.clone()]);
+
+        // 閉じて開き直しても固定のまま (ファイルに残る)
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        let back = again.list(T0);
+        assert_eq!(back.iter().map(|n| n.pinned).collect::<Vec<_>>(), vec![true, true, false]);
+
+        // 固定していても期限が来れば消える
+        assert_eq!(s.sweep(T0 + HOUR), vec![a.id.clone()]);
+        assert_eq!(s.set_pinned(T0 + HOUR, &a.id, false).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn reorder_refuses_a_pinned_tab_after_an_unpinned_one() {
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        let b = s.create(T0, None, None).unwrap();
+        s.set_pinned(T0, &b.id, true).unwrap();
+        assert_eq!(s.reorder(T0, &[a.id.clone(), b.id.clone()]).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(ids_of(&s, T0), vec![b.id.clone(), a.id.clone()]);
+    }
+
+    #[test]
+    fn restore_keeps_pinned_tabs_inside_the_pinned_run() {
+        let (_tmp, mut s) = fresh();
+        let p = s.create(T0, None, None).unwrap();
+        let q = s.create(T0, None, None).unwrap();
+        let a = s.create(T0, None, None).unwrap();
+        s.set_pinned(T0, &p.id, true).unwrap();
+        s.set_pinned(T0, &q.id, true).unwrap();
+        // 固定のタブが列の外の位置を持っていても、列の端に戻す
+        let mut closed_q = s.list(T0).into_iter().find(|n| n.id == q.id).unwrap();
+        s.delete(&q.id).unwrap();
+        closed_q.order = 5;
+        s.restore(T0, closed_q).unwrap();
+        assert_eq!(ids_of(&s, T0), vec![p.id.clone(), q.id.clone(), a.id.clone()]);
+        // ふつうのタブが列の中の位置を持っていても、列の外に戻す
+        let mut closed_a = s.list(T0).into_iter().find(|n| n.id == a.id).unwrap();
+        s.delete(&a.id).unwrap();
+        closed_a.order = 0;
+        s.restore(T0, closed_a).unwrap();
+        assert_eq!(ids_of(&s, T0), vec![p.id, q.id, a.id]);
+    }
+
+    #[test]
+    fn old_files_without_pinned_read_as_unpinned() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, None).unwrap();
+        let path = s.dir().join(format!("{}.json", n.id));
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("pinned");
+        std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        assert!(!again.list(T0)[0].pinned);
     }
 
     #[test]

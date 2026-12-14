@@ -3,7 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { Archive, Copy, List, Play, Ruler, Square } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
-import { moveItem, renumber } from './lib/order';
+import { clampMove, moveItem, pinnedFirst, renumber } from './lib/order';
 import { FONT_LEVEL_COUNT, clampLevel, fontLevelLabel, fontPx, savePrefs, visibleChoices, zoomStep, type Prefs } from './lib/prefs';
 import { noteTitle, resolveLanguage, setLanguage as applyUiLanguage, t, useLanguage } from './i18n';
 import {
@@ -128,6 +128,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const previewWideRef = useRef(false);
   /** 広げたのを戻した後、エディタに焦点を返す */
   const refocusRef = useRef(false);
+  /** F5・Shift+F5 で ▶・■ と同じことをする (spec 05 D11)。中身は ▶ の作りの後で入れる */
+  const runKeysRef = useRef<{ run(): void; stop(): void }>({ run() {}, stop() {} });
 
   // イベントの受け口から最新の値を読むため
   const notesRef = useRef(notes);
@@ -292,7 +294,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     if (back.length > 0) {
       const list = notesRef.current.slice();
       for (const n of back) list.splice(Math.min(n.order, list.length), 0, n);
-      const next = renumber(list);
+      // Rust と同じく、固定したタブは固定の列の中に寄せる (spec 01 D36)
+      const next = renumber(pinnedFirst(list));
       notesRef.current = next;
       setNotes(next);
       switchTo(back.find((n) => n.id === closed.activeId) ?? back[0]);
@@ -304,7 +307,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
 
   const moveTab = useCallback(
     async (from: number, to: number) => {
-      const next = renumber(moveItem(notesRef.current, from, to));
+      // ドラッグは同じ列 (固定・ふつう) の中だけ (spec 01 D36)
+      const next = renumber(moveItem(notesRef.current, from, clampMove(notesRef.current, from, to)));
       setNotes(next);
       try {
         await api.reorderNotes(next.map((n) => n.id));
@@ -381,15 +385,35 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
-  /** タブのメニュー (spec 01 D26)。id は押したタブ */
+  /** タブを固定する・外す (spec 01 D36)。Rust が並べ直した順を受け取る。本文は画面の持っているものを残す */
+  const setPinned = async (id: string, pinned: boolean) => {
+    try {
+      const listed = await api.setNotePinned(id, pinned);
+      const byId = new Map(listed.map((n) => [n.id, n]));
+      const next = notesRef.current
+        .map((x) => {
+          const r = byId.get(x.id);
+          return r ? { ...x, pinned: r.pinned, order: r.order } : x;
+        })
+        .sort((a, b) => a.order - b.order);
+      notesRef.current = next;
+      setNotes(next);
+    } catch (e) {
+      fail(errorText(e));
+    }
+  };
+
+  /** タブのメニュー (spec 01 D26)。id は押したタブ。まとめて閉じる 3 つは固定したタブを残す (D36) */
   const onTabAction = (action: TabAction, id: string) => {
     const ids = notesRef.current.map((n) => n.id);
     const i = ids.indexOf(id);
     if (i < 0) return;
-    if (action === 'close') void closeNotes([id]);
-    else if (action === 'closeOthers') void closeNotes(ids.filter((x) => x !== id));
-    else if (action === 'closeRight') void closeNotes(ids.slice(i + 1));
-    else if (action === 'closeAll') void closeNotes(ids);
+    const closable = new Set(notesRef.current.filter((n) => !n.pinned).map((n) => n.id));
+    if (action === 'pin' || action === 'unpin') void setPinned(id, action === 'pin');
+    else if (action === 'close') void closeNotes([id]);
+    else if (action === 'closeOthers') void closeNotes(ids.filter((x) => x !== id && closable.has(x)));
+    else if (action === 'closeRight') void closeNotes(ids.slice(i + 1).filter((x) => closable.has(x)));
+    else if (action === 'closeAll') void closeNotes(ids.filter((x) => closable.has(x)));
     else if (action === 'archive') void archiveNote(id);
     else void restoreClosed();
   };
@@ -636,6 +660,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         setPreviewMax(false);
         return;
       }
+      if (e.key === 'F5' && !mod && !e.altKey) {
+        // F5 は ▶、Shift+F5 は ■ (spec 05 D11)。どちらの場合も WebView の再読み込みは止める
+        e.preventDefault();
+        if (e.repeat || modalRef.current || showSettingsRef.current) return;
+        if (e.shiftKey) runKeysRef.current.stop();
+        else runKeysRef.current.run();
+        return;
+      }
       if (!mod && e.key !== 'F5') return;
       const k = e.key.toLowerCase();
       if (mod && k === 'o') {
@@ -741,6 +773,13 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     const r = runningRef.current;
     if (r?.runId) void api.stopRun(r.runId).catch(() => {});
   }, []);
+  // キーの受け口 (上で先に登録している) から呼ぶ。Shift+F5 は ■ と同じく、動いているのが今のタブのときだけ止める
+  runKeysRef.current = {
+    run: runActive,
+    stop: () => {
+      if (runningRef.current?.noteId === activeRef.current) stopRun();
+    },
+  };
 
   const active = notes.find((n) => n.id === activeId);
   const activeRun = active && !active.form ? runs.get(active.id) : undefined;

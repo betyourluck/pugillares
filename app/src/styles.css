@@ -258,6 +258,19 @@ select {
   white-space: nowrap;
 }
 
+/* 固定したタブ (spec 01 D36): 📌 だけの細い形 (題は吹き出し)。✕ は出さない */
+.tab.pinned {
+  min-width: 0;
+  gap: 4px;
+  padding: 0 11px;
+  justify-content: center;
+}
+
+.tab-pin {
+  flex: none;
+  color: var(--text-dim);
+}
+
 .tab-close {
   border: none;
   background: none;

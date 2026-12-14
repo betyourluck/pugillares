@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { moveItem, renumber } from './order';
+import { clampMove, moveItem, pinnedFirst, renumber } from './order';
+
+describe('固定したタブ (spec 01 D36)', () => {
+  const tabs = [{ id: 'p', pinned: true }, { id: 'q', pinned: true }, { id: 'a', pinned: false }, { id: 'b', pinned: false }];
+  it('pinnedFirst は固定を頭にまとめ、それぞれの中の順は変えない', () => {
+    const mixed = [{ id: 'a', pinned: false }, { id: 'p', pinned: true }, { id: 'b', pinned: false }, { id: 'q', pinned: true }];
+    expect(pinnedFirst(mixed).map((x) => x.id)).toEqual(['p', 'q', 'a', 'b']);
+  });
+  it('clampMove はドラッグを同じ列の中に止める', () => {
+    expect(clampMove(tabs, 3, 0)).toBe(2); // ふつうは固定の列に入らない
+    expect(clampMove(tabs, 0, 3)).toBe(1); // 固定は列の外に出ない
+    expect(clampMove(tabs, 1, 0)).toBe(0);
+    expect(clampMove(tabs, 2, 3)).toBe(3);
+  });
+});
 
 describe('moveItem', () => {
   it('前へ・後ろへ・端', () => {

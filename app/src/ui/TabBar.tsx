@@ -5,7 +5,7 @@
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
@@ -145,6 +145,7 @@ export function TabBar({
             aria-selected={n.id === activeId}
             className={[
               'tab',
+              n.pinned ? 'pinned' : '',
               n.id === activeId ? 'active' : '',
               dragFrom === i ? 'dragging' : '',
               dropAt === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? 'drop-after' : 'drop-before') : '',
@@ -213,6 +214,7 @@ export function TabBar({
               setDropAt(null);
             }}
             title={tabTitle(n, fresh.has(n.id))}
+            aria-label={n.pinned ? noteTitle(n.title) : undefined}
           >
             {fresh.has(n.id) && <span className="tab-fresh" aria-label={t('tabBar.fresh')} />}
             {n.form && (
@@ -220,18 +222,25 @@ export function TabBar({
                 ✎
               </span>
             )}
-            <span className="tab-title">{noteTitle(n.title)}</span>
-            <button
-              className="tab-close"
-              title={t('tabBar.closeTitle')}
-              aria-label={t('tabBar.close')}
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose(n.id);
-              }}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
+            {/* 固定したタブは 📌 だけの細い形。題は名前 (aria-label) と吹き出しに残す。誤って閉じないように ✕ は出さない (spec 01 D36) */}
+            {n.pinned ? (
+              <Pin className="tab-pin" size={13} aria-hidden="true" />
+            ) : (
+              <span className="tab-title">{noteTitle(n.title)}</span>
+            )}
+            {!n.pinned && (
+              <button
+                className="tab-close"
+                title={t('tabBar.closeTitle')}
+                aria-label={t('tabBar.close')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(n.id);
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -275,6 +284,7 @@ export function TabBar({
         <TabMenu
           x={menu.x}
           y={menu.y}
+          pinned={!!notes.find((n) => n.id === menu.id)?.pinned}
           disabled={menuDisabled(notes, menu.id, canReopen)}
           onAction={(action) => onTabAction(action, menu.id)}
           onDismiss={dismissMenu}
@@ -284,12 +294,14 @@ export function TabBar({
   );
 }
 
-/** 効かないメニューの項目: タブが 1 枚なら「他のタブを閉じる」、一番右なら「右側を閉じる」、戻すものが無ければ「開き直す」 */
+/** 効かないメニューの項目: まとめて閉じる 3 つは閉じるもの (固定していないタブ — spec 01 D36) が無ければ、戻すものが無ければ「開き直す」 */
 function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): ReadonlySet<TabAction> {
   const off = new Set<TabAction>();
   const i = notes.findIndex((n) => n.id === id);
-  if (notes.length <= 1) off.add('closeOthers');
-  if (i === notes.length - 1) off.add('closeRight');
+  const closable = (n: Note) => !n.pinned;
+  if (!notes.some((n) => n.id !== id && closable(n))) off.add('closeOthers');
+  if (!notes.slice(i + 1).some(closable)) off.add('closeRight');
+  if (!notes.some(closable)) off.add('closeAll');
   if (!canReopen) off.add('reopen');
   return off;
 }
