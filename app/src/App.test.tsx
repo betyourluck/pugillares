@@ -963,6 +963,95 @@ describe('App', () => {
     expect(screen.getByText('キー操作を 2 回再生しました')).toBeTruthy();
   });
 
+  describe('エディタのメニュー・SQL の整形 (spec 01 D33)', () => {
+    const sqlNote: Note = { ...note, id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'クエリ', content: 'select a from t', language: 'sql' };
+    const menu = () => screen.getByRole('menu', { name: 'エディタのメニュー' });
+    const item = (name: string) => within(menu()).getByRole('menuitem', { name }) as HTMLButtonElement;
+    const viewOf = (container: HTMLElement) => EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    const openMenu = (container: HTMLElement) => fireEvent.contextMenu(container.querySelector('.cm-content')!, { clientX: 30, clientY: 40 });
+    const clipboard = { readText: vi.fn(async () => ''), writeText: vi.fn(async (_t: string) => {}) };
+    beforeEach(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+      clipboard.readText.mockReset().mockResolvedValue('');
+      clipboard.writeText.mockReset().mockResolvedValue(undefined);
+    });
+
+    it('右クリックで 切り取り・コピー・貼り付け・すべて選択。選んでいなければ 切り取り・コピーは灰色。SQL でなければ整形は無い。Esc で消える', async () => {
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      openMenu(container);
+      expect(within(menu()).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label'))).toEqual(['切り取り', 'コピー', '貼り付け', 'すべて選択']);
+      expect(item('切り取り').disabled).toBe(true);
+      expect(item('コピー').disabled).toBe(true);
+      expect(item('貼り付け').disabled).toBe(false);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    });
+
+    it('すべて選択・コピー・貼り付けがエディタに効く', async () => {
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      const view = viewOf(container);
+      openMenu(container);
+      fireEvent.click(item('すべて選択'));
+      expect(view.state.selection.main.from).toBe(0);
+      expect(view.state.selection.main.to).toBe(view.state.doc.length);
+      openMenu(container);
+      fireEvent.click(item('コピー'));
+      await waitFor(() => expect(clipboard.writeText).toHaveBeenCalledWith('# 見出し\n\n本文'));
+      clipboard.readText.mockResolvedValue('貼った');
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+      openMenu(container);
+      fireEvent.click(item('貼り付け'));
+      await waitFor(() => expect(view.state.doc.toString()).toBe('# 見出し\n\n本文貼った'));
+    });
+
+    it('クリップボードが読めなければ状態欄に赤で知らせる', async () => {
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      clipboard.readText.mockRejectedValue(new Error('denied'));
+      openMenu(container);
+      fireEvent.click(item('貼り付け'));
+      expect(await screen.findByText(/貼り付けられません/)).toBeTruthy();
+      expect(viewOf(container).state.doc.toString()).toBe('# 見出し\n\n本文');
+    });
+
+    it('SQL のタブは「SQL を整形」が増え、押すと整う。取り消し 1 回で戻り、保存の道に載る', async () => {
+      api.listNotes.mockResolvedValue([sqlNote]);
+      const { container } = start();
+      await screen.findByRole('tab', { name: /クエリ/ });
+      openMenu(container);
+      expect(within(menu()).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label'))).toEqual([
+        '切り取り',
+        'コピー',
+        '貼り付け',
+        'すべて選択',
+        'SQL を整形',
+      ]);
+      fireEvent.click(item('SQL を整形'));
+      const view = viewOf(container);
+      await waitFor(() => expect(view.state.doc.toString()).toBe('SELECT\n  a\nFROM\n  t'));
+      await waitFor(() => expect(calls).toContain('save:SELECT\n  a\nFROM\n  t'), { timeout: 3000 });
+      undo(view);
+      expect(view.state.doc.toString()).toBe('select a from t');
+    });
+
+    it('Shift+Alt+F でも整う。読めない SQL は本文を変えず赤で知らせる', async () => {
+      api.listNotes.mockResolvedValue([sqlNote]);
+      const { container } = start();
+      await screen.findByRole('tab', { name: /クエリ/ });
+      const view = viewOf(container);
+      const shortcut = () =>
+        view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', shiftKey: true, altKey: true, bubbles: true, cancelable: true }));
+      shortcut();
+      await waitFor(() => expect(view.state.doc.toString()).toBe('SELECT\n  a\nFROM\n  t'));
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "select 'abc from t" } });
+      shortcut();
+      expect(await screen.findByText(/SQL を整形できません/)).toBeTruthy();
+      expect(view.state.doc.toString()).toBe("select 'abc from t");
+    });
+  });
+
   describe('タブのメニュー (spec 01 D26)', () => {
     const third: Note = { ...note, id: '4f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '三つ目', content: '三つ目', order: 2 };
     const tabNamed = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });

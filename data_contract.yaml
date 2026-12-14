@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 29
+  version: 30
   updated: 2026-12-14
   changes:
+    - "v30 (2026-12-14, spec 01 D33): Language の sql は整形できる (sql-formatter の PostgreSQL、キーワードと型は大文字、字下げ 2)。保存の形・コマンドは変わらない"
     - "v29 (2026-12-14, spec 01 D5 の内訳の続き): BenchHook.marks に first_paint・first_contentful_paint を足した (performance の paint の項目。取れた分だけ)。opened の後の約 0.9 秒の止まりが最初の描画と重なるかを見る"
     - "v28 (2026-12-14, spec 01 D5 の内訳の続き): BenchHook.marks に list_notes_idle・window_ready_idle を足した — *_call の時点で積んだ空の仕事 (setTimeout 0) が動いた時刻。帰りが遅いのが、返事を運ぶ時間か画面のスレッドが塞がっている時間かを分ける"
     - "v27 (2026-12-14, spec 01 D5 の内訳の続き): BenchHook.marks に list_notes・window_ready の行き・中身・帰りを分ける段を足した (画面の *_call、Rust の *_in・*_out)。Rust の段は最初の 1 回だけ覚える"
@@ -137,6 +138,8 @@ Language:
   values: [markdown, javascript, typescript, python, rust, html, css, json, sql, plaintext, lean]   # 前身と同じ 10 種 + lean (v23)
   default: markdown
   doc: "CodeMirror 6 の言語パッケージに対応させる (spec 01 D7)。パッケージはそのメモを開いたときに読む"
+  formatting:
+    sql: "画面で整形する (spec 01 D33)。sql-formatter の postgresql、keywordCase upper、dataTypeCase upper、tabWidth 2。部品は初めて整形したときに読む"
 
 RetentionPolicy:
   status: accepted   # spec 01 D12 (前身と同じ 6 択)

@@ -38,7 +38,8 @@
     "marked-footnote": "1.4.0",
     "mermaid": "12.4.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sql-formatter": "15.10.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",

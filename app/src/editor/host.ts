@@ -3,7 +3,7 @@
 // - EditorView は 1 つ。メモごとの EditorState を持ち、タブの切り替えで差し替える (元に戻す履歴が残る — 棚卸し #20)
 // - 保存は打鍵が止まって 300 ms 後にまとめて呼ぶ。切り替え・窓を閉じる・窓が隠れるときは flush (棚卸し #21)
 // - 言語の色分けは後から読み、読めたら差し込む
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
   EditorView,
   crosshairCursor,
@@ -15,7 +15,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, selectAll } from '@codemirror/commands';
 import { taskChange } from '../preview/tasks';
 import {
   HighlightStyle,
@@ -32,7 +32,9 @@ import { tags } from '@lezer/highlight';
 import type { Language, Note, ReplaceAnswer, Saved } from '../lib/types';
 import { regexReplace } from './replace';
 import { cssFontFamily, type Theme } from '../lib/prefs';
-import { boxSelection } from './box';
+import { boxSelection, boxState } from './box';
+import type { EditorAction, EditorMenuState } from '../ui/EditorMenu';
+import { platform } from '../lib/platform';
 import { KeyMacro, type MacroInfo } from './macro';
 import { loadLanguage } from './languages';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
@@ -67,6 +69,42 @@ export interface HostCallbacks {
   onMessage(text: string, error: boolean): void;
   /** Ctrl+Shift+F2: 繰り返しの回数を聞く */
   onMacroRepeat(): void;
+  /** エディタを右クリックした (spec 01 D33)。画面がメニューを出す */
+  onContextMenu(x: number, y: number): void;
+}
+
+type SqlFormatModule = typeof import('./sqlformat');
+
+const PASTE_KEY = platform === 'mac' ? '⌘V' : 'Ctrl+V';
+
+/** 本物のクリップボードの出来事を作れるか (jsdom では作れない) */
+const clipboardEvents = (): boolean => typeof DataTransfer !== 'undefined' && typeof ClipboardEvent !== 'undefined';
+
+/**
+ * コピー・切り取りをキーで打ったときと同じ受け口 (BOX 選択 D22 を含む) に通し、写す文字を返す。
+ * 出来事を作れないときは選んだ所をそのまま写す
+ */
+function clipboardOut(view: EditorView, kind: 'copy' | 'cut'): string {
+  if (clipboardEvents()) {
+    const data = new DataTransfer();
+    view.contentDOM.dispatchEvent(new ClipboardEvent(kind, { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData('text/plain');
+  }
+  const s = view.state;
+  const text = s.selection.ranges.filter((r) => !r.empty).map((r) => s.sliceDoc(r.from, r.to)).join(s.lineBreak);
+  if (kind === 'cut' && text && !s.readOnly) view.dispatch(s.update(s.replaceSelection(''), { userEvent: 'delete.cut', scrollIntoView: true }));
+  return text;
+}
+
+/** 貼り付けをキーで打ったときと同じ受け口に通す */
+function clipboardIn(view: EditorView, text: string): void {
+  if (clipboardEvents()) {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    view.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return;
+  }
+  view.dispatch(view.state.update(view.state.replaceSelection(text), { userEvent: 'input.paste', scrollIntoView: true }));
 }
 
 export type SaveFn = (id: string, content: string) => Promise<Saved>;
@@ -140,6 +178,8 @@ export class EditorHost {
   private readonly rulerC = new Compartment();
   private readonly langC = new Compartment();
   private readonly macro: KeyMacro;
+  /** SQL の整形の部品。初めて整形したときに読む (spec 01 D33 — 起動の道筋に入れない) */
+  private sqlFormat: SqlFormatModule | null = null;
 
   constructor(
     private readonly parent: HTMLElement,
@@ -155,6 +195,8 @@ export class EditorHost {
     });
     this.view = new EditorView({ parent, state: this.createState('') });
     parent.addEventListener('wheel', this.onWheel, { passive: false });
+    // 本文と行番号の所だけ (検索の欄は入力の既定のメニューのまま)
+    this.view.scrollDOM.addEventListener('contextmenu', this.onContextMenu);
   }
 
   destroy(): void {
@@ -162,6 +204,7 @@ export class EditorHost {
     this.timers.clear();
     if (this.textTimer) clearTimeout(this.textTimer);
     this.parent.removeEventListener('wheel', this.onWheel);
+    this.view.scrollDOM.removeEventListener('contextmenu', this.onContextMenu);
     this.view.destroy();
   }
 
@@ -281,6 +324,85 @@ export class EditorHost {
     this.view.dispatch({ changes: change, userEvent: 'input', annotations: isolateHistory.of('full') });
   }
 
+  /** 右クリックした時の様子 (メニューの灰色を決める — spec 01 D33) */
+  menuState(): EditorMenuState {
+    const s = this.view.state;
+    return {
+      selection: s.selection.ranges.some((r) => !r.empty) || !!boxState(s),
+      readOnly: s.readOnly,
+      sql: this.activeLanguage() === 'sql',
+    };
+  }
+
+  /** エディタのメニューの項目 (spec 01 D33)。キーマクロには記録しない */
+  async menuAction(action: EditorAction): Promise<void> {
+    const view = this.view;
+    view.focus();
+    switch (action) {
+      case 'selectAll':
+        selectAll(view);
+        return;
+      case 'formatSql':
+        return this.formatSql();
+      case 'copy':
+      case 'cut': {
+        const text = this.macro.unrecorded(() => clipboardOut(view, action));
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          this.cb.onMessage('クリップボードに写せません', true);
+        }
+        return;
+      }
+      case 'paste': {
+        if (view.state.readOnly) return;
+        let text: string;
+        try {
+          text = await navigator.clipboard.readText();
+        } catch {
+          this.cb.onMessage(`貼り付けられません — ${PASTE_KEY} で貼り付けてください`, true);
+          return;
+        }
+        if (text) this.macro.unrecorded(() => clipboardIn(view, text));
+        return;
+      }
+    }
+  }
+
+  /**
+   * SQL を整形する (spec 01 D33)。選んでいればその所、選んでいなければ全文。取り消し 1 回で戻る。
+   * 読めない SQL は本文を変えずに状態欄へ知らせる
+   */
+  async formatSql(): Promise<void> {
+    const id = this.activeId;
+    if (!id || this.activeLanguage() !== 'sql' || this.view.state.readOnly) return;
+    if (!this.sqlFormat) {
+      try {
+        this.sqlFormat = await import('./sqlformat');
+      } catch (e) {
+        this.cb.onMessage(`SQL の整形を読めません: ${e instanceof Error ? e.message : String(e)}`, true);
+        return;
+      }
+      if (this.activeId !== id) return; // 読んでいる間にタブが変わった
+    }
+    const state = this.view.state;
+    const { from, to } = state.selection.main;
+    const r = this.sqlFormat.formatSqlRange(state.doc.toString(), from, to);
+    if ('error' in r) {
+      this.cb.onMessage(`SQL を整形できません: ${r.error}`, true);
+      return;
+    }
+    if (!r.change) return;
+    this.view.dispatch({
+      changes: r.change,
+      selection: r.selection ? EditorSelection.single(r.selection.anchor, r.selection.head) : undefined,
+      userEvent: 'input.format',
+      annotations: isolateHistory.of('full'),
+      scrollIntoView: true,
+    });
+  }
+
   /** プレビュー用に本文を受け取る (少し間引く)。null で止める */
   setTextListener(fn: ((text: string) => void) | null): void {
     this.textListener = fn;
@@ -344,6 +466,8 @@ export class EditorHost {
         this.macro.extension(),
         highlightActiveLine(),
         highlightSelectionMatches(),
+        // SQL の整形 (spec 01 D33)。SQL のタブでだけ効き、ほかでは素通り
+        keymap.of([{ key: 'Shift-Alt-f', run: () => this.activeLanguage() === 'sql' && (void this.formatSql(), true) }]),
         // 補完 (@codemirror/autocomplete) は入れない — IME の確定で補完が走る罠 (Kataribe #102)
         keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
         EditorView.lineWrapping,
@@ -384,6 +508,10 @@ export class EditorHost {
     }
   }
 
+  private activeLanguage(): Language | undefined {
+    return this.activeId ? this.languages.get(this.activeId) : undefined;
+  }
+
   private emitText(now: boolean): void {
     const fn = this.textListener;
     if (!fn) return;
@@ -395,6 +523,11 @@ export class EditorHost {
     if (now) run();
     else this.textTimer = setTimeout(run, TEXT_LISTENER_DELAY_MS);
   }
+
+  private readonly onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    this.cb.onContextMenu(e.clientX, e.clientY);
+  };
 
   private readonly onWheel = (e: WheelEvent) => {
     if (!e.ctrlKey || e.deltaY === 0) return;

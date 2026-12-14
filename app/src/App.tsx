@@ -25,6 +25,7 @@ import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
 import type { TabAction } from './ui/TabMenu';
+import { EditorMenu, type EditorMenuState } from './ui/EditorMenu';
 import type { SettingsSection } from './ui/SettingsPage';
 import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
@@ -87,6 +88,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   }, []);
   /** タブのメニューが出ているか。Esc はメニューが先に受ける */
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
+  /** エディタのメニュー (spec 01 D33) */
+  const [editorMenu, setEditorMenu] = useState<{ x: number; y: number; state: EditorMenuState } | null>(null);
   const [showArchives, setShowArchives] = useState(false);
   /** 設定画面 (spec 01 D25)。出ている間はエディタの所と入れ替わる */
   const [showSettings, setShowSettings] = useState(false);
@@ -107,7 +110,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   showSettingsRef.current = showSettings;
   /** 窓 (一覧・回数・タブのメニュー) が出ているか。Esc は窓が先に受ける */
   const modalRef = useRef(false);
-  modalRef.current = showArchives || askRepeat || tabMenuOpen || !!approval;
+  modalRef.current = showArchives || askRepeat || tabMenuOpen || !!editorMenu || !!approval;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
@@ -396,6 +399,10 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onMacro: (info) => setMacroRecording(info.recording),
         onMessage: (text, error) => (error ? fail(text) : say(text)),
         onMacroRepeat: () => setAskRepeat(true),
+        onContextMenu: (x, y) => {
+          const h = hostRef.current;
+          if (h) setEditorMenu({ x, y, state: h.menuState() });
+        },
       },
       (id, content) => api.updateNoteContent(id, content),
     );
@@ -735,6 +742,18 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
 
   return (
     <div className="app">
+      {editorMenu && (
+        <EditorMenu
+          x={editorMenu.x}
+          y={editorMenu.y}
+          state={editorMenu.state}
+          onAction={(action) => void hostRef.current?.menuAction(action)}
+          onDismiss={() => {
+            setEditorMenu(null);
+            hostRef.current?.focus();
+          }}
+        />
+      )}
       <TabBar
         notes={notes}
         activeId={activeId}

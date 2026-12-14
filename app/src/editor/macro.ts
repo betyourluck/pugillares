@@ -51,6 +51,8 @@ export class KeyMacro {
   private rec = false;
   private list: MacroStep[] = [];
   private playing = false;
+  /** メニューの操作の間は記録しない (spec 01 D33 — マウスを記録しないのと同じ) */
+  private quiet = false;
   private composed: ChangeSet | null = null;
   private compEndAt = 0;
   private compText: string | null = null;
@@ -119,6 +121,16 @@ export class KeyMacro {
     return true;
   }
 
+  /** fn の間に起きたコピー・切り取り・貼り付けを記録しない (エディタのメニュー — spec 01 D33) */
+  unrecorded<T>(fn: () => T): T {
+    this.quiet = true;
+    try {
+      return fn();
+    } finally {
+      this.quiet = false;
+    }
+  }
+
   extension(): Extension {
     return [
       Prec.highest(
@@ -147,13 +159,13 @@ export class KeyMacro {
           this.compText = e.data;
         },
         copy: () => {
-          if (this.rec && !this.playing) this.push({ kind: 'copy' });
+          if (this.rec && !this.playing && !this.quiet) this.push({ kind: 'copy' });
         },
         cut: () => {
-          if (this.rec && !this.playing) this.push({ kind: 'cut' });
+          if (this.rec && !this.playing && !this.quiet) this.push({ kind: 'cut' });
         },
         paste: (e) => {
-          if (this.rec && !this.playing) this.push({ kind: 'paste', text: e.clipboardData?.getData('text/plain') ?? '' });
+          if (this.rec && !this.playing && !this.quiet) this.push({ kind: 'paste', text: e.clipboardData?.getData('text/plain') ?? '' });
         },
       }),
       // 再生のあいだの変更は取り消しの記録に積まない (終わってから 1 つにまとめて積む)
