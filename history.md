@@ -235,3 +235,4 @@
 - 2026-12-15 利用者「MCPでは固定かどうかは判断できなくていい。ユーザー側だけ把握できればいい」→ 既に list_notes に pinned があると伝えると「すでに組み込んであるならいいや」。外さずに残す（spec 01 D36 に追記）。F5（spec 05 D11）は利用者が実機で確かめた。
 - 2026-12-15 利用者が push し、v0.3.0・v0.3.1 のタグを付けた。版の番号が 0.2.0 のままで、配布の workflow が v0.2.0 の Release に載せかけたので、利用者の許しを得て 2 本の run を止めた（何も上がっていない）。版を 0.3.1 にした。failures #15。
 - 2026-12-15 利用者「足して」→ release.yml の最初に job version（.github/scripts/check-version.mjs）。タグ・tauri.conf.json・package.json・package-lock.json・Cargo.toml・Cargo.lock の版がずれていたら build に進まない。手元で赤と緑を見た（failures #15 の処方）。
+- 2026-12-15 v0.3.1 の配布の workflow が通り（version の確かめ・Windows・macOS とも success）、Neo が書いたリリースノートを下書きに入れ、利用者が公開した（Latest）。v0.3.0 はタグだけ。
