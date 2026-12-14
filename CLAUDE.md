@@ -54,7 +54,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`、Mac は `measure-mac.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
 | `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
 | `.github/workflows/ci.yml` | Windows の確認（spec 01 D31）: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request | Windows で通るかを見るとき |
-| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる | 版を出すとき |
+| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる。版は `tauri.conf.json` から決まり、タグとずれていれば最初の job で止まる（`.github/scripts/check-version.mjs` — failures #15） | 版を出すとき |
 | `README.md`・`LICENSE` | 利用者に見せる説明（日本語だけ）と MIT | 機能を足したら README の「できること」「使い方」「MCP」を直す |
 
 ### spec の一覧

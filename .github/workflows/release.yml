@@ -1,5 +1,6 @@
 # 配布物を作り、GitHub Release の下書きに載せる。下書きを公開するのは人 (中身と注意書きを見てから)。
 # v で始まるタグ (v0.1.0) を push するか、Actions の画面から手で流す。版は app/src-tauri/tauri.conf.json の version。
+# タグの名前は版に使われないので、最初の job でタグと版がそろっているかを確かめ、ずれていたら止める (failures #15)。
 # 署名はしない (SmartScreen・Gatekeeper の注意が出る — README の「入れ方」)。
 name: release
 
@@ -16,7 +17,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 版の番号がそろっているか (タグ・tauri.conf.json・package.json・Cargo.toml と lock)。ずれていたら何も作らない (failures #15)
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: 版とタグを照らし合わせる
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node .github/scripts/check-version.mjs "$TAG"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:

@@ -186,4 +186,5 @@
 - **真因**: `release.yml` は `tagName: v__VERSION__` で、版を `tauri.conf.json` の `version` から取る。タグの名前は見ない。v0.2.0 のときも同じ罠を一度踏み、`03244bc`（版を 0.2.0 にする）で版だけ直して、仕組みは直していなかった。
 - **処方**: 5 ファイル（`package.json`・`package-lock.json`・`tauri.conf.json`・`Cargo.toml`・`Cargo.lock`）の版を 0.3.1 にした。タグ v0.3.1 はそのコミットに付け直す。
 - **一般化**: 名前が 2 か所（タグと設定の版）にあるものは、人の注意ではそろわない。同じ罠を 2 度踏んだら、ずれたときに落ちる検査を置く
-  （案: `release.yml` の最初に、タグの名前と `tauri.conf.json` の版が違えば止める段。未決）。
+  — `release.yml` の最初の job `version` が `.github/scripts/check-version.mjs` を流し、タグと 5 ファイルの版のどれかがずれていたら build に進まない（利用者「足して」、同日）。
+  手元で赤（タグ v0.3.0・前のコミットのファイルに v0.3.1）と緑（v0.3.1・タグなし）を見た。
