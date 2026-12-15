@@ -5,7 +5,7 @@
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BotOff, ChevronLeft, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { BotOff, ChevronLeft, Flame, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
@@ -23,6 +23,8 @@ interface Props {
   activeId: string | null;
   /** AI (MCP) が足して、まだ開いていないタブ。頭に点を付ける (spec 03 D1) */
   fresh: ReadonlySet<string>;
+  /** 期限まで 15 分を切ったタブ。火を付ける (spec 01 D37) */
+  burning: ReadonlySet<string>;
   onSelect(id: string): void;
   onClose(id: string): void;
   onMove(from: number, to: number): void;
@@ -46,19 +48,30 @@ interface Props {
 }
 
 /** タブの説明。フォーム (spec 04) は今の状態を添える */
-function tabTitle(n: Note, fresh: boolean): string {
+function tabTitle(n: Note, fresh: boolean, burning: boolean): string {
+  let shown: string;
   if (n.form) {
-    return t('tabBar.formTitle', { title: n.form.title, state: t(`tabBar.formState.${n.form.status}`) });
+    shown = t('tabBar.formTitle', { title: n.form.title, state: t(`tabBar.formState.${n.form.status}`) });
+  } else {
+    const title = noteTitle(n.title);
+    shown = fresh ? t('tabBar.freshTitle', { title }) : title;
+    if (n.hidden_from_ai) shown = t('tabBar.aiHiddenTitle', { title: shown });
   }
+  return burning ? t('tabBar.burningTitle', { title: shown }) : shown;
+}
+
+/** 固定した細いタブの名前 (題の字を出さないので aria-label に)。AI に読ませない・火も足す */
+function pinnedName(n: Note, burning: boolean): string {
   const title = noteTitle(n.title);
-  const shown = fresh ? t('tabBar.freshTitle', { title }) : title;
-  return n.hidden_from_ai ? t('tabBar.aiHiddenTitle', { title: shown }) : shown;
+  const shown = n.hidden_from_ai ? t('tabBar.aiHiddenTitle', { title }) : title;
+  return burning ? t('tabBar.burningTitle', { title: shown }) : shown;
 }
 
 export function TabBar({
   notes,
   activeId,
   fresh,
+  burning,
   onSelect,
   onClose,
   onMove,
@@ -147,6 +160,7 @@ export function TabBar({
             className={[
               'tab',
               n.pinned ? 'pinned' : '',
+              burning.has(n.id) ? 'burning' : '',
               n.id === activeId ? 'active' : '',
               dragFrom === i ? 'dragging' : '',
               dropAt === i && dragFrom !== null && dragFrom !== i ? (dragFrom < i ? 'drop-after' : 'drop-before') : '',
@@ -214,8 +228,8 @@ export function TabBar({
               setDragFrom(null);
               setDropAt(null);
             }}
-            title={tabTitle(n, fresh.has(n.id))}
-            aria-label={n.pinned ? (n.hidden_from_ai ? t('tabBar.aiHiddenTitle', { title: noteTitle(n.title) }) : noteTitle(n.title)) : undefined}
+            title={tabTitle(n, fresh.has(n.id), burning.has(n.id))}
+            aria-label={n.pinned ? pinnedName(n, burning.has(n.id)) : undefined}
           >
             {fresh.has(n.id) && <span className="tab-fresh" aria-label={t('tabBar.fresh')} />}
             {n.form && (
@@ -223,13 +237,17 @@ export function TabBar({
                 ✎
               </span>
             )}
+            {/* 消える 15 分前の火 (spec 01 D37)。固定した細いタブでは 📌 の代わり */}
+            {burning.has(n.id) && (
+              <Flame className="tab-fire" size={13} role="img" aria-label={t('tabBar.burning')} aria-hidden={n.pinned ? 'true' : undefined} />
+            )}
             {/* AI に読ませない印 (spec 03 D10)。プレビューの目と紛れない絵 */}
             {n.hidden_from_ai && (
               <BotOff className="tab-ai-hidden" size={13} role="img" aria-label={t('tabBar.aiHidden')} aria-hidden={n.pinned ? 'true' : undefined} />
             )}
             {/* 固定したタブは 📌 だけの細い形。題は名前 (aria-label) と吹き出しに残す。誤って閉じないように ✕ は出さない (spec 01 D36) */}
             {n.pinned ? (
-              <Pin className="tab-pin" size={13} aria-hidden="true" />
+              !burning.has(n.id) && <Pin className="tab-pin" size={13} aria-hidden="true" />
             ) : (
               <span className="tab-title">{noteTitle(n.title)}</span>
             )}

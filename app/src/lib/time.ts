@@ -1,5 +1,6 @@
 // 残り時間の表示 (前身 formatRemainingTime と同じ書式。英語は 1d 0h — spec 06 D3)
 import { t } from '../i18n';
+import { expiresAt, type Note } from './types';
 
 export function formatRemaining(ms: number): string {
   if (ms <= 0) return t('time.expired');
@@ -17,11 +18,29 @@ export function formatRemaining(ms: number): string {
 export type Urgency = 'normal' | 'warning' | 'danger';
 
 const ONE_HOUR = 60 * 60 * 1000;
-const TEN_MINUTES = 10 * 60 * 1000;
+/** 期限までこれ以内のタブに火がつく (spec 01 D37 — 15 分、固定) */
+export const FIRE_MS = 15 * 60 * 1000;
 
-/** 残り 1 時間を切ったら黄、10 分を切ったら赤 (前身と同じ) */
+/** 残り 1 時間を切ったら黄 (前身と同じ)、15 分以内は赤 (タブの火とそろえる — spec 01 D37。前身は 10 分) */
 export function urgencyOf(ms: number): Urgency {
-  if (ms < TEN_MINUTES) return 'danger';
+  if (ms <= FIRE_MS) return 'danger';
   if (ms < ONE_HOUR) return 'warning';
   return 'normal';
+}
+
+type Timed = Pick<Note, 'id' | 'created_at_ms' | 'duration_ms'>;
+
+/** 火のついているタブ (期限まで FIRE_MS 以内)。消すかは決めない (決めるのは Rust — spec 01 D13) */
+export function burningIds(notes: readonly Timed[], now: number): Set<string> {
+  return new Set(notes.filter((n) => expiresAt(n) - now <= FIRE_MS).map((n) => n.id));
+}
+
+/** まだ火のついていないタブのうち、いちばん早く火がつく時刻。無ければ null */
+export function nextIgnition(notes: readonly Timed[], now: number): number | null {
+  let next: number | null = null;
+  for (const n of notes) {
+    const at = expiresAt(n) - FIRE_MS;
+    if (at > now && (next === null || at < next)) next = at;
+  }
+  return next;
 }

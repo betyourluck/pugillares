@@ -1454,6 +1454,50 @@ describe('App', () => {
     });
   });
 
+  describe('タブの火 (spec 01 D37)', () => {
+    const M = 60_000;
+    /** 期限まで leftMs のメモ (保持 1 時間) */
+    const leaving = (n: Note, leftMs: number): Note => ({ ...n, created_at_ms: Date.now() - 3_600_000 + leftMs, duration_ms: 3_600_000 });
+    const tabNamed = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });
+
+    it('期限まで 15 分を切ったタブに火がつく。起動したときに既に切っていれば状態欄には出さない', async () => {
+      api.listNotes.mockResolvedValue([leaving(note, 10 * M), { ...other, order: 1 }]);
+      start();
+      await screen.findByRole('tab', { name: /別のメモ/ });
+      const burning = tabNamed('見出し');
+      expect(burning.classList.contains('burning')).toBe(true);
+      expect(within(burning).getByRole('img', { name: 'まもなく消えます' })).toBeTruthy();
+      expect(burning.title).toContain('まもなく消えます（15 分以内）');
+      expect(tabNamed('別のメモ').querySelector('.tab-fire')).toBeNull();
+      expect(screen.queryByText(/あと 15 分で消えます/)).toBeNull();
+      // 道具の帯の残り時間も赤
+      expect(document.querySelector('.countdown')?.classList.contains('danger')).toBe(true);
+    });
+
+    it('15 分を切った瞬間に火がつき、状態欄に 1 回知らせる。保持期間を延ばすと火は消える', async () => {
+      api.listNotes.mockResolvedValue([leaving(note, 15 * M + 300), { ...other, order: 1 }]);
+      start();
+      await screen.findByRole('tab', { name: /別のメモ/ });
+      expect(tabNamed('見出し').querySelector('.tab-fire')).toBeNull();
+      await waitFor(() => expect(tabNamed('見出し').querySelector('.tab-fire')).not.toBeNull(), { timeout: 2000 });
+      expect(screen.getByText('見出し はあと 15 分で消えます')).toBeTruthy();
+
+      api.setNoteDuration.mockImplementation(async (_id: string, ms: number) => ({ ...leaving(note, 15 * M), duration_ms: ms }));
+      fireEvent.change(screen.getByRole('combobox', { name: /保持/ }), { target: { value: '259200000' } });
+      await waitFor(() => expect(tabNamed('見出し').querySelector('.tab-fire')).toBeNull());
+    });
+
+    it('固定した細いタブは 📌 の代わりに炎', async () => {
+      api.listNotes.mockResolvedValue([{ ...leaving(note, 5 * M), pinned: true }, { ...other, order: 1 }]);
+      start();
+      await screen.findByRole('tab', { name: /別のメモ/ });
+      const pinned = tabNamed('見出し');
+      expect(pinned.querySelector('.tab-pin')).toBeNull();
+      expect(pinned.querySelector('.tab-fire')).not.toBeNull();
+      expect(pinned.getAttribute('aria-label')).toContain('まもなく消えます');
+    });
+  });
+
   describe('表示の言語 (spec 06)', () => {
     afterEach(async () => {
       const { setLanguage } = await import('./i18n');

@@ -1,5 +1,5 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Archive, Copy, List, Play, Ruler, Square } from 'lucide-react';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
@@ -30,6 +30,7 @@ import { EditorMenu, type EditorMenuState } from './ui/EditorMenu';
 import type { SettingsSection } from './ui/SettingsPage';
 import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
+import { burningIds, nextIgnition } from './lib/time';
 
 const Preview = lazy(() => import('./preview/Preview'));
 // フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
@@ -106,6 +107,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  /** タブの火 (spec 01 D37) を決め直す合図。火がつく時刻にタイマーが進める */
+  const [fireTick, setFireTick] = useState(0);
   /** タブごとの実行の出力 (spec 05 D3)。保存しない */
   const [runs, setRuns] = useState<ReadonlyMap<string, RunView>>(new Map());
   /** 動いている実行 (同時に 1 つ — spec 05 D2)。run_id は run_code が返すまで null (その間の出力もこのタブのもの) */
@@ -139,6 +142,32 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
 
   const say = useCallback((text: string) => setMessage({ text, error: false }), []);
   const fail = useCallback((text: string) => setMessage({ text, error: true }), []);
+
+  // タブの火 (spec 01 D37)。期限まで 15 分を切ったタブ。タブと同じ描画で決める (一覧が変わったとき — 起動・保持期間の変更 — は知らせない)。
+  // 毎秒は見ない: 次に火がつく時刻までタイマーを 1 つだけ待たせ、起きたら新しく火がついたタブを状態欄で 1 回知らせる
+  // fireTick は時刻が進んだ合図 (中では使わず Date.now() を読む)
+  const burning = useMemo(() => burningIds(notes, Date.now()), [notes, fireTick]);
+  const burningRef = useRef(burning);
+  burningRef.current = burning;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const at = nextIgnition(notesRef.current, Date.now());
+      if (at === null) return;
+      timer = setTimeout(() => {
+        const list = notesRef.current;
+        const next = burningIds(list, Date.now());
+        const lit = list.filter((n) => next.has(n.id) && !burningRef.current.has(n.id));
+        setFireTick((x) => x + 1);
+        if (lit.length === 1) say(t('app.burning', { title: noteTitle(lit[0].title) }));
+        else if (lit.length > 1) say(t('app.burningMany', { count: lit.length }));
+        arm();
+      }, Math.max(0, at - Date.now()) + 1);
+    };
+    arm();
+    return () => clearTimeout(timer);
+  }, [notes, say]);
+
   useEffect(() => {
     if (!message) return;
     const t = setTimeout(() => setMessage(null), MESSAGE_MS);
@@ -845,6 +874,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         notes={notes}
         activeId={activeId}
         fresh={fresh}
+        burning={burning}
         onSelect={(id) => {
           const n = notesRef.current.find((x) => x.id === id);
           if (n) switchTo(n);

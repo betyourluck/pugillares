@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { afterEach } from 'vitest';
-import { formatRemaining, urgencyOf } from './time';
+import { burningIds, formatRemaining, nextIgnition, urgencyOf } from './time';
 import { setLanguage } from '../i18n';
 import { DURATIONS } from './types';
 
@@ -25,13 +25,30 @@ describe('formatRemaining (前身と同じ書式)', () => {
   });
 });
 
-describe('urgencyOf (1 時間で黄・10 分で赤)', () => {
+describe('urgencyOf (1 時間で黄・15 分で赤 — spec 01 D37 でタブの火とそろえた)', () => {
   it('境目', () => {
     expect(urgencyOf(H)).toBe('normal');
     expect(urgencyOf(H - 1)).toBe('warning');
-    expect(urgencyOf(10 * M)).toBe('warning');
-    expect(urgencyOf(10 * M - 1)).toBe('danger');
+    expect(urgencyOf(15 * M)).toBe('danger');
+    expect(urgencyOf(15 * M + 1)).toBe('warning');
+    expect(urgencyOf(12 * M)).toBe('danger');
     expect(urgencyOf(0)).toBe('danger');
+  });
+});
+
+describe('タブの火 (spec 01 D37 — 期限まで 15 分以内)', () => {
+  const now = 1_800_000_000_000;
+  const n = (id: string, leftMs: number) => ({ id, created_at_ms: now - H + leftMs, duration_ms: H });
+
+  it('burningIds: 15 分ちょうどから火がつく', () => {
+    const notes = [n('a', 15 * M + 1), n('b', 15 * M), n('c', 1), n('d', 3 * H)];
+    expect([...burningIds(notes, now)]).toEqual(['b', 'c']);
+  });
+
+  it('nextIgnition: まだ火のついていないタブのうち、いちばん早く火がつく時刻。無ければ null', () => {
+    expect(nextIgnition([n('a', 20 * M), n('b', 16 * M), n('c', 5 * M)], now)).toBe(now + M);
+    expect(nextIgnition([n('c', 5 * M)], now)).toBeNull();
+    expect(nextIgnition([], now)).toBeNull();
   });
 });
 

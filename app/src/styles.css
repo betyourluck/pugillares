@@ -18,6 +18,8 @@
   --danger-soft: rgba(239, 68, 68, 0.15);
   --warning-color: #f59e0b;
   --warning-soft: rgba(245, 158, 11, 0.15);
+  --fire-color: #f97316;
+  --fire-soft: rgba(249, 115, 22, 0.14);
   --ruler-bg: #18181b;
   --ruler-border: #2e2e33;
   --ruler-minor: #323238;
@@ -58,6 +60,8 @@
   --danger-soft: rgba(220, 38, 38, 0.1);
   --warning-color: #d97706;
   --warning-soft: rgba(217, 119, 6, 0.1);
+  --fire-color: #ea580c;
+  --fire-soft: rgba(234, 88, 12, 0.1);
   --ruler-bg: #fafafa;
   --ruler-border: #e4e4e7;
   --ruler-minor: #e4e4e7;
@@ -269,6 +273,16 @@ select {
 .tab-pin {
   flex: none;
   color: var(--text-dim);
+}
+
+/* 消える 15 分前の火 (spec 01 D37)。炎は動かさない */
+.tab.burning:not(.active) {
+  background: var(--fire-soft);
+}
+
+.tab-fire {
+  flex: none;
+  color: var(--fire-color);
 }
 
 /* AI に読ませない印 (spec 03 D10) */
