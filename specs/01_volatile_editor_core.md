@@ -354,7 +354,7 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
   - 利用者が実機で見た（「見終わりました。完璧です」、2026-12-13）。
 - **D31 公開の形: README・ライセンス・CI・配布（2026-12-13 利用者裁定）。** 利用者「そろそろ出来上がってきたんで README.md と github action を作成しますか」。
   - ライセンスは MIT（`LICENSE`。Cargo.toml・package.json にも `license`）。
-  - README は日本語だけ（利用者「最終的には多言語にしたいが、今は日本語だけでいい」）。中身: できること・動く環境（Mac は実機で確かめていない — D5）・入れ方・キー・実行・MCP・
+  - README は日本語だけ（利用者「最終的には多言語にしたいが、今は日本語だけでいい」）。→ 2026-12-15 英語の `README.md` と日本語の `README_ja.md` に分けた（spec 06 D9）。中身: できること・動く環境（Mac は実機で確かめていない — D5）・入れ方・キー・実行・MCP・
     メモの置き場と SSD の注意（棚卸し #18 で説明の窓から移すと決めていたもの）・開発・ライセンス。
   - GitHub Actions: `ci.yml` は Windows で型・画面のテスト・Rust のテスト・clippy（警告は落とす）・ビルド（push と pull request）。Mac は今までどおり `macos.yml`。
     `release.yml` は `v*` のタグか手で流すと、Windows の NSIS の入れ物と macOS の universal の dmg を作り、GitHub Release の**下書き**に載せる。公開するのは人（中身を見てから）。

@@ -55,7 +55,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
 | `.github/workflows/ci.yml` | Windows の確認（spec 01 D31）: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request | Windows で通るかを見るとき |
 | `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる。版は `tauri.conf.json` から決まり、タグとずれていれば最初の job で止まる（`.github/scripts/check-version.mjs` — failures #15） | 版を出すとき |
-| `README.md`・`LICENSE` | 利用者に見せる説明（日本語だけ）と MIT | 機能を足したら README の「できること」「使い方」「MCP」を直す |
+| `README.md`・`README_ja.md`・`LICENSE` | 利用者に見せる説明（英語と日本語 — spec 06 D9）と MIT | 機能を足したら **両方の** README の「できること」「使い方」「MCP」を直す |
 
 ### spec の一覧
 
@@ -66,7 +66,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | 03 `specs/03_mcp.md` | MCP サーバ: AI からメモを読み書きする | rev4（D1〜D10。P1〜P3 着地 — Claude Code から呼べた。D8・D9 も利用者が実機で確かめた。D10 AI に読ませないタブも P4 Done — 実機で確かめた） |
 | 04 `specs/04_form.md` | フォーム: AI が JSON Schema を送ると、プレビュー側が入力フォームになり、完了で答えが AI に戻る | rev3（D1〜D6。P0〜P2 着地 — 実機で答えを受け取れた） |
 | 05 `specs/05_run.md` | コードの実行: Python・Lean のタブに ▶、出力は右のペイン、AI からは確認の窓で承認して実行 | rev1（D1〜D11。P1 = spec 03 D8・D9 着地。P2 着地 — 利用者が実機で確かめた。P3 着地 — 利用者が実機で確かめた） |
-| 06 `specs/06_i18n.md` | 英語の表示: 画面・トレイ・エラー文を 日本語・English に（手書きの `t()`・辞書は `locales/`）、MCP の文言は英語 | rev2（D1〜D8。P1〜P3 Done — 実機と利用者の AI で確かめた） |
+| 06 `specs/06_i18n.md` | 英語の表示: 画面・トレイ・エラー文を 日本語・English に（手書きの `t()`・辞書は `locales/`）、MCP の文言は英語。README も英語と日本語 | rev3（D1〜D9。P1〜P3 Done — 実機と利用者の AI で確かめた。残りは U1 winget） |
 
 ## 現状（2026-12-15）
 
@@ -143,7 +143,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **F5 で実行・Shift+F5 で止める**（spec 05 D11）: Python・Lean のタブで ▶・■ と同じ。連打・ほかの言語・設定画面・窓の間は起こさず、再読み込みは止めたまま。README のキーの表にも。画面 166 本。
 - **タブを固定できるようにした**（spec 01 D36・data_contract v32）: タブのメニューの「固定する」で左端へ細く（📌 だけ、題は吹き出し、✕ なし — 利用者が実機で見て詰めた）。保持期間は変えない（利用者が選んだ）— 期限が来れば消える。
   まとめて閉じても残る。並びは Rust が守る（固定はいつも頭）。MCP の `list_notes` に `pinned`。Rust 90 本・画面 171 本。起動時間は見分けられない。実行ファイル 19.35 MB。
-- **README・LICENSE（MIT）・Windows の CI・配布の workflow を足した**（spec 01 D31）: README は日本語だけ、配布は署名なしで Release の下書きまで、winget は英語の UI ができるまで登録しない。
+- **README・LICENSE（MIT）・Windows の CI・配布の workflow を足した**（spec 01 D31）: README は日本語だけ（2026-12-15 英語と日本語に分けた — spec 06 D9）、配布は署名なしで Release の下書きまで、winget は英語の UI ができるまで登録しない。
 - **v0.3.1 を公開した**（2026-12-15、Latest）: v0.2.0 からの変更（固定・F5・プレビューを広げる・フォント表示）。リリースノートは Release の本文に日本語で。v0.3.0 はタグだけで配布していない（版の取り違え — failures #15）。
 - **AI に読ませないタブを足した**（spec 03 D10・data_contract v33。利用者が実機で確かめた — MCP の一覧から消えた）: タブのメニューの「AI に読ませない」で印。印の付いたタブは MCP の道具 5 本から無いのと同じに見え（一覧・grep は除き、read・replace・run は無い id と同じ not_found）、
   アーカイブにしまえない（ファイルは印を持てないため）。Ctrl+Shift+T で印も戻る。止めるのは MCP だけ — メモのファイルは平文なので、ファイルを直接読む AI は読める（README に書いた）。
@@ -151,6 +151,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 - **消える 15 分前にタブに火がつくようにした**（spec 01 D37・data_contract v34。利用者が実機で確かめた）: 題の左に動かない炎・地はうっすら橙・吹き出し「まもなく消えます」。
   火がついた瞬間に状態欄へ 1 回（起動時は出さない）。道具の帯の残り時間の赤も 15 分に。固定の細いタブは 📌 の代わりに炎。タイマーは次の「火がつく時刻」まで 1 つだけ。
   画面 179 本。起動時間は D10 の版と 4 組で見分けられない。
+- **README を英語（`README.md`）と日本語（`README_ja.md`）に分けた**（spec 06 D9）。画面の名前は en.json にそろえた。残る未決は spec 06 U1（winget）。
 - GitHub に公開して push 済み（main）。Mac で `window_ready`・`list_notes` が遅い理由は 2026-12-14 に調べて区切った（利用者「ここで区切る」）: 遅いのは Rust が返してから画面で続きが動くまでで、`opened` の後に約 0.9 秒の止まりが 1 回ある（`show()` でも最初の描画でもない。中身は未特定）。仮想の Mac の値なので、本物の Mac で遅いという声が出たら spec 01「P1 の結果 — Mac」の続きから再開する。
 
 ## コマンド
