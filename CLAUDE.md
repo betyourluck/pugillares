@@ -54,7 +54,7 @@ Windows のメモ帳はバグが多く機能が少ない。
 | `bench/app-startup/` | 製品の起動時間の台本（`build.ps1`・`measure.ps1`、Mac は `measure-mac.ps1`）・結果。計測用の identifier で利用者のメモに触らない | 機能を足して起動時間を確かめるとき（D9） |
 | `.github/workflows/macos.yml` | Mac の確認（spec 01 D5）: macOS ランナーで型・テスト・clippy・ビルド・起動時間・窓の写真。結果は Actions の成果物 `macos-startup` | Mac で通るかを見るとき |
 | `.github/workflows/ci.yml` | Windows の確認（spec 01 D31）: 型・画面のテスト・Rust のテスト・clippy・ビルド。push と pull request | Windows で通るかを見るとき |
-| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の NSIS と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる。版は `tauri.conf.json` から決まり、タグとずれていれば最初の job で止まる（`.github/scripts/check-version.mjs` — failures #15） | 版を出すとき |
+| `.github/workflows/release.yml` | 配布（spec 01 D31）: `v*` のタグか手で流すと Windows の MSI（v0.4.0 の後から。それまでは NSIS — spec 06 D10）と macOS の universal dmg を作り、Release の下書きに載せる（mac の `.app.tar.gz` は上げた後で消す）。bundle は `app/src-tauri/release/*.json` で重ねる。版は `tauri.conf.json` から決まり、タグとずれていれば最初の job で止まる（`.github/scripts/check-version.mjs` — failures #15） | 版を出すとき |
 | `README.md`・`README_ja.md`・`LICENSE` | 利用者に見せる説明（英語と日本語 — spec 06 D9）と MIT | 機能を足したら **両方の** README の「できること」「使い方」「MCP」を直す |
 
 ### spec の一覧
@@ -152,6 +152,7 @@ Windows のメモ帳はバグが多く機能が少ない。
   火がついた瞬間に状態欄へ 1 回（起動時は出さない）。道具の帯の残り時間の赤も 15 分に。固定の細いタブは 📌 の代わりに炎。タイマーは次の「火がつく時刻」まで 1 つだけ。
   画面 179 本。起動時間は D10 の版と 4 組で見分けられない。
 - **README を英語（`README.md`）と日本語（`README_ja.md`）に分けた**（spec 06 D9）。画面の名前は en.json にそろえた。残る未決は spec 06 U1（winget）。
+- **winget の準備をした**（spec 06 D10）: MSI で出す（ID `Outcasts.Pugillares`）。Windows の配布物も NSIS をやめて MSI だけに（同じ端末に 2 つ入ると古い版が AI に読ませない印を消すため）。マニフェストの下書きは `manifests/`（`.gitignore`）で `winget validate` を通った。残りは MSI の載った Release を出して提出すること。
 - GitHub に公開して push 済み（main）。Mac で `window_ready`・`list_notes` が遅い理由は 2026-12-14 に調べて区切った（利用者「ここで区切る」）: 遅いのは Rust が返してから画面で続きが動くまでで、`opened` の後に約 0.9 秒の止まりが 1 回ある（`show()` でも最初の描画でもない。中身は未特定）。仮想の Mac の値なので、本物の Mac で遅いという声が出たら spec 01「P1 の結果 — Mac」の続きから再開する。
 
 ## コマンド

@@ -360,7 +360,7 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
     `release.yml` は `v*` のタグか手で流すと、Windows の NSIS の入れ物と macOS の universal の dmg を作り、GitHub Release の**下書き**に載せる。公開するのは人（中身を見てから）。
     配布のときだけ bundle を入れる（`app/src-tauri/release/{windows,macos}.json` を `--config` で重ねる — 普段の `tauri.conf.json` は `bundle.active: false` のまま）。
   - 署名はしない（SmartScreen・Gatekeeper の注意は README で案内する）。
-  - winget にはまだ登録しない（利用者「英語の UI もできるまで winget もまだ登録しなくていい」）。
+  - winget にはまだ登録しない（利用者「英語の UI もできるまで winget もまだ登録しなくていい」）。→ 2026-12-15 準備した（spec 06 D10 — MSI で出す。Windows の配布物も NSIS をやめて MSI だけに）。
   - （2026-12-14 追記、利用者「消して、release.yml で上げないように直して」）Release に載せるのは Windows の `*_x64-setup.exe` と macOS の `*_universal.dmg` の 2 つだけ。
     tauri-action は mac の `.app` を見つけると必ず `.app.tar.gz`（自動更新用）にして上げ、外す設定が無い（bundle の targets から `app` を抜いても、
     dmg を作る途中で `.app` ができると Neo は読んだ — 確かめていない）。そこで mac のジョブの最後に、Release から名前が `.app.tar.gz` で終わるものを消す手順を置いた。

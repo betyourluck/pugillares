@@ -11,3 +11,6 @@ dist/
 
 # Claude Code のローカル設定
 .claude/settings.local.json
+
+# winget のマニフェストの下書き (正本は microsoft/winget-pkgs 側 — spec 06 D10)
+manifests/

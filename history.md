@@ -242,3 +242,4 @@
 - 2026-12-15 利用者が実機で D37 を見た（固定のタブ 2 枚に炎・残り時間が赤）。「OKです」。
 - 2026-12-15 利用者「英語のREADME.mdを作って今のREADME.mdはREADME_ja.mdにしましょう」→ git mv で README_ja.md、英語の README.md を書いた（画面の名前は en.json にそろえる、頭に言語の切り替え）。spec 06 D9、U1 は winget だけに。
 - 2026-12-15 利用者「v0.4.0のタグをつけてプッシュしましょう」→ 5 ファイルの版を 0.4.0 にし（failures #15）、check-version.mjs v0.4.0 で揃っているのを見てからタグ v0.4.0 を付けて push。中身は v0.3.1 からの D10（AI に読ませないタブ）・D37（消える 15 分前の火）・README の英語版。
+- 2026-12-15 利用者「wingetの登録の準備をしておきましょう。Fuseforksをみて…」→ Fuseforks の CLAUDE.md・failures #112・マニフェストと Manuale の AppPromoVideo を読み、NSIS か MSI かを示した。利用者「MSI で出す」「ユーザーたぶん僕しかいない」→ windows.json を msi だけに、release.yml の本文のファイル名を直し、手元で MSI を作って Property 表を読み（ALLUSERS=1・outcasts・UpgradeCode {F31BB502-…}）、manifests/ に 3 ファイルを下書きして winget validate が通った。spec 06 D10。

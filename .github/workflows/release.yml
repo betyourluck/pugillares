@@ -2,6 +2,7 @@
 # v で始まるタグ (v0.1.0) を push するか、Actions の画面から手で流す。版は app/src-tauri/tauri.conf.json の version。
 # タグの名前は版に使われないので、最初の job でタグと版がそろっているかを確かめ、ずれていたら止める (failures #15)。
 # 署名はしない (SmartScreen・Gatekeeper の注意が出る — README の「入れ方」)。
+# Windows は MSI だけ (spec 06 D10 — winget に出すのは MSI。NSIS と並べると同じ端末に 2 つ入り、古い版がメモの欄を消す — Fuseforks failures #112)。
 name: release
 
 on:
@@ -78,7 +79,7 @@ jobs:
           releaseBody: |
             消える書き捨てエディタ pugillares v__VERSION__。
 
-            - Windows: `pugillares___VERSION___x64-setup.exe`
+            - Windows: `pugillares___VERSION___x64_en-US.msi`
             - macOS: `pugillares___VERSION___universal.dmg`（実機では確かめていません — README の「動く環境」）
 
             **署名していません。** Windows は SmartScreen の「詳細情報」→「実行」、macOS は初回だけ右クリック →「開く」で開きます。
