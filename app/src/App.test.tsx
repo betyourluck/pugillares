@@ -16,6 +16,7 @@ const note: Note = {
   duration_ms: 3_600_000,
   order: 0,
   pinned: false,
+  hidden_from_ai: false,
 };
 const other: Note = { ...note, id: '1f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: '別のメモ', content: '別のメモ', order: 1, duration_ms: 259_200_000 };
 const ARCHIVE_NAME = '2026-12-10_0815_見出し.md';
@@ -41,6 +42,7 @@ const { api } = vi.hoisted(() => ({
     restoreNote: vi.fn(),
     reorderNotes: vi.fn(),
     setNotePinned: vi.fn(),
+    setNoteHiddenFromAi: vi.fn(),
     archiveNote: vi.fn(),
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
@@ -1204,6 +1206,7 @@ describe('App', () => {
       fireEvent.contextMenu(tabNamed('三つ目'), { clientX: 40, clientY: 12 });
       expect(within(menu()).getAllByRole('menuitem').map((b) => b.getAttribute('aria-label'))).toEqual([
         '固定する',
+        'AI に読ませない',
         '閉じる',
         '他のタブを閉じる',
         '右側を閉じる',
@@ -1337,6 +1340,65 @@ describe('App', () => {
       fireEvent.click(item('固定を外す'));
       await waitFor(() => expect(tabNamed('三つ目').classList.contains('pinned')).toBe(false));
       expect(api.setNotePinned).toHaveBeenLastCalledWith(third.id, false);
+    });
+
+    it('「AI に読ませない」でタブに印が付き、アーカイブにしまえなくなる。「AI に読ませる」で外れる (spec 03 D10)', async () => {
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      api.setNoteHiddenFromAi.mockResolvedValueOnce({ ...third, hidden_from_ai: true });
+      fireEvent.contextMenu(tabNamed('三つ目'));
+      fireEvent.click(item('AI に読ませない'));
+      await waitFor(() => expect(tabNamed('三つ目').querySelector('.tab-ai-hidden')).not.toBeNull());
+      expect(api.setNoteHiddenFromAi).toHaveBeenCalledWith(third.id, true);
+      expect(api.setNoteDuration).not.toHaveBeenCalled();
+      expect(tabNames()).toEqual(['見出し', '別のメモ', '三つ目']);
+      const hidden = tabNamed('三つ目');
+      expect(within(hidden).getByRole('img', { name: 'AI に読ませない' })).toBeTruthy();
+      expect(hidden.title).toContain('AI に読ませない');
+
+      fireEvent.contextMenu(hidden);
+      expect(item('アーカイブにしまう').disabled).toBe(true);
+      api.setNoteHiddenFromAi.mockResolvedValueOnce({ ...third, hidden_from_ai: false });
+      fireEvent.click(item('AI に読ませる'));
+      await waitFor(() => expect(tabNamed('三つ目').querySelector('.tab-ai-hidden')).toBeNull());
+      expect(api.setNoteHiddenFromAi).toHaveBeenLastCalledWith(third.id, false);
+      fireEvent.contextMenu(tabNamed('三つ目'));
+      expect(item('アーカイブにしまう').disabled).toBe(false);
+    });
+
+    it('印の付いたタブは Ctrl+S・道具の帯でもしまわず状態欄で知らせる。開き直すと印も戻る (spec 03 D10)', async () => {
+      api.listNotes.mockResolvedValue([{ ...note, hidden_from_ai: true }, other, third]);
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      await waitFor(() => expect(screen.getByText('AI に読ませないタブはしまえません')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'アーカイブ' }));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(api.archiveNote).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+      await waitFor(() => expect(calls).toContain(`delete:${note.id}`));
+      fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(calls).toContain(`restoreNote:${note.id}`));
+      expect(api.restoreNote.mock.calls[0][0].hidden_from_ai).toBe(true);
+      await waitFor(() => expect(tabNamed('見出し').querySelector('.tab-ai-hidden')).not.toBeNull());
+    });
+
+    it('フォームのタブには「AI に読ませない」を出さない (spec 03 D10)', async () => {
+      const formTab: Note = {
+        ...note,
+        id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6',
+        title: '申請',
+        language: 'json',
+        order: 3,
+        form: { title: '申請', schema: { type: 'object' }, status: 'pending' },
+      };
+      api.listNotes.mockResolvedValue([note, other, third, formTab]);
+      start();
+      await screen.findByRole('tab', { name: /申請/ });
+      fireEvent.contextMenu(tabNamed('申請'));
+      expect(within(menu()).queryByRole('menuitem', { name: 'AI に読ませない' })).toBeNull();
+      expect(item('固定する')).toBeTruthy();
     });
 
     it('まとめて閉じても固定したタブは残る。閉じるものが無ければ灰色。Ctrl+W では閉じる (spec 01 D36)', async () => {

@@ -640,6 +640,53 @@ async fn replace_in_note_refuses_forms_bad_flags_and_a_missing_screen() {
     assert!(h.asks.is_empty(), "待ちを残さない");
 }
 
+/// spec 03 D10: AI に読ませないタブは、どの道具からも無いのと同じに見える
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notes_hidden_from_ai_are_invisible_to_every_tool() {
+    let h = harness();
+    let open = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    h.notes.store().update_content(system_now_ms(), &open.id, "メモ\nsk-は公開してよい話".into()).unwrap();
+    let secret = h.notes.store().create(system_now_ms(), Some(Language::Plaintext), None).unwrap();
+    h.notes.store().update_content(system_now_ms(), &secret.id, "API_KEY=sk-secret".into()).unwrap();
+    let script = python_note(&h, "print('sk-secret')");
+    h.notes.store().set_hidden_from_ai(system_now_ms(), &secret.id, true).unwrap();
+    h.notes.store().set_hidden_from_ai(system_now_ms(), &script.id, true).unwrap();
+    *h.reply.lock().unwrap() = Some(json!({ "replaced": 1 }));
+    let (server, token) = h.server().await;
+    let c = client(server.port(), &token).await;
+
+    let list = ok(&call(&c, "list_notes", json!({})).await);
+    let ids: Vec<&str> = list["notes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [open.id.as_str()], "一覧に出さない");
+
+    let missing = "00000000-0000-4000-8000-000000000000";
+    let e_missing = err(&call(&c, "read_note", json!({ "id": missing })).await);
+    for (tool, id, extra) in [
+        ("read_note", &secret.id, json!({})),
+        ("replace_in_note", &secret.id, json!({ "pattern": "sk-", "replacement": "" })),
+        ("run_note", &script.id, json!({ "wait_seconds": 0 })),
+    ] {
+        let mut args = extra.as_object().unwrap().clone();
+        args.insert("id".into(), json!(id));
+        let e = err(&call(&c, tool, Value::Object(args)).await);
+        assert_eq!(e.replace(id.as_str(), missing), e_missing, "{tool}: 無い id と同じ答え");
+    }
+    assert!(h.replaces.lock().unwrap().is_empty(), "置き換えは画面に頼まない");
+    assert!(h.run_requested.lock().unwrap().is_empty(), "実行の窓を出さない");
+
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": "sk-", "scope": "notes" })).await);
+    let found: Vec<&str> = r["matches"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(found, [open.id.as_str()], "探さない");
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": ".", "ids": [secret.id, script.id] })).await);
+    assert!(r["matches"].as_array().unwrap().is_empty(), "ids に入れても探さない: {r}");
+
+    // 外せば見える
+    h.notes.store().set_hidden_from_ai(system_now_ms(), &secret.id, false).unwrap();
+    let read = ok(&call(&c, "read_note", json!({ "id": secret.id })).await);
+    assert_eq!(read["content"], "API_KEY=sk-secret");
+    assert_eq!(ok(&call(&c, "list_notes", json!({})).await)["notes"].as_array().unwrap().len(), 2);
+}
+
 fn python_note(h: &Harness, body: &str) -> Note {
     let n = h.notes.store().create(system_now_ms(), Some(Language::Python), None).unwrap();
     h.notes.store().update_content(system_now_ms(), &n.id, body.into()).unwrap()

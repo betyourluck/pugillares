@@ -343,7 +343,7 @@ impl PugiTools {
         let notes: Vec<NoteItem> = self
             .notes
             .store()
-            .list(system_now_ms())
+            .list_for_ai(system_now_ms())
             .into_iter()
             .map(|n| NoteItem {
                 expires_at_ms: n.expires_at_ms(),
@@ -362,7 +362,7 @@ impl PugiTools {
 
     #[tool(description = "Read the content of one note. id comes from list_notes. Expired notes are gone and can't be read.", annotations(read_only_hint = true))]
     async fn read_note(&self, Parameters(args): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
-        let got = self.notes.store().get(system_now_ms(), &args.id);
+        let got = self.notes.store().get_for_ai(system_now_ms(), &args.id);
         match got {
             Ok(n) => ok_json(&NoteBody {
                 expires_at_ms: n.expires_at_ms(),
@@ -499,7 +499,7 @@ impl PugiTools {
         let mut hits = Vec::new();
         let mut truncated = false;
         if scope != GrepScope::Archives {
-            let notes = self.notes.store().list(system_now_ms());
+            let notes = self.notes.store().list_for_ai(system_now_ms());
             for n in notes.iter().filter(|n| args.ids.as_ref().is_none_or(|ids| ids.contains(&n.id))) {
                 truncated = grep_into(&mut hits, limit, &re, invert, &n.content, |line, text| GrepHit {
                     source: "note",
@@ -557,7 +557,7 @@ impl PugiTools {
         if args.pattern.is_empty() {
             return failure(&CommandError::invalid(tr("pattern が空です", "pattern is empty")));
         }
-        let note = match self.notes.store().get(system_now_ms(), &args.id) {
+        let note = match self.notes.store().get_for_ai(system_now_ms(), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
         };
@@ -602,7 +602,7 @@ impl PugiTools {
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
     async fn run_note(&self, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
-        let note = match self.notes.store().get(system_now_ms(), &args.id) {
+        let note = match self.notes.store().get_for_ai(system_now_ms(), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
         };

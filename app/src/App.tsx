@@ -356,6 +356,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     const host = hostRef.current;
     const meta = notesRef.current.find((n) => n.id === id);
     if (!id || !host || !meta) return;
+    // AI に読ませないタブはしまわない (spec 03 D10 — ファイルは印を持てない)。Rust も断る
+    if (meta.hidden_from_ai) {
+      fail(t('app.archiveHidden'));
+      return;
+    }
     try {
       await host.flush(id);
       const r = await api.archiveNote(id);
@@ -403,6 +408,18 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
+  /** AI に読ませない印を付ける・外す (spec 03 D10)。並び・本文は変えない */
+  const setHiddenFromAi = async (id: string, hidden: boolean) => {
+    try {
+      const r = await api.setNoteHiddenFromAi(id, hidden);
+      const next = notesRef.current.map((x) => (x.id === id ? { ...x, hidden_from_ai: r.hidden_from_ai } : x));
+      notesRef.current = next;
+      setNotes(next);
+    } catch (e) {
+      fail(errorText(e));
+    }
+  };
+
   /** タブのメニュー (spec 01 D26)。id は押したタブ。まとめて閉じる 3 つは固定したタブを残す (D36) */
   const onTabAction = (action: TabAction, id: string) => {
     const ids = notesRef.current.map((n) => n.id);
@@ -410,6 +427,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     if (i < 0) return;
     const closable = new Set(notesRef.current.filter((n) => !n.pinned).map((n) => n.id));
     if (action === 'pin' || action === 'unpin') void setPinned(id, action === 'pin');
+    else if (action === 'hideFromAi' || action === 'showToAi') void setHiddenFromAi(id, action === 'hideFromAi');
     else if (action === 'close') void closeNotes([id]);
     else if (action === 'closeOthers') void closeNotes(ids.filter((x) => x !== id && closable.has(x)));
     else if (action === 'closeRight') void closeNotes(ids.slice(i + 1).filter((x) => closable.has(x)));

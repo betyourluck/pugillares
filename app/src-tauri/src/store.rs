@@ -224,6 +224,10 @@ impl NoteStore {
         Tz::Offset: std::fmt::Display,
     {
         let mut n = self.live(now_ms, id)?.clone();
+        // AI に読ませないメモ (spec 03 D10): ファイルは印を持てず、MCP の read_archive・grep_notes から読めてしまう
+        if n.hidden_from_ai {
+            return Err(CommandError::invalid(tr("AI に読ませないタブはしまえません", "tabs hidden from AI can't be archived")));
+        }
         // フォームのタブ (spec 04 D6): 完了なら答え、やめたなら Schema を JSON でしまう。待っているものはしまわない
         if let Some(f) = &n.form {
             let body = match f.status {
@@ -357,6 +361,31 @@ impl NoteStore {
         Ok(self.list(now_ms))
     }
 
+    /// AI に読ませない印を付ける・外す (spec 03 D10)。並び・保持期間は変えない。フォームのタブには付けない
+    pub fn set_hidden_from_ai(&mut self, now_ms: i64, id: &str, hidden: bool) -> Result<Note, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        if n.form.is_some() {
+            return Err(CommandError::invalid(tr("フォームのタブには付けられません", "form tabs can't be hidden from AI")));
+        }
+        n.hidden_from_ai = hidden;
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
+    /// AI (MCP の道具) から見える期限内のメモを order 順に (spec 03 D10)
+    pub fn list_for_ai(&self, now_ms: i64) -> Vec<Note> {
+        self.list(now_ms).into_iter().filter(|n| !n.hidden_from_ai).collect()
+    }
+
+    /// AI (MCP の道具) から見えるメモを 1 枚 (spec 03 D10)。印の付いたメモは無い id と同じ答え (期限切れでも同じ — 隠したことを見分けさせない)
+    pub fn get_for_ai(&self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        check_id(id)?;
+        if self.notes.get(id).is_some_and(|n| n.hidden_from_ai) {
+            return Err(CommandError::not_found(id));
+        }
+        self.get(now_ms, id)
+    }
+
     // --- 内側 ---
 
     /// 末尾に新しいメモを足す (create と restore_archive)
@@ -373,6 +402,7 @@ impl NoteStore {
             duration_ms,
             order,
             pinned: false,
+            hidden_from_ai: false,
             form: None,
         };
         self.put(n.clone())?;
@@ -684,6 +714,78 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
         let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
         assert!(!again.list(T0)[0].pinned);
+    }
+
+    #[test]
+    fn hiding_from_ai_keeps_order_and_duration_and_hides_from_the_ai_views() {
+        // spec 03 D10: 印は位置も保持期間も変えない。AI の見え方 (list_for_ai・get_for_ai) からは無いのと同じ
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let b = s.create(T0, None, None).unwrap();
+        assert!(!a.hidden_from_ai);
+        let hidden = s.set_hidden_from_ai(T0, &a.id, true).unwrap();
+        assert!(hidden.hidden_from_ai);
+        assert_eq!(hidden.duration_ms, HOUR, "保持期間は変えない");
+        assert_eq!(ids_of(&s, T0), vec![a.id.clone(), b.id.clone()], "並びは変えない (画面には出る)");
+
+        assert_eq!(s.list_for_ai(T0).into_iter().map(|n| n.id).collect::<Vec<_>>(), vec![b.id.clone()]);
+        let missing = "00000000-0000-4000-8000-000000000000";
+        let e = s.get_for_ai(T0, &a.id).unwrap_err();
+        let e_missing = s.get_for_ai(T0, missing).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound);
+        assert_eq!(e.message.ja.replace(&a.id, missing), e_missing.message.ja, "無い id と同じ文");
+        assert_eq!(e.message.en.replace(&a.id, missing), e_missing.message.en, "無い id と同じ文");
+        assert_eq!(s.get_for_ai(T0, &b.id).unwrap().id, b.id);
+
+        // ファイルに残る
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        assert!(again.list(T0)[0].hidden_from_ai);
+
+        // 外すと AI から見える
+        s.set_hidden_from_ai(T0, &a.id, false).unwrap();
+        assert_eq!(s.list_for_ai(T0).len(), 2);
+        assert_eq!(s.get_for_ai(T0, &a.id).unwrap().id, a.id);
+    }
+
+    #[test]
+    fn forms_cannot_be_hidden_from_ai() {
+        // spec 03 D10: フォームは AI が答えを受け取るためのもの
+        let (_tmp, mut s) = fresh();
+        let f = s.create_form(T0, "申請", serde_json::json!({ "type": "object" }), HOUR).unwrap();
+        assert_eq!(s.set_hidden_from_ai(T0, &f.id, true).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert!(!s.get(T0, &f.id).unwrap().hidden_from_ai);
+    }
+
+    #[test]
+    fn hidden_notes_are_not_archived_and_restore_keeps_the_mark() {
+        // spec 03 D10: アーカイブは印を持てないのでしまわない。開き直し (Ctrl+Shift+T) では印も戻る
+        let (tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        s.update_content(T0, &a.id, "API_KEY=sk-123".into()).unwrap();
+        s.set_hidden_from_ai(T0, &a.id, true).unwrap();
+        let dir = archive_dir(&tmp);
+        let e = s.archive(T0, &a.id, &dir, &chrono::Utc).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument);
+        assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none(), "ファイルを書かない");
+        assert_eq!(s.get(T0, &a.id).unwrap().content, "API_KEY=sk-123", "メモは残る");
+
+        let closed = s.get(T0, &a.id).unwrap();
+        s.delete(&a.id).unwrap();
+        assert!(s.restore(T0, closed).unwrap().hidden_from_ai);
+        assert!(s.list_for_ai(T0).is_empty());
+    }
+
+    #[test]
+    fn old_files_without_hidden_from_ai_read_as_visible() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, None).unwrap();
+        let path = s.dir().join(format!("{}.json", n.id));
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("hidden_from_ai");
+        std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        assert!(!again.list(T0)[0].hidden_from_ai);
+        assert_eq!(again.list_for_ai(T0).len(), 1);
     }
 
     #[test]

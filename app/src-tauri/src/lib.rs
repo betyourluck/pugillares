@@ -155,6 +155,12 @@ fn set_note_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Resu
     state.notes.store().set_pinned(system_now_ms(), &id, pinned)
 }
 
+/// AI に読ませない印を付ける・外す (spec 03 D10)
+#[tauri::command]
+fn set_note_hidden_from_ai(state: State<'_, AppState>, id: String, hidden: bool) -> Result<Note, CommandError> {
+    state.notes.store().set_hidden_from_ai(system_now_ms(), &id, hidden)
+}
+
 #[tauri::command]
 fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult, CommandError> {
     let dir = state.notes.archive_dir()?;
@@ -491,6 +497,7 @@ pub fn run() {
             restore_note,
             reorder_notes,
             set_note_pinned,
+            set_note_hidden_from_ai,
             archive_note,
             list_archives,
             restore_archive,

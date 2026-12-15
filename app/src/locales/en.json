@@ -11,6 +11,7 @@
     "sendFailed": "Couldn't send: {reason}",
     "archived": "Archived: {name} (Ctrl+Shift+T to undo)",
     "archiveFailed": "Couldn't archive: {reason}",
+    "archiveHidden": "Tabs hidden from AI can't be archived",
     "copiedAll": "Copied the whole note",
     "copyFailed": "Couldn't copy: {reason}",
     "aiAskedForm": "AI is asking for input: {title}",
@@ -160,6 +161,8 @@
     },
     "freshTitle": "{title} (created by AI)",
     "fresh": "Created by AI",
+    "aiHiddenTitle": "{title} (hidden from AI)",
+    "aiHidden": "Hidden from AI",
     "form": "Form",
     "scrollLeft": "Scroll left",
     "scrollRight": "Scroll right",
@@ -184,7 +187,9 @@
     "archive": "Archive",
     "reopen": "Reopen closed tab",
     "pin": "Pin",
-    "unpin": "Unpin"
+    "unpin": "Unpin",
+    "showToAi": "Show to AI",
+    "hideFromAi": "Hide from AI"
   },
   "editorMenu": {
     "label": "Editor menu",

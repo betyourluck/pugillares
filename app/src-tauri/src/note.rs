@@ -66,6 +66,9 @@ pub struct Note {
     /// タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。無いファイル (v32 より前) は false として読む
     #[serde(default)]
     pub pinned: bool,
+    /// AI に読ませない (spec 03 D10)。MCP の道具から見えない・アーカイブにしまえない。無いファイル (v33 より前) は false として読む
+    #[serde(default)]
+    pub hidden_from_ai: bool,
     /// フォームのタブのときだけ (spec 04 D4)。無いファイル (spec 04 より前) は None として読む
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<FormState>,
@@ -189,6 +192,7 @@ mod tests {
             duration_ms: 3_600_000,
             order: 0,
             pinned: false,
+            hidden_from_ai: false,
             form: None,
         };
         assert_eq!(n.expires_at_ms(), 3_601_000);

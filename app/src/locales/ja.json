@@ -11,6 +11,7 @@
     "sendFailed": "送れません: {reason}",
     "archived": "アーカイブしました: {name}（Ctrl+Shift+T で戻す）",
     "archiveFailed": "アーカイブできません: {reason}",
+    "archiveHidden": "AI に読ませないタブはしまえません",
     "copiedAll": "全文をコピーしました",
     "copyFailed": "コピーできません: {reason}",
     "aiAskedForm": "AI が入力を求めています: {title}",
@@ -160,6 +161,8 @@
     },
     "freshTitle": "{title}（AI が作ったメモ）",
     "fresh": "AI が作ったメモ",
+    "aiHiddenTitle": "{title}（AI に読ませない）",
+    "aiHidden": "AI に読ませない",
     "form": "フォーム",
     "scrollLeft": "左へスクロール",
     "scrollRight": "右へスクロール",
@@ -184,7 +187,9 @@
     "archive": "アーカイブにしまう",
     "reopen": "閉じたタブを開き直す",
     "pin": "固定する",
-    "unpin": "固定を外す"
+    "unpin": "固定を外す",
+    "showToAi": "AI に読ませる",
+    "hideFromAi": "AI に読ませない"
   },
   "editorMenu": {
     "label": "エディタのメニュー",

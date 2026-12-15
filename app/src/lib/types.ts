@@ -28,6 +28,8 @@ export interface Note {
   order: number;
   /** タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。保持期間には関わらない */
   pinned: boolean;
+  /** AI に読ませない (spec 03 D10)。MCP の道具から見えない・アーカイブにしまえない。保持期間には関わらない */
+  hidden_from_ai: boolean;
   /** フォームのタブのときだけ (spec 04 D4)。エディタ側は読むだけ、右がフォームになる */
   form?: FormState | null;
 }

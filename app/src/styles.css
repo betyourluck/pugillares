@@ -271,6 +271,12 @@ select {
   color: var(--text-dim);
 }
 
+/* AI に読ませない印 (spec 03 D10) */
+.tab-ai-hidden {
+  flex: none;
+  color: var(--text-dim);
+}
+
 .tab-close {
   border: none;
   background: none;

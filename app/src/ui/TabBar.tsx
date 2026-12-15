@@ -5,7 +5,7 @@
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { BotOff, ChevronLeft, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
@@ -51,7 +51,8 @@ function tabTitle(n: Note, fresh: boolean): string {
     return t('tabBar.formTitle', { title: n.form.title, state: t(`tabBar.formState.${n.form.status}`) });
   }
   const title = noteTitle(n.title);
-  return fresh ? t('tabBar.freshTitle', { title }) : title;
+  const shown = fresh ? t('tabBar.freshTitle', { title }) : title;
+  return n.hidden_from_ai ? t('tabBar.aiHiddenTitle', { title: shown }) : shown;
 }
 
 export function TabBar({
@@ -214,13 +215,17 @@ export function TabBar({
               setDropAt(null);
             }}
             title={tabTitle(n, fresh.has(n.id))}
-            aria-label={n.pinned ? noteTitle(n.title) : undefined}
+            aria-label={n.pinned ? (n.hidden_from_ai ? t('tabBar.aiHiddenTitle', { title: noteTitle(n.title) }) : noteTitle(n.title)) : undefined}
           >
             {fresh.has(n.id) && <span className="tab-fresh" aria-label={t('tabBar.fresh')} />}
             {n.form && (
               <span className={`tab-form ${n.form.status}`} aria-label={t('tabBar.form')}>
                 ✎
               </span>
+            )}
+            {/* AI に読ませない印 (spec 03 D10)。プレビューの目と紛れない絵 */}
+            {n.hidden_from_ai && (
+              <BotOff className="tab-ai-hidden" size={13} role="img" aria-label={t('tabBar.aiHidden')} aria-hidden={n.pinned ? 'true' : undefined} />
             )}
             {/* 固定したタブは 📌 だけの細い形。題は名前 (aria-label) と吹き出しに残す。誤って閉じないように ✕ は出さない (spec 01 D36) */}
             {n.pinned ? (
@@ -285,6 +290,7 @@ export function TabBar({
           x={menu.x}
           y={menu.y}
           pinned={!!notes.find((n) => n.id === menu.id)?.pinned}
+          hiddenFromAi={menuHiddenFromAi(notes, menu.id)}
           disabled={menuDisabled(notes, menu.id, canReopen)}
           onAction={(action) => onTabAction(action, menu.id)}
           onDismiss={dismissMenu}
@@ -303,5 +309,13 @@ function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): R
   if (!notes.slice(i + 1).some(closable)) off.add('closeRight');
   if (!notes.some(closable)) off.add('closeAll');
   if (!canReopen) off.add('reopen');
+  // AI に読ませないタブはアーカイブにしまえない (spec 03 D10)
+  if (notes[i]?.hidden_from_ai) off.add('archive');
   return off;
+}
+
+/** メニューの「AI に読ませない／読ませる」。フォームのタブには出さない (null) — spec 03 D10 */
+function menuHiddenFromAi(notes: readonly Note[], id: string): boolean | null {
+  const n = notes.find((x) => x.id === id);
+  return !n || n.form ? null : n.hidden_from_ai;
 }
