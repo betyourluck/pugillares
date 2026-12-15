@@ -152,7 +152,7 @@ Windows のメモ帳はバグが多く機能が少ない。
   火がついた瞬間に状態欄へ 1 回（起動時は出さない）。道具の帯の残り時間の赤も 15 分に。固定の細いタブは 📌 の代わりに炎。タイマーは次の「火がつく時刻」まで 1 つだけ。
   画面 179 本。起動時間は D10 の版と 4 組で見分けられない。
 - **README を英語（`README.md`）と日本語（`README_ja.md`）に分けた**（spec 06 D9）。画面の名前は en.json にそろえた。残る未決は spec 06 U1（winget）。
-- **winget の準備をした**（spec 06 D10）: MSI で出す（ID `Outcasts.Pugillares`）。Windows の配布物も NSIS をやめて MSI だけに（同じ端末に 2 つ入ると古い版が AI に読ませない印を消すため）。マニフェストの下書きは `manifests/`（`.gitignore`）で `winget validate` を通った。残りは MSI の載った Release を出して提出すること。
+- **winget の準備をした**（spec 06 D10）: MSI で出す（ID `Outcasts.Pugillares`）。Windows の配布物も NSIS をやめて MSI だけに（同じ端末に 2 つ入ると古い版が AI に読ませない印を消すため）。v0.4.0 は MSI で作り直して公開し、Sandbox で入れて消せるのを見てから `Outcasts.Pugillares` 0.4.0 を [microsoft/winget-pkgs#506657](https://github.com/microsoft/winget-pkgs/pull/506657) で提出（2026-12-15、マージ待ち。マージされたら README に winget を足す）。
 - GitHub に公開して push 済み（main）。Mac で `window_ready`・`list_notes` が遅い理由は 2026-12-14 に調べて区切った（利用者「ここで区切る」）: 遅いのは Rust が返してから画面で続きが動くまでで、`opened` の後に約 0.9 秒の止まりが 1 回ある（`show()` でも最初の描画でもない。中身は未特定）。仮想の Mac の値なので、本物の Mac で遅いという声が出たら spec 01「P1 の結果 — Mac」の続きから再開する。
 
 ## コマンド
