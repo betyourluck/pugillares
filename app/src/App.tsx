@@ -31,6 +31,7 @@ import type { SettingsSection } from './ui/SettingsPage';
 import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
 import { burningIds, formatRemaining, nextIgnition } from './lib/time';
+import { readDroppedText } from './lib/dropped';
 
 const Preview = lazy(() => import('./preview/Preview'));
 // フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
@@ -464,6 +465,73 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   }, [fail, removeLocal, say, setClosed]);
 
+  /** ファイルに書き出す (spec 01 D38 の 3 回目)。写しを書くだけで、タブも期限も変えない。保存の窓でやめたら何も言わない */
+  const exportNote = useCallback(async (id: string | null) => {
+    const host = hostRef.current;
+    if (!id || !host || !notesRef.current.some((n) => n.id === id)) return;
+    try {
+      await host.flush(id);
+      const name = await api.exportNote(id);
+      if (name) say(t('app.exported', { name }));
+    } catch (e) {
+      fail(t('app.exportFailed', { reason: errorText(e) }));
+    }
+  }, [fail, say]);
+
+  /** 落としたファイルの写しを 1 枚ずつ末尾の新しいタブに (spec 01 D38 の 3 回目)。保持期間は新しいタブと同じ。最後に開いたタブへ切り替える */
+  const openDropped = useCallback(async (files: File[], skipped: string[]) => {
+    const current = notesRef.current.find((n) => n.id === activeRef.current);
+    const duration = newDuration(current?.duration_ms, prefsRef.current.durations);
+    const failed = [...skipped];
+    let last: Note | null = null;
+    for (const f of files) {
+      const text = await readDroppedText(f);
+      if (text === null) {
+        failed.push(f.name);
+        continue;
+      }
+      try {
+        const n = await api.openDroppedFile(f.name, text, duration);
+        setNotes((ns) => [...ns, n]);
+        last = n;
+      } catch (e) {
+        fail(t('app.dropOpenFailed', { name: f.name, reason: errorText(e) }));
+      }
+    }
+    if (last) switchTo(last);
+    if (failed.length) fail(t('app.dropFailed', { names: failed.join(t('app.dropSep')) }));
+  }, [fail, switchTo]);
+  const openDroppedRef = useRef(openDropped);
+  openDroppedRef.current = openDropped;
+
+  // ファイルのドロップ (spec 01 D38 の 3 回目)。dragDropEnabled は false (タブの並べ替えが HTML5 のドラッグ) なので画面が受ける。
+  // 窓の捕まえる段で止める — WebView がファイルを開く・CodeMirror が本文に差し込むのを防ぐ。ファイルを運ばないドラッグには触らない
+  useEffect(() => {
+    const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const onOver = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = showSettingsRef.current ? 'none' : 'copy';
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!carriesFiles(e) || !e.dataTransfer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (showSettingsRef.current) return;
+      // フォルダは読まない (名前だけ「開けなかった」に入れる)。entry は落とした瞬間にしか取れない
+      const items = Array.from(e.dataTransfer.items ?? []);
+      const isDir = (i: number) => !!items[i]?.webkitGetAsEntry?.()?.isDirectory;
+      const all = Array.from(e.dataTransfer.files ?? []);
+      void openDroppedRef.current(all.filter((_, i) => !isDir(i)), all.filter((_, i) => isDir(i)).map((f) => f.name));
+    };
+    window.addEventListener('dragover', onOver, { capture: true });
+    window.addEventListener('drop', onDrop, { capture: true });
+    return () => {
+      window.removeEventListener('dragover', onOver, { capture: true });
+      window.removeEventListener('drop', onDrop, { capture: true });
+    };
+  }, []);
+
   /** 一覧から戻す。保持期間は新しいタブと同じく、いま開いているタブの長さを継ぐ (spec 02 D9) */
   const restoreFromList = async (name: string) => {
     const current = notesRef.current.find((n) => n.id === activeRef.current);
@@ -528,6 +596,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     else if (action === 'closeRight') void closeNotes(ids.slice(i + 1).filter((x) => closable.has(x)));
     else if (action === 'closeAll') void closeNotes(ids.filter((x) => closable.has(x)));
     else if (action === 'archive') void archiveNote(id);
+    else if (action === 'export') void exportNote(id);
     else void restoreClosed();
   };
 
@@ -811,7 +880,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         if (activeRef.current) void closeNote(activeRef.current);
       } else if (mod && k === 's') {
         e.preventDefault();
-        if (!e.repeat) void archiveNote(activeRef.current);
+        // Ctrl+S の動きは設定で選ぶ (spec 01 D38 の 3 回目)。既定はアーカイブ
+        if (!e.repeat) void (prefsRef.current.ctrlS === 'export' ? exportNote : archiveNote)(activeRef.current);
       } else if (!import.meta.env.DEV && ((mod && (k === 'r' || k === 'p')) || e.key === 'F5')) {
         // WebView の再読み込みと印刷を止める (印刷は落とした — spec 01 D12)
         e.preventDefault();
@@ -819,7 +889,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [archiveNote, closeNote, newNote, restoreClosed]);
+  }, [archiveNote, closeNote, exportNote, newNote, restoreClosed]);
 
   /** ▶: エディタの今の本文を実行する (spec 05 D2)。出力は右のペイン */
   /** 起こす。requestId は AI の頼みを承認したとき (spec 05 D7) */
@@ -976,6 +1046,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onToggleSettings={() => (showSettings ? setShowSettings(false) : openSettings(null))}
         onTabAction={onTabAction}
         canReopen={canReopen}
+        ctrlS={prefs.ctrlS}
         onMenuOpenChange={setTabMenuOpen}
       />
       {!showSettings && (
@@ -1064,7 +1135,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             onClick={() => void archiveNote(activeRef.current)}
             // 固定したタブはしまえない (spec 01 D38 — 2026-12-19 利用者「ボタンも非活性に」)。Ctrl+S は状態欄で知らせる
             disabled={!!active?.pinned}
-            title={active?.pinned ? t('app.archivePinned') : t('toolbar.archiveTitle')}
+            // 吹き出しの (Ctrl+S) は、Ctrl+S がアーカイブのときだけ (spec 01 D38 の 3 回目)
+            title={active?.pinned ? t('app.archivePinned') : t(prefs.ctrlS === 'archive' ? 'toolbar.archiveTitle' : 'toolbar.archiveTitleNoKey')}
           >
             <Archive size={14} aria-hidden="true" />
             <span className="label">{t('toolbar.archive')}</span>

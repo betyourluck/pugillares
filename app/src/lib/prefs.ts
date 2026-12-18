@@ -8,6 +8,9 @@ export type PreviewMode = 'off' | 'split';
 /** ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか (spec 01 D25) */
 export type CloseAction = 'tray' | 'quit';
 
+/** Ctrl+S の動き (spec 01 D38 の 3 回目 — data_contract UiPrefs pugi.ctrl_s) */
+export type CtrlSAction = 'archive' | 'export';
+
 export interface Prefs {
   theme: Theme;
   /** 文字サイズの段。0〜4 = 極小・小・標準・大・特大 (spec 01 D28) */
@@ -33,6 +36,8 @@ export interface Prefs {
   closeAction: CloseAction;
   /** タブを閉じるときにアーカイブにしまうか (spec 01 D38)。しまえないタブはふつうに閉じる */
   closeArchive: boolean;
+  /** Ctrl+S でアーカイブにしまうか、ファイルに書き出すか (spec 01 D38 の 3 回目) */
+  ctrlS: CtrlSAction;
   /** プレビューの文字の大きさ (%)。100% は fontBase の px。50〜200 の 10 刻み (spec 01 D29) */
   previewZoom: number;
   /** AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか (spec 03 D7) */
@@ -77,6 +82,7 @@ const KEYS = {
   defaultLanguage: 'pugi.default_language',
   closeAction: 'pugi.close_action',
   closeArchive: 'pugi.close_archive',
+  ctrlS: 'pugi.ctrl_s',
   previewZoom: 'pugi.preview_zoom',
   aiSwitchTab: 'pugi.ai_switch_tab',
   aiRaiseWindow: 'pugi.ai_raise_window',
@@ -98,6 +104,7 @@ export const DEFAULT_PREFS: Prefs = {
   defaultLanguage: 'markdown',
   closeAction: 'tray',
   closeArchive: false,
+  ctrlS: 'archive',
   previewZoom: 100,
   aiSwitchTab: true,
   aiRaiseWindow: false,
@@ -223,6 +230,7 @@ export function resetPrefs(p: Prefs): Prefs {
     whitespace: p.whitespace,
     // 閉じたらしまう (D38) も残す — 既定 (消す) に戻ると、閉じたタブが知らずに消える
     closeArchive: p.closeArchive,
+    ctrlS: p.ctrlS,
     preview: p.preview,
     splitRatio: p.splitRatio,
     aiSwitchTab: p.aiSwitchTab,
@@ -267,6 +275,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
     defaultLanguage: (storage.getItem(KEYS.defaultLanguage) as Language | null) ?? DEFAULT_PREFS.defaultLanguage,
     closeAction: close === 'quit' ? 'quit' : 'tray',
     closeArchive: storage.getItem(KEYS.closeArchive) === 'true',
+    ctrlS: storage.getItem(KEYS.ctrlS) === 'export' ? 'export' : 'archive',
     previewZoom: zoom === null ? DEFAULT_PREFS.previewZoom : clampPreviewZoom(Number.parseInt(zoom, 10)),
     aiSwitchTab: storage.getItem(KEYS.aiSwitchTab) !== 'false',
     aiRaiseWindow: storage.getItem(KEYS.aiRaiseWindow) === 'true',
@@ -292,6 +301,7 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.defaultLanguage, p.defaultLanguage);
   storage.setItem(KEYS.closeAction, p.closeAction);
   storage.setItem(KEYS.closeArchive, p.closeArchive ? 'true' : 'false');
+  storage.setItem(KEYS.ctrlS, p.ctrlS);
   storage.setItem(KEYS.previewZoom, String(p.previewZoom));
   storage.setItem(KEYS.aiSwitchTab, p.aiSwitchTab ? 'true' : 'false');
   storage.setItem(KEYS.aiRaiseWindow, p.aiRaiseWindow ? 'true' : 'false');

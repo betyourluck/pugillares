@@ -86,6 +86,22 @@ where
     format!("{}_{}", created.format("%Y-%m-%d_%H%M"), sanitize_title(title))
 }
 
+/// 書き出しの保存の窓に最初に出す名前 `{題}.{拡張子}` (spec 01 D38 の 3 回目 — data_contract Export.name)。
+/// アーカイブと違って日時は付けないので、Windows の予約名 (`CON` など) なら `_` を足す
+pub fn export_file_name(title: &str, language: Language) -> String {
+    let mut stem = sanitize_title(title);
+    if is_reserved_on_windows(&stem) {
+        stem.push('_');
+    }
+    format!("{stem}.{}", extension(language))
+}
+
+fn is_reserved_on_windows(stem: &str) -> bool {
+    let u = stem.to_ascii_uppercase();
+    let numbered = u.len() == 4 && (u.starts_with("COM") || u.starts_with("LPT")) && matches!(u.as_bytes()[3], b'1'..=b'9');
+    numbered || matches!(u.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+}
+
 /// まだ無い名前を選ぶ (`base.ext`、`base (2).ext`、…)
 pub fn free_path(dir: &Path, base: &str, ext: &str) -> io::Result<PathBuf> {
     for i in 1..=MAX_SUFFIX {
@@ -262,6 +278,17 @@ fn strip_bom(bytes: &[u8]) -> &[u8] {
 mod tests {
     use super::*;
     use chrono::FixedOffset;
+
+    #[test]
+    fn export_names_are_title_dot_extension_and_avoid_reserved_names() {
+        // spec 01 D38 の 3 回目 (data_contract Export.name)
+        assert_eq!(export_file_name("買い物", Language::Markdown), "買い物.md");
+        assert_eq!(export_file_name("a/b: c?.", Language::Python), "a_b_ c_.py");
+        assert_eq!(export_file_name("", Language::Sql), format!("{}.sql", note::untitled()));
+        assert_eq!(export_file_name("con", Language::Plaintext), "con_.txt");
+        assert_eq!(export_file_name("LPT1", Language::Json), "LPT1_.json");
+        assert_eq!(export_file_name("console", Language::Plaintext), "console.txt");
+    }
 
     #[test]
     fn every_language_has_an_extension_and_back() {

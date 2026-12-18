@@ -18,6 +18,8 @@ The name comes from the wax tablets of ancient Rome (pugillares — a notebook y
   15 minutes before a tab disappears it catches fire, and the status bar tells you (choosing a longer keep time puts the fire out).
 - **Archive** — save a tab you want to keep to a file with Ctrl+S (`Documents\pugillares\{created}_{title}.{extension}`).
   Restore it from the list with Ctrl+O and it becomes an expiring tab again.
+- **Export and drop** — "Export to file" in the tab menu writes a copy wherever you choose; the tab and its keep time stay as they are (you can also make Ctrl+S do this, under General in Settings).
+  Drop a UTF-8 text file (up to 5 MB) on the window to open a copy of it in a new expiring tab. The app never saves back to a file.
 - **Editor** — CodeMirror 6. Syntax highlighting per language, find and replace, a ruler. Box selection modeled on Hidemaru (lines up even with full-width characters) and keyboard macro recording and playback. SQL formatting (PostgreSQL style, uppercase keywords).
 - **Preview** — renders Markdown close to GitHub (task checkboxes, tables, Mermaid, math, alerts, footnotes, code highlighting).
 - **Running code** — Python and Lean tabs get a ▶ button. Output streams into the right pane; ■ stops it. Lean errors are red, warnings amber.
@@ -52,7 +54,7 @@ To build from source, see "Development".
 | Ctrl+T | New tab |
 | Ctrl+W | Close tab |
 | Ctrl+Shift+T | Reopen closed tab (tabs closed together come back together) |
-| Ctrl+S | Archive the tab |
+| Ctrl+S | Archive the tab (or export it to a file — Settings → General) |
 | Ctrl+O | Restore from the archive list |
 | Ctrl+F | Find and replace |
 | Alt+drag, Ctrl+drag, Shift+Alt+arrows | Box selection |

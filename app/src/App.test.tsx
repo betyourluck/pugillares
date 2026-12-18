@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import type { ArchiveEntry, McpStatus, Note, ReplaceRequest, RunOutput, RunRequested, RunResult } from './lib/types';
@@ -46,6 +46,8 @@ const { api } = vi.hoisted(() => ({
     retentionSettings: vi.fn(async () => ({ pinned_no_expiry: false })),
     setPinnedNoExpiry: vi.fn(),
     archiveNote: vi.fn(),
+    exportNote: vi.fn(),
+    openDroppedFile: vi.fn(),
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
     openArchiveFolder: vi.fn(),
@@ -1288,6 +1290,7 @@ describe('App', () => {
         '右側を閉じる',
         'すべて閉じる',
         'アーカイブにしまう',
+        'ファイルに書き出す',
         '閉じたタブを開き直す',
       ]);
       // 一番右のタブ・まだ何も閉じていない
@@ -1573,6 +1576,106 @@ describe('App', () => {
       await waitFor(() => expect(box.checked).toBe(true));
       fireEvent.keyDown(window, { key: 'Escape' });
       await waitFor(() => expect(container.querySelector('.keep-none')?.textContent).toBe('期限なし'));
+    });
+
+    describe('書き出しとドロップ (spec 01 D38 の 3 回目)', () => {
+      beforeEach(() => {
+        api.exportNote.mockImplementation(async (id: string) => {
+          calls.push(`export:${id}`);
+          return '見出し.md';
+        });
+        api.openDroppedFile.mockImplementation(async (name: string, content: string, durationMs: number) => {
+          calls.push(`drop:${name}`);
+          return { ...note, id: `d0000000-0000-4000-8000-00000000000${calls.length}`, title: content.split('\n')[0], content, duration_ms: durationMs, order: 9 };
+        });
+      });
+
+      it('設定画面の「一般」で Ctrl+S を選べて覚える。既定はアーカイブ', async () => {
+        start();
+        await screen.findByRole('tab', { name: /見出し/ });
+        fireEvent.click(screen.getByRole('button', { name: '設定' }));
+        const page = await screen.findByRole('region', { name: '設定' });
+        const choice = within(page).getByRole('combobox', { name: 'Ctrl+S' }) as HTMLSelectElement;
+        expect(choice.value).toBe('archive');
+        fireEvent.change(choice, { target: { value: 'export' } });
+        expect(localStorage.getItem('pugi.ctrl_s')).toBe('export');
+      });
+
+      it('「ファイルに書き出す」にすると、Ctrl+S は書き出してタブを残す。窓でやめたら何も言わない', async () => {
+        start({ ctrlS: 'export' });
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+        await waitFor(() => expect(calls).toContain(`export:${note.id}`));
+        expect(await screen.findByText('書き出しました: 見出し.md')).toBeTruthy();
+        expect(api.archiveNote).not.toHaveBeenCalled();
+        expect(tabNames()).toEqual(['見出し', '別のメモ', '三つ目']);
+
+        // キーの表示も設定に合わせる: 帯の「アーカイブ」の吹き出しと、メニューの Ctrl+S は「ファイルに書き出す」の側
+        expect(screen.getByRole('button', { name: 'アーカイブ' }).title).toBe('タブをファイルにしまう');
+        fireEvent.contextMenu(tabNamed('三つ目'));
+        expect(item('ファイルに書き出す').getAttribute('aria-keyshortcuts')).toBe('Control+S');
+        expect(item('アーカイブにしまう').getAttribute('aria-keyshortcuts')).toBeNull();
+        fireEvent.keyDown(window, { key: 'Escape' });
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+        api.exportNote.mockResolvedValueOnce(null);
+        fireEvent.click(tabNamed('別のメモ'));
+        fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+        await waitFor(() => expect(api.exportNote).toHaveBeenLastCalledWith(other.id));
+        expect(screen.queryByText(/書き出しました: 別のメモ/)).toBeNull();
+      });
+
+      it('タブのメニューの「ファイルに書き出す」は Ctrl+S の設定に関わらず書き出す。固定したタブも書き出せ、回答待ちのフォームは灰色', async () => {
+        const pending: Note = { ...third, language: 'json', form: { title: '三つ目', schema: { type: 'object' }, status: 'pending', answer: null, answered_at_ms: null } };
+        api.listNotes.mockResolvedValue([{ ...note, pinned: true, order: 0 }, { ...other, order: 1 }, pending]);
+        start();
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.contextMenu(tabNamed('見出し'));
+        expect(item('アーカイブにしまう').disabled).toBe(true);
+        expect(item('ファイルに書き出す').disabled).toBe(false);
+        fireEvent.click(item('ファイルに書き出す'));
+        await waitFor(() => expect(calls).toContain(`export:${note.id}`));
+        expect(api.archiveNote).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+        fireEvent.contextMenu(tabNamed('三つ目'));
+        expect(item('ファイルに書き出す').disabled).toBe(true);
+      });
+
+      it('ファイルを落とすと、UTF-8 の文字のファイルは 1 枚ずつ新しいタブに (BOM は落とす)。開けないものはまとめて 1 回言う', async () => {
+        start();
+        await screen.findByRole('tab', { name: /三つ目/ });
+        const files = [
+          new File(['\ufeffx = 1\n'], 'calc.py'),
+          new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe])], 'image.png'),
+          new File(['started\n'], 'server.log'),
+        ];
+        const ev = createEvent.drop(window, { dataTransfer: { types: ['Files'], files } });
+        fireEvent(window, ev);
+        expect(ev.defaultPrevented).toBe(true);
+        await waitFor(() => expect(calls.filter((c) => c.startsWith('drop:'))).toEqual(['drop:calc.py', 'drop:server.log']));
+        expect(api.openDroppedFile).toHaveBeenCalledWith('calc.py', 'x = 1\n', note.duration_ms);
+        await waitFor(() => expect(tabNames()).toEqual(['見出し', '別のメモ', '三つ目', 'x = 1', 'started']));
+        expect(tabNamed('started').getAttribute('aria-selected')).toBe('true');
+        expect(screen.getByText('開けなかったファイル: image.png（UTF-8 の文字のファイルで 5 MB まで）')).toBeTruthy();
+      });
+
+      it('タブの並べ替えのドラッグ (ファイルを運ばない) と、設定画面の間に落としたファイルは開かない', async () => {
+        start();
+        await screen.findByRole('tab', { name: /三つ目/ });
+        const move = createEvent.dragOver(window, { dataTransfer: { types: ['text/plain'], files: [] } });
+        fireEvent(window, move);
+        expect(move.defaultPrevented).toBe(false);
+
+        fireEvent.click(screen.getByRole('button', { name: '設定' }));
+        await screen.findByRole('region', { name: '設定' });
+        const ev = createEvent.drop(window, { dataTransfer: { types: ['Files'], files: [new File(['a'], 'a.md')] } });
+        fireEvent(window, ev);
+        // 落とした先を WebView が開かないように止めるが、タブにはしない
+        expect(ev.defaultPrevented).toBe(true);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(api.openDroppedFile).not.toHaveBeenCalled();
+      });
     });
 
     describe('閉じるときにアーカイブ (spec 01 D38)', () => {

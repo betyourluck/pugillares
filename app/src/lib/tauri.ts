@@ -39,6 +39,10 @@ export const api = {
   setNoteHiddenFromAi: (id: string, hidden: boolean) => invoke<Note>('set_note_hidden_from_ai', { id, hidden }),
   /** メモをアーカイブにしまう (spec 02 D8)。ファイルに書けたらメモは消える。呼ぶ前に書きかけを保存しておく */
   archiveNote: (id: string) => invoke<ArchiveResult>('archive_note', { id }),
+  /** 書き出し (spec 01 D38 の 3 回目)。保存の窓は Rust が開く。書いたファイルの名前、窓でやめたら null */
+  exportNote: (id: string) => invoke<string | null>('export_note', { id }),
+  /** 落としたファイルの写しを新しいタブに (spec 01 D38 の 3 回目)。name は言語を決めるためだけ */
+  openDroppedFile: (name: string, content: string, durationMs: number) => invoke<Note>('open_dropped_file', { name, content, durationMs }),
   listArchives: () => invoke<ArchiveEntry[]>('list_archives'),
   /** アーカイブを期限付きのメモに戻す。ファイルは消える (spec 02 D9・D10) */
   restoreArchive: (name: string, durationMs: number) => invoke<Note>('restore_archive', { name, durationMs }),

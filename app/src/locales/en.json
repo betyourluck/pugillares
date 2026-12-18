@@ -27,7 +27,12 @@
     "aiRunning": "Running at the AI's request: {title}",
     "formSubmitted": "Sent — the AI will get your answers",
     "formCancelled": "Cancelled — the AI will be told you declined",
-    "macroPlayed": "Played the key macro {count} times"
+    "macroPlayed": "Played the key macro {count} times",
+    "exported": "Exported: {name}",
+    "exportFailed": "Couldn't export: {reason}",
+    "dropFailed": "Couldn't open: {names} (UTF-8 text files up to 5 MB)",
+    "dropOpenFailed": "Couldn't open {name}: {reason}",
+    "dropSep": ", "
   },
   "time": {
     "expired": "Expired",
@@ -73,7 +78,8 @@
     "copyAll": "Copy",
     "copyAllTitle": "Copy the whole note",
     "ruler": "Ruler",
-    "rulerTitle": "Column ruler"
+    "rulerTitle": "Column ruler",
+    "archiveTitleNoKey": "Save this tab to a file and close it"
   },
   "status": {
     "position": "Ln {line}, Col {col}",
@@ -136,7 +142,11 @@
     "aiSwitchHint": "When off, the AI's tabs are added at the end with a mark (useful when the AI writes in the background while you type). Text typed during the switch goes into the AI's tab.",
     "mcpLoading": "Reading the status…",
     "reset": "Restore defaults",
-    "resetHint": "Resets the font, font size, lists, language for new notes, and close behavior (display language, MCP, and start at sign-in stay as they are)."
+    "resetHint": "Resets the font, font size, lists, language for new notes, and close behavior (display language, MCP, and start at sign-in stay as they are).",
+    "ctrlS": "Ctrl+S",
+    "ctrlSArchive": "Archive the tab",
+    "ctrlSExport": "Export to a file",
+    "ctrlSHint": "Exporting writes a copy wherever you choose in the save dialog; the tab and its keep time stay as they are. The Archive button and the tab menu work the same whichever you pick."
   },
   "common": {
     "cancel": "Cancel",
@@ -208,7 +218,8 @@
     "pin": "Pin",
     "unpin": "Unpin",
     "showToAi": "Show to AI",
-    "hideFromAi": "Hide from AI"
+    "hideFromAi": "Hide from AI",
+    "export": "Export to file"
   },
   "editorMenu": {
     "label": "Editor menu",

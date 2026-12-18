@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 36
+  version: 37
   updated: 2026-12-19
   changes:
+    - "v37 (2026-12-19, spec 01 D38 の 3 回目): Export (書き出し — 写しをファイルに書く。タブも期限もそのまま) とコマンド export_note・open_dropped_file (ドロップしたファイルの写しを新しいタブに) を足した。UiPrefs に pugi.ctrl_s"
     - "v36 (2026-12-19, spec 01 D38 の 2 回目): Note に no_expiry・counted_from_ms を足し、expires_at_ms は no_expiry なら null。RetentionSettings (retention.json の pinned_no_expiry) とコマンド retention_settings・set_pinned_no_expiry を足した。set_note_pinned・restore_note は no_expiry を設定に合わせる。McpTools の expires_at_ms は null になりうる。UiPrefs に pugi.close_archive"
     - "v35 (2026-12-18, spec 01 D38 の 1 回目): UiPrefs に pugi.line_numbers・pugi.whitespace を足した。archive_note は固定したメモ (pinned) を断る"
     - "v34 (2026-12-15, spec 01 D37): RetentionPolicy に warning (画面だけの知らせ) を足した。残り 15 分でタブに火・残り時間が赤 (前は 10 分)。保存の形・コマンドは変わらない"
@@ -148,6 +149,22 @@ ArchiveResult:
     name: "string — 書いたファイルの名前"
     path: "string — 書いたファイルの絶対パス (状態欄に出す)"
 
+Export:
+  status: accepted   # spec 01 D38 の 3 回目
+  doc: "書き出し。タブの本文の写しを、利用者が保存の窓で選んだ所にファイルとして書く。タブ・保持期間・固定・AI に読ませない印はそのまま (アーカイブと違ってタブは消えない)。アプリは書いた先を覚えず、上書き保存の経路は持たない (spec 01 D3)。窓は Rust が開き、パスは画面に渡さない"
+  name: "保存の窓に最初に出す名前は {title}.{拡張子}。title は Archive.name と同じ直し方 (使えない字は _、末尾の . と空白は落とす、空なら無題)。Windows の予約名 (CON・PRN・AUX・NUL・COM1〜9・LPT1〜9、大文字小文字は問わない) なら _ を足す。拡張子は Archive.extension。窓の種類の絞り込みもその拡張子と「すべてのファイル」"
+  content: "Archive.content と同じ (本文だけ。UTF-8・BOM なし・LF)。フォームのタブは Archive.form と同じ (submitted は answer、cancelled は schema の JSON。pending は invalid_argument)"
+  empty: "本文が空白だけなら書き出さない (invalid_argument) — 新しい空のタブで Ctrl+S を押して窓が開かないように"
+  write: "Archive.write と同じ (同じフォルダの一時ファイルに書いて fsync・rename)。上書きの確かめは保存の窓が行う"
+
+DroppedFile:
+  status: accepted   # spec 01 D38 の 3 回目
+  doc: "窓にファイルを落とすと、写しを期限付きの新しいタブにする (元のファイルとはつながない)。画面がファイルを読んで UTF-8 の文字にし (先頭の BOM は落とす)、ファイル名と本文を open_dropped_file に渡す。パスは渡さない (ブラウザの File は持たない)"
+  accept: "UTF-8 の文字のファイルなら拡張子は問わない (利用者が選んだ)。5 MB (Archive.restore_limit_bytes) まで。UTF-8 でない・大きすぎる・フォルダは開かず、状態欄にまとめて 1 回"
+  language: "拡張子が Archive.extension のどれかならその言語、ほかは plaintext"
+  duration: "新しいタブと同じ (いま開いているタブの長さ — 画面が渡す)"
+  order: "落とした順に末尾へ。最後に開いたタブへ切り替える"
+
 Language:
   status: accepted   # spec 01 D12 (前身と同じ 10 種) + spec 05 D1 (lean)
   values: [markdown, javascript, typescript, python, rust, html, css, json, sql, plaintext, lean]   # 前身と同じ 10 種 + lean (v23)
@@ -200,6 +217,8 @@ commands:
   set_note_hidden_from_ai: { args: { id: string, hidden: boolean }, returns: Note, doc: "spec 03 D10。並び・保持期間は変えない。フォームのタブは invalid_argument" }
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけ・hidden_from_ai のメモ (spec 03 D10)・pinned のメモ (spec 01 D38 — 固定を外してから) なら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
+  export_note: { args: { id: string }, returns: "string | null — 書いたファイルの名前 (フォルダは含まない)。窓でやめたら null", doc: "spec 01 D38 の 3 回目 (Export)。Rust が保存の窓を開き、選ばれた所に写しを書く。メモは変えない。空・回答待ちのフォームは invalid_argument。固定・AI に読ませないタブも書き出せる (利用者の手で書くので)。画面は呼ぶ前に書きかけを保存する (flush)" }
+  open_dropped_file: { args: { name: string, content: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 01 D38 の 3 回目 (DroppedFile)。name はファイル名 (言語を決めるためだけに使う)。content が 5 MB を超えれば invalid_argument" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
   submit_form: { args: { id: string, answer: object }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを submitted にし answer を書く。answer がオブジェクトでない・1 MB 超・pending でない・フォームでないなら invalid_argument" }
   cancel_form: { args: { id: string }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを cancelled にする" }
@@ -340,6 +359,7 @@ UiPrefs:
     pugi.languages: "言語の一覧に出す Language をカンマで。1 つ以上。既定は全部"
     pugi.languages_known: "pugi.languages を書いたときにアプリが知っていた Language をカンマで (v23)。読むとき、ここに無い Language (後から足した言語) は一覧に出す。無ければ前身と同じ 10 種を知っていたとみなす"
     pugi.default_language: "新しいメモの Language。pugi.languages に無ければ一覧の先頭。既定 markdown"
+    pugi.ctrl_s: "archive | export — Ctrl+S でアーカイブにしまうか、ファイルに書き出すか。既定 archive (spec 01 D38)。道具の帯の「アーカイブ」とタブのメニューの「アーカイブにしまう」「ファイルに書き出す」はこの設定に関わらずそのまま。「既定に戻す」では残す"
     pugi.close_archive: "true | false — タブを閉じるとき (✕・Ctrl+W・中クリック・メニューの閉じる・他のタブを閉じる・右側を閉じる・すべて閉じる — 閉じる操作はすべて。利用者が選んだ) にアーカイブにしまうか。既定 false (spec 01 D38)。しまえないタブ (固定・AI に読ませない・空・回答待ちのフォーム) はふつうに閉じ、状態欄に 1 回。期限切れはしまわない。Ctrl+Shift+T はアーカイブから戻す"
     pugi.close_action: "tray | quit — ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか。既定 tray"
     pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"

@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BotOff, ChevronLeft, Flame, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
-import type { Theme } from '../lib/prefs';
+import type { CtrlSAction, Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
 import { TabMenu, type TabAction } from './TabMenu';
@@ -43,6 +43,8 @@ interface Props {
   onTabAction(action: TabAction, id: string): void;
   /** Ctrl+Shift+T で戻すものがあるか */
   canReopen: boolean;
+  /** Ctrl+S の動き (spec 01 D38 の 3 回目)。メニューのキーの印に使う。既定はアーカイブ */
+  ctrlS?: CtrlSAction;
   /** メニューが出ているか。App は Esc を先に取らないために使う */
   onMenuOpenChange(open: boolean): void;
 }
@@ -85,6 +87,7 @@ export function TabBar({
   onToggleSettings,
   onTabAction,
   canReopen,
+  ctrlS = 'archive',
   onMenuOpenChange,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -309,6 +312,7 @@ export function TabBar({
           y={menu.y}
           pinned={!!notes.find((n) => n.id === menu.id)?.pinned}
           hiddenFromAi={menuHiddenFromAi(notes, menu.id)}
+          ctrlS={ctrlS}
           disabled={menuDisabled(notes, menu.id, canReopen)}
           onAction={(action) => onTabAction(action, menu.id)}
           onDismiss={dismissMenu}
@@ -330,6 +334,8 @@ function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): R
   // AI に読ませないタブはアーカイブにしまえない (spec 03 D10)
   // 固定したタブも (spec 01 D38 — 固定を外してから)
   if (notes[i]?.hidden_from_ai || notes[i]?.pinned) off.add('archive');
+  // 回答待ちのフォームは書き出せない (spec 01 D38 の 3 回目 — アーカイブと同じ)。固定・AI に読ませないタブは書き出せる
+  if (notes[i]?.form?.status === 'pending') off.add('export');
   return off;
 }
 

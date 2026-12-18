@@ -171,6 +171,22 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             <p className="settings-hint">{t('settings.closeArchiveHint')}</p>
           </div>
           <div className="settings-field">
+            {/* Ctrl+S の動き (spec 01 D38 の 3 回目)。道具の帯とタブのメニューは変えない */}
+            <label className="settings-label" htmlFor="settings-ctrl-s">
+              {t('settings.ctrlS')}
+            </label>
+            <select
+              id="settings-ctrl-s"
+              className="settings-input"
+              value={prefs.ctrlS}
+              onChange={(e) => patch({ ctrlS: e.target.value === 'export' ? 'export' : 'archive' })}
+            >
+              <option value="archive">{t('settings.ctrlSArchive')}</option>
+              <option value="export">{t('settings.ctrlSExport')}</option>
+            </select>
+            <p className="settings-hint">{t('settings.ctrlSHint')}</p>
+          </div>
+          <div className="settings-field">
             <label className="settings-choice">
               <input
                 type="checkbox"

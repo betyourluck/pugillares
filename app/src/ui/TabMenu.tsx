@@ -2,12 +2,14 @@
 import { platform } from '../lib/platform';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../i18n';
+import type { CtrlSAction } from '../lib/prefs';
 
-export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'reopen';
+export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'export' | 'reopen';
 
 const MOD = platform === 'mac' ? '⌘' : 'Ctrl+';
 const SHIFT_MOD = platform === 'mac' ? '⇧⌘' : 'Ctrl+Shift+';
 const ARIA_MOD = platform === 'mac' ? 'Meta' : 'Control';
+const CTRL_S = { keys: `${MOD}S`, aria: `${ARIA_MOD}+S` };
 
 /** 頭は固定する・外す (spec 01 D36)。押したタブが固定しているかで入れ替わる */
 const PIN: MenuItem<TabAction> = { action: 'pin', get label() { return t('tabMenu.pin'); } };
@@ -16,7 +18,8 @@ const UNPIN: MenuItem<TabAction> = { action: 'unpin', get label() { return t('ta
 const HIDE: MenuItem<TabAction> = { action: 'hideFromAi', get label() { return t('tabMenu.hideFromAi'); } };
 const SHOW: MenuItem<TabAction> = { action: 'showToAi', get label() { return t('tabMenu.showToAi'); } };
 
-const REST: readonly (readonly MenuItem<TabAction>[])[] = [
+/** Ctrl+S の印は、設定で選んだ側 (アーカイブか書き出し — spec 01 D38 の 3 回目) にだけ付ける */
+const rest = (ctrlS: CtrlSAction): readonly (readonly MenuItem<TabAction>[])[] => [
   [
     { action: 'close', get label() { return t('tabMenu.close'); }, keys: `${MOD}W`, aria: `${ARIA_MOD}+W` },
     { action: 'closeOthers', get label() { return t('tabMenu.closeOthers'); } },
@@ -24,7 +27,8 @@ const REST: readonly (readonly MenuItem<TabAction>[])[] = [
     { action: 'closeAll', get label() { return t('tabMenu.closeAll'); } },
   ],
   [
-    { action: 'archive', get label() { return t('tabMenu.archive'); }, keys: `${MOD}S`, aria: `${ARIA_MOD}+S` },
+    { action: 'archive', get label() { return t('tabMenu.archive'); }, ...(ctrlS === 'archive' ? CTRL_S : {}) },
+    { action: 'export', get label() { return t('tabMenu.export'); }, ...(ctrlS === 'export' ? CTRL_S : {}) },
     { action: 'reopen', get label() { return t('tabMenu.reopen'); }, keys: `${SHIFT_MOD}T`, aria: `${ARIA_MOD}+Shift+T` },
   ],
 ];
@@ -36,14 +40,16 @@ interface Props {
   pinned: boolean;
   /** 押したタブを AI に読ませないか。null ならその項目を出さない (フォームのタブ) */
   hiddenFromAi: boolean | null;
+  /** Ctrl+S の動き。メニューのキーの印をその側に付ける */
+  ctrlS: CtrlSAction;
   /** 効かない項目 (灰色にする) */
   disabled: ReadonlySet<TabAction>;
   onAction(action: TabAction): void;
   onDismiss(): void;
 }
 
-export function TabMenu({ pinned, hiddenFromAi, ...props }: Props) {
+export function TabMenu({ pinned, hiddenFromAi, ctrlS, ...props }: Props) {
   const head = [pinned ? UNPIN : PIN];
   if (hiddenFromAi !== null) head.push(hiddenFromAi ? SHOW : HIDE);
-  return <ContextMenu label={t('tabMenu.label')} groups={[head, ...REST]} {...props} />;
+  return <ContextMenu label={t('tabMenu.label')} groups={[head, ...rest(ctrlS)]} {...props} />;
 }

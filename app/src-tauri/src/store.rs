@@ -254,16 +254,7 @@ impl NoteStore {
         if n.pinned {
             return Err(CommandError::invalid(tr("固定を外してからしまえます", "unpin the tab before archiving it")));
         }
-        // フォームのタブ (spec 04 D6): 完了なら答え、やめたなら Schema を JSON でしまう。待っているものはしまわない
-        if let Some(f) = &n.form {
-            let body = match f.status {
-                FormStatus::Pending => return Err(CommandError::invalid(tr("完了するか、やめるを押してからしまえます", "press Done or Cancel before archiving it"))),
-                FormStatus::Submitted => f.answer.clone().unwrap_or_default(),
-                FormStatus::Cancelled => f.schema.clone(),
-            };
-            n.content = serde_json::to_string_pretty(&body).expect("JSON の値は文字にできる");
-            n.language = Language::Json;
-        }
+        (n.language, n.content) = file_body(&n)?;
         if n.content.trim().is_empty() {
             return Err(CommandError::invalid(tr("空のメモはアーカイブしません", "empty notes aren't archived")));
         }
@@ -278,6 +269,28 @@ impl NoteStore {
             name: path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
             path: path.to_string_lossy().into_owned(),
         })
+    }
+
+    /// 書き出す写し (spec 01 D38 の 3 回目 — data_contract Export)。題・言語・本文を返し、メモは変えない。
+    /// 固定・AI に読ませないタブも書き出せる (利用者の手で書くので)。空・回答待ちのフォームは断る
+    pub fn export_body(&self, now_ms: i64, id: &str) -> Result<(String, Language, String), CommandError> {
+        let n = self.live(now_ms, id)?;
+        let (language, content) = file_body(n)?;
+        if content.trim().is_empty() {
+            return Err(CommandError::invalid(tr("空のメモは書き出しません", "empty notes aren't exported")));
+        }
+        Ok((n.title.clone(), language, content))
+    }
+
+    /// 落としたファイルの写しを末尾の新しいタブにする (spec 01 D38 の 3 回目 — data_contract DroppedFile)。
+    /// `name` は言語を決めるためだけに使う (11 種のどれでもなければ plaintext)。5 MB を超えれば断る
+    pub fn open_dropped(&mut self, now_ms: i64, name: &str, content: String, duration_ms: i64) -> Result<Note, CommandError> {
+        if content.len() as u64 > archive::RESTORE_LIMIT_BYTES {
+            let mb = archive::RESTORE_LIMIT_BYTES / 1024 / 1024;
+            return Err(CommandError::invalid(tr(format!("{mb} MB を超えるファイルは開きません"), format!("files over {mb} MB aren't opened"))));
+        }
+        let language = archive::language_of(Path::new(name)).unwrap_or(Language::Plaintext);
+        self.append(now_ms, language, duration_ms, content)
     }
 
     /// アーカイブの `name` を期限付きのメモに戻す (spec 02 D9・D10)。作成時刻は今、保持期間は `duration_ms`、言語は拡張子から。
@@ -535,6 +548,18 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
 /// fsync はしない (書き捨てのメモなので、電源断で直前の数百 ms を失うのは受け入れる — spec 01 P1 設計)
 /// アーカイブの `name` を読む (戻す・MCP の read_archive — spec 02 D10・spec 03 D1)。フォルダの直下の知っている拡張子だけ、
 /// UTF-8 で 5 MB まで。ファイルには触らない
+/// ファイルにする本文 (アーカイブと書き出し)。フォームのタブ (spec 04 D6) は、完了なら答え、やめたなら Schema を JSON で。
+/// 待っているものは断る
+fn file_body(n: &Note) -> Result<(Language, String), CommandError> {
+    let Some(f) = &n.form else { return Ok((n.language, n.content.clone())) };
+    let body = match f.status {
+        FormStatus::Pending => return Err(CommandError::invalid(tr("完了するか、やめるを押してからしまえます", "press Done or Cancel before archiving it"))),
+        FormStatus::Submitted => f.answer.clone().unwrap_or_default(),
+        FormStatus::Cancelled => f.schema.clone(),
+    };
+    Ok((Language::Json, serde_json::to_string_pretty(&body).expect("JSON の値は文字にできる")))
+}
+
 pub fn read_archive(dir: &Path, name: &str) -> Result<(PathBuf, Language, String), CommandError> {
     let (path, language) =
         archive::entry_path(dir, name).ok_or_else(|| CommandError::invalid(tr(format!("アーカイブとして読めないファイル名です: {name}"), format!("not a readable archive file name: {name}"))))?;
@@ -1046,6 +1071,51 @@ mod tests {
 
     fn jst() -> chrono::FixedOffset {
         chrono::FixedOffset::east_opt(9 * 3600).unwrap()
+    }
+
+    #[test]
+    fn export_body_copies_the_note_and_leaves_the_tab_alone() {
+        // spec 01 D38 の 3 回目 (data_contract Export): 写しを書くだけ。固定・AI に読ませないタブも書き出せる
+        let (_tmp, mut s) = fresh();
+        let n = s.create_with_content(T0, Language::Python, HOUR, "print('hi')\n".into()).unwrap();
+        s.set_pinned(T0, &n.id, true).unwrap();
+        s.set_hidden_from_ai(T0, &n.id, true).unwrap();
+        let (title, lang, body) = s.export_body(T0, &n.id).unwrap();
+        assert_eq!((title.as_str(), lang, body.as_str()), ("print('hi')", Language::Python, "print('hi')\n"));
+        let after = s.get(T0, &n.id).unwrap();
+        assert!(after.pinned && after.hidden_from_ai);
+        assert_eq!(after.content, "print('hi')\n");
+    }
+
+    #[test]
+    fn export_body_refuses_empty_notes_and_pending_forms_and_writes_form_answers_as_json() {
+        let (_tmp, mut s) = fresh();
+        let empty = s.create(T0, None, None).unwrap();
+        assert_eq!(s.export_body(T0, &empty.id).unwrap_err().code, ErrorCode::InvalidArgument);
+        let schema = serde_json::json!({ "type": "object", "properties": { "a": { "type": "string" } } });
+        let f = s.create_form(T0, "アンケート", schema, HOUR).unwrap();
+        assert_eq!(s.export_body(T0, &f.id).unwrap_err().code, ErrorCode::InvalidArgument);
+        s.submit_form(T0, &f.id, serde_json::json!({ "a": "x" })).unwrap();
+        let (title, lang, body) = s.export_body(T0, &f.id).unwrap();
+        assert_eq!((title.as_str(), lang), ("アンケート", Language::Json));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "a": "x" }));
+        assert_eq!(s.export_body(T0, &note::new_id()).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn dropped_files_become_new_tabs_with_the_language_of_their_extension() {
+        // spec 01 D38 の 3 回目 (data_contract DroppedFile)
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        let py = s.open_dropped(T0, "calc.PY", "x = 1\n".into(), 6 * HOUR).unwrap();
+        assert_eq!((py.language, py.duration_ms, py.title.as_str(), py.order), (Language::Python, 6 * HOUR, "x = 1", a.order + 1));
+        let log = s.open_dropped(T0, "server.log", "started\n".into(), HOUR).unwrap();
+        assert_eq!(log.language, Language::Plaintext);
+        assert_eq!(s.open_dropped(T0, "noext", "a".into(), HOUR).unwrap().language, Language::Plaintext);
+        let huge = "a".repeat(archive::RESTORE_LIMIT_BYTES as usize + 1);
+        assert_eq!(s.open_dropped(T0, "big.txt", huge, HOUR).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(s.open_dropped(T0, "a.md", "a".into(), 0).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(s.list(T0).len(), 4);
     }
 
     fn archive_dir(tmp: &tempfile::TempDir) -> PathBuf {

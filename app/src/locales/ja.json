@@ -27,7 +27,12 @@
     "aiRunning": "AI の頼みで実行しています: {title}",
     "formSubmitted": "送信しました — AI に答えが渡ります",
     "formCancelled": "やめました — AI には「断った」と伝わります",
-    "macroPlayed": "キー操作を {count} 回再生しました"
+    "macroPlayed": "キー操作を {count} 回再生しました",
+    "exported": "書き出しました: {name}",
+    "exportFailed": "書き出せませんでした: {reason}",
+    "dropFailed": "開けなかったファイル: {names}（UTF-8 の文字のファイルで 5 MB まで）",
+    "dropOpenFailed": "{name} を開けませんでした: {reason}",
+    "dropSep": "、"
   },
   "time": {
     "expired": "期限切れ",
@@ -73,7 +78,8 @@
     "copyAll": "コピー",
     "copyAllTitle": "全文をコピー",
     "ruler": "ルーラー",
-    "rulerTitle": "桁のルーラー"
+    "rulerTitle": "桁のルーラー",
+    "archiveTitleNoKey": "タブをファイルにしまう"
   },
   "status": {
     "position": "行 {line}, 桁 {col}",
@@ -136,7 +142,11 @@
     "aiSwitchHint": "外すと、AI のタブは末尾に印付きで増えるだけになります（書きながら裏で AI に書かせたいとき）。切り替える間に打っていた文字は、AI のタブに入ります。",
     "mcpLoading": "状態を読んでいます…",
     "reset": "既定に戻す",
-    "resetHint": "書体・文字サイズ・一覧・新しいメモの言語・閉じたときを戻します（表示の言語・MCP・サインインで起動はそのまま）。"
+    "resetHint": "書体・文字サイズ・一覧・新しいメモの言語・閉じたときを戻します（表示の言語・MCP・サインインで起動はそのまま）。",
+    "ctrlS": "Ctrl+S",
+    "ctrlSArchive": "アーカイブにしまう",
+    "ctrlSExport": "ファイルに書き出す",
+    "ctrlSHint": "書き出しは写しを保存の窓で選んだ所に書くだけで、タブも期限もそのままです。道具の帯の「アーカイブ」とタブのメニューは、この設定に関わらずそのまま使えます。"
   },
   "common": {
     "cancel": "やめる",
@@ -208,7 +218,8 @@
     "pin": "固定する",
     "unpin": "固定を外す",
     "showToAi": "AI に読ませる",
-    "hideFromAi": "AI に読ませない"
+    "hideFromAi": "AI に読ませない",
+    "export": "ファイルに書き出す"
   },
   "editorMenu": {
     "label": "エディタのメニュー",

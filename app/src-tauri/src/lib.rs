@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_window_state::StateFlags;
 use tokio::sync::Notify;
 
@@ -188,6 +189,34 @@ fn archive_note(state: State<'_, AppState>, id: String) -> Result<ArchiveResult,
     let r = state.notes.store().archive(system_now_ms(), &id, &dir, &chrono::Local)?;
     state.notes.wake.notify_one();
     Ok(r)
+}
+
+/// 書き出し (spec 01 D38 の 3 回目 — data_contract Export)。保存の窓は Rust が開き、パスは画面に渡さない (名前だけ返す)。
+/// 窓を待つ間メインスレッドを止めないよう async のコマンドにする (同期のコマンドはメインスレッドで動き、blocking の窓が固まる)
+#[tauri::command]
+async fn export_note(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<String>, CommandError> {
+    let (title, language, content) = state.notes.store().export_body(system_now_ms(), &id)?;
+    let ext = archive::extension(language);
+    let mut dialog = app.dialog().file().set_file_name(archive::export_file_name(&title, language)).add_filter(ext, &[ext]);
+    // Mac の保存の窓は種類で拡張子を決めるので、「すべてのファイル」は Windows だけ
+    if cfg!(windows) {
+        dialog = dialog.add_filter(tr("すべてのファイル", "All files").current(), &["*"]);
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&w);
+    }
+    let Some(picked) = dialog.blocking_save_file() else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| CommandError::invalid(tr(format!("書き出す先が分かりません: {e}"), format!("couldn't tell where to export: {e}"))))?;
+    archive::write_durable(&path, content.as_bytes()).map_err(|e| CommandError::io(tr("書き出せません", "couldn't export the note"), &e))?;
+    Ok(Some(path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
+}
+
+/// 落としたファイルの写しを新しいタブにする (spec 01 D38 の 3 回目 — data_contract DroppedFile)。読むのは画面 (パスは来ない)
+#[tauri::command]
+fn open_dropped_file(state: State<'_, AppState>, name: String, content: String, duration_ms: i64) -> Result<Note, CommandError> {
+    let n = state.notes.store().open_dropped(system_now_ms(), &name, content, duration_ms)?;
+    state.notes.wake.notify_one();
+    Ok(n)
 }
 
 #[tauri::command]
@@ -434,6 +463,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).build())
         // サインインで起動 (spec 01 D25)。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().args([tray::AUTOSTART_ARG]).build())
         .manage(tray::Launch::new(tray::launched_by_autostart(std::env::args())))
         .setup(|app| {
@@ -524,6 +554,8 @@ pub fn run() {
             retention_settings,
             set_pinned_no_expiry,
             archive_note,
+            export_note,
+            open_dropped_file,
             list_archives,
             restore_archive,
             open_archive_folder,
