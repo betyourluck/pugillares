@@ -16,11 +16,25 @@ function viewOf(doc: string): EditorView {
 }
 
 describe('whitespaceExtension', () => {
+  it('半角空白は 1 字ずつ枡、続いても 1 つの枠にまとめない (秀丸と同じ — 2026-12-18 利用者)', () => {
+    const v = viewOf('a   b');
+    const boxes = v.dom.querySelectorAll('.cm-pg-space');
+    expect(boxes).toHaveLength(3);
+    boxes.forEach((b) => expect(b.textContent).toBe(' '));
+    // CodeMirror の点 (背景の円) は使わない — 点と四角が混ざって見えた
+    expect(v.dom.querySelector('.cm-highlightSpace')).toBeNull();
+  });
+
+  it('全角空白も続いて 1 つの枠にまとめない', () => {
+    const v = viewOf('\u3000\u3000');
+    expect(v.dom.querySelectorAll('.cm-pg-fwspace')).toHaveLength(2);
+  });
+
   it('半角空白・タブ・全角空白に印を付け、改行のある行末に ↵ を置く。最後の行には置かない', () => {
     const doc = 'a b\tc\u3000d\n\nend';
     const v = viewOf(doc);
-    expect(v.dom.querySelectorAll('.cm-highlightSpace')).toHaveLength(1);
-    expect(v.dom.querySelectorAll('.cm-highlightTab')).toHaveLength(1);
+    expect(v.dom.querySelectorAll('.cm-pg-space')).toHaveLength(1);
+    expect(v.dom.querySelectorAll('.cm-pg-tab')).toHaveLength(1);
     expect(v.dom.querySelectorAll('.cm-pg-fwspace')).toHaveLength(1);
     expect(v.dom.querySelector('.cm-pg-fwspace')?.textContent).toBe('\u3000');
     // 3 行のうち改行で終わるのは 2 行 (空の行も)

@@ -107,7 +107,7 @@
     "autostartHint": "サインインで起動したときは窓を出さず、トレイで待ちます。",
     "hideLineNumbers": "行番号を消す",
     "showWhitespace": "空白と改行を表示する",
-    "whitespaceHint": "半角空白は ·、タブは →、全角空白は □、改行は ↵ で出します。",
+    "whitespaceHint": "半角空白は点線の枡、全角空白は枡、タブは →、改行は ↵ で出します。",
     "font": "書体",
     "fontPlaceholder": "既定 (Fira Code ほか)",
     "fontSample": "0Oo 1lI |---| => 日本語のメモ",

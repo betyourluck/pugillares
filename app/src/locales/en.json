@@ -107,7 +107,7 @@
     "autostartHint": "When started at sign-in, it waits in the tray without opening a window.",
     "hideLineNumbers": "Hide line numbers",
     "showWhitespace": "Show whitespace and line breaks",
-    "whitespaceHint": "Spaces show as ·, tabs as →, full-width spaces as □, and line breaks as ↵.",
+    "whitespaceHint": "Spaces show as dotted boxes, full-width spaces as boxes, tabs as →, and line breaks as ↵.",
     "font": "Font",
     "fontPlaceholder": "Default (Fira Code and others)",
     "fontSample": "0Oo 1lI |---| => quick notes",

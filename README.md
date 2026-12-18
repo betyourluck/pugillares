@@ -63,7 +63,7 @@ To build from source, see "Development".
 
 On macOS use ⌘ instead of Ctrl. Right-clicking (or long-pressing) a tab opens a menu with Pin, Hide from AI, the close-many commands, Archive and more (pinned tabs stay when you close many at once, and a pinned tab can't be archived until you unpin it).
 Right-clicking the editor gives Cut, Copy, Paste and Select all, plus "Format SQL" in SQL tabs.
-Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙). Under Editor in Settings you can hide line numbers and show marks for whitespace and line breaks (`·` `→` `□` `↵`).
+Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙). Under Editor in Settings you can hide line numbers and show marks for whitespace and line breaks (dotted boxes for spaces, boxes for full-width spaces, `→` for tabs, `↵` for line breaks).
 
 ### Running code
 
