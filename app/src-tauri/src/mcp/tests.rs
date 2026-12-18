@@ -239,6 +239,15 @@ async fn create_note_adds_a_tab_and_leaves_the_users_notes_alone() {
     let list = ok(&call(&c, "list_notes", json!({})).await);
     assert_eq!(list["notes"][0]["id"], made["id"], "固定したタブは頭");
     assert_eq!(list["notes"][0]["pinned"], true);
+    assert!(list["notes"][0]["expires_at_ms"].is_i64(), "設定がオフなら固定しても期限はある");
+
+    // 固定で期限なし (spec 01 D38): 期限は null
+    h.notes.store().set_pinned_no_expiry(system_now_ms(), true).unwrap();
+    let list = ok(&call(&c, "list_notes", json!({})).await);
+    assert!(list["notes"][0]["expires_at_ms"].is_null());
+    assert!(list["notes"][1]["expires_at_ms"].is_i64(), "固定していないタブは期限がある");
+    let read = ok(&call(&c, "read_note", json!({ "id": made["id"] })).await);
+    assert!(read["expires_at_ms"].is_null());
 
     let e = err(&call(&c, "create_note", json!({ "content": "  \n " })).await);
     assert!(e.starts_with("invalid_argument: "), "{e}");
@@ -469,7 +478,7 @@ async fn ask_form_adds_a_read_only_form_tab_and_get_form_result_waits_for_the_an
     assert_eq!(tab.language, Language::Json);
     assert_eq!(serde_json::from_str::<Value>(&tab.content).unwrap(), trip_schema(), "本文は Schema の JSON");
     assert_eq!(tab.form.as_ref().unwrap().status, crate::note::FormStatus::Pending);
-    assert_eq!(asked["expires_at_ms"], tab.expires_at_ms());
+    assert_eq!(asked["expires_at_ms"], tab.expires_at_ms().unwrap());
 
     let list = ok(&call(&c, "list_notes", json!({})).await);
     assert_eq!(list["notes"][0]["kind"], "form");

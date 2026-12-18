@@ -15,6 +15,10 @@
     "burning": "{title} will disappear in 15 minutes",
     "archiveHidden": "Tabs hidden from AI can't be archived",
     "archivePinned": "Unpin the tab before archiving it",
+    "closeArchivedMany": "Archived {count} tabs (Ctrl+Shift+T to undo)",
+    "closeArchiveMixed": "Archived {archived} tabs and closed {plain} that can't be archived (Ctrl+Shift+T to undo)",
+    "closePlainOne": "This tab can't be archived, so it was just closed (Ctrl+Shift+T to reopen)",
+    "closePlainMany": "{count} tabs can't be archived, so they were just closed (Ctrl+Shift+T to reopen)",
     "copiedAll": "Copied the whole note",
     "copyFailed": "Couldn't copy: {reason}",
     "aiAskedForm": "AI is asking for input: {title}",
@@ -38,7 +42,9 @@
     "d7": "7 days"
   },
   "countdown": {
-    "title": "Time left, counted from when the note was created"
+    "title": "Time left, counted from when the note was created (or from when a no-expiry tab was unpinned)",
+    "noExpiry": "No expiry",
+    "noExpiryTitle": "Pinned tabs don't expire (Settings → Keep time). Unpinning starts the keep time again from that moment"
   },
   "fontLevel": {
     "xs": "XS",
@@ -103,6 +109,8 @@
     "closeToTray": "Hide to the tray",
     "closeQuits": "Quit",
     "closeHint": "Notes still expire while hidden. To quit, right-click the tray icon and choose Quit.",
+    "closeArchive": "Archive tabs when closing them",
+    "closeArchiveHint": "Applies to every way of closing (×, Ctrl+W, the tab menu). Pinned, hidden-from-AI, empty and unanswered form tabs are just closed. Tabs that expire aren't archived.",
     "autostart": "Start when I sign in",
     "autostartHint": "When started at sign-in, it waits in the tray without opening a window.",
     "hideLineNumbers": "Hide line numbers",
@@ -115,6 +123,8 @@
     "listSep": ", ",
     "fontRange": "{min}–{max} px. Ctrl+wheel also changes the step.",
     "durationsHint": "Shown in the toolbar's Keep list. At least one stays.",
+    "pinnedNoExpiry": "Pinned tabs don't expire",
+    "pinnedNoExpiryHint": "When you unpin a tab, or turn this off, the keep time starts again from that moment.",
     "durationsList": "Keep times",
     "languagesHint": "Shown in the toolbar's Language list. At least one stays.",
     "languagesList": "Note languages",

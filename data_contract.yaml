@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 35
-  updated: 2026-12-18
+  version: 36
+  updated: 2026-12-19
   changes:
+    - "v36 (2026-12-19, spec 01 D38 の 2 回目): Note に no_expiry・counted_from_ms を足し、expires_at_ms は no_expiry なら null。RetentionSettings (retention.json の pinned_no_expiry) とコマンド retention_settings・set_pinned_no_expiry を足した。set_note_pinned・restore_note は no_expiry を設定に合わせる。McpTools の expires_at_ms は null になりうる。UiPrefs に pugi.close_archive"
     - "v35 (2026-12-18, spec 01 D38 の 1 回目): UiPrefs に pugi.line_numbers・pugi.whitespace を足した。archive_note は固定したメモ (pinned) を断る"
     - "v34 (2026-12-15, spec 01 D37): RetentionPolicy に warning (画面だけの知らせ) を足した。残り 15 分でタブに火・残り時間が赤 (前は 10 分)。保存の形・コマンドは変わらない"
     - "v33 (2026-12-15, spec 03 D10): Note.hidden_from_ai (AI に読ませないタブ) を足した。コマンド set_note_hidden_from_ai、archive_note は印の付いたメモを断る、restore_note は印を戻す。McpTools の list_notes・grep_notes は印の付いたメモを除き、read_note・replace_in_note・run_note は無い id と同じ not_found"
@@ -90,14 +91,16 @@ Note:
     title: "string — Rust が content から作る (前身と同じ: 1 行目から先頭の # - * と空白を除いて 20 字、空なら無題 — 作った時の表示の言語で '無題のメモ' か 'Untitled' (spec 06 D4))。画面と MCP は書かない。画面はどちらの無題も今の表示の言語で出す"
     content: string
     language: "Language"
-    created_at_ms: "integer — Unix 時刻 ms (UTC)。保持期間の起点 (spec 01 D2)。作った後は変えない"
+    created_at_ms: "integer — Unix 時刻 ms (UTC)。保持期間の起点 (spec 01 D2 — counted_from_ms があればそちら)。作った後は変えない (アーカイブの名前の日時にも使う)"
     duration_ms: "integer — RetentionPolicy.choices_ms のどれか"
     order: "integer — タブの並び。0 から。固定したタブ (pinned) はいつも頭にまとまる (spec 01 D36)"
-    pinned: "boolean — タブを固定している (spec 01 D36、v32)。保持期間には関わらない。古い版のファイルには無い (無ければ false として読む)"
+    pinned: "boolean — タブを固定している (spec 01 D36、v32)。保持期間に関わるのは RetentionSettings.pinned_no_expiry がオンのときだけ (no_expiry)。古い版のファイルには無い (無ければ false として読む)"
+    no_expiry: "boolean — 期限が無い (spec 01 D38 の 2 回目、v36)。固定したタブで RetentionSettings.pinned_no_expiry がオンのときだけ true (Rust が保つ — pinned でないメモは false)。sweep は消さない。古い版のファイルには無い (無ければ false)"
+    counted_from_ms: "integer? — 保持期間を数え直した起点 (v36)。no_expiry を外した時刻 (固定を外した・設定をオフにした)。無ければ created_at_ms から数える。古い版のファイルには無い"
     hidden_from_ai: "boolean — AI に読ませない (spec 03 D10、v33)。MCP の道具から見えない・アーカイブにしまえない。保持期間には関わらない。フォームのタブには付けない。古い版のファイルには無い (無ければ false として読む)"
     form: "FormState? — フォームのタブ (spec 04 D4) のときだけ。無ければふつうのメモ。古い版のファイルには無い (無ければ null として読む)"
   derived:
-    expires_at_ms: "created_at_ms + duration_ms。保存しない"
+    expires_at_ms: "no_expiry なら null。ほかは (counted_from_ms か created_at_ms) + duration_ms。保存しない"
 
 FormState:
   status: accepted   # spec 04 D1・D4
@@ -157,12 +160,18 @@ RetentionPolicy:
   status: accepted   # spec 01 D12 (前身と同じ 6 択)
   doc: "メモがいつ消えるか"
   fields:
-    basis: "created — 固定 (spec 01 D2)。編集しても期限は延びない。延ばすのは duration の変更と、アーカイブ (spec 02)"
+    basis: "created — 固定 (spec 01 D2)。編集しても期限は延びない。延ばすのは duration の変更と、アーカイブ (spec 02)。例外は固定で期限なし (spec 01 D38) を外したとき — 外した時刻 (Note.counted_from_ms) から数え直す"
     expires_at: "created_at + duration。duration を変えたら計算し直す (前身と同じ)"
     choices_ms: [3600000, 21600000, 43200000, 86400000, 259200000, 604800000]   # 前身と同じ 1h / 6h / 12h / 24h / 3d / 7d
     default_ms: 86400000
   warning: "画面だけの知らせ (spec 01 D37、v34)。消すかは決めない。残り 1 時間で道具の帯の残り時間が黄。残り 15 分 (900000 ms、固定) でタブに火がつき、残り時間が赤。火がついた瞬間に状態欄へ 1 回 (起動時に既に 15 分を切っているものは出さない)"
   sweep: "判定するのは Rust だけ。起動時に全メモを見て消してから画面に渡す。起動中はいちばん近い期限まで (長くても 60 秒) 眠って起き、壁時計で判定して消し、notes_expired を出す"
+
+RetentionSettings:
+  status: accepted   # spec 01 D38 の 2 回目
+  doc: "期限についての設定。期限を決めるのは Rust だけ (spec 01 D13) なので Rust が持つ。画面は設定画面を開いたときに読む (起動の道筋では呼ばない — メモの no_expiry を見れば足りる)"
+  location: "{app_data_dir}/retention.json — { pinned_no_expiry: boolean (既定 false) }。無ければ既定 (書かない)。形が違えば起動では既定として読み、設定画面には読めないと出す (上書きは設定画面で選び直したときだけ)"
+  pinned_no_expiry: "固定したタブ (Note.pinned) を期限なし (Note.no_expiry) にする。オンにすると固定中のタブは全部 no_expiry、オフにすると no_expiry のタブは全部その時刻から数え直す (counted_from_ms = 今 — 利用者が選んだ)。固定を外したときも外した時刻から数え直す"
 
 NoteStore:
   status: accepted   # spec 01 D13
@@ -183,9 +192,11 @@ commands:
   set_note_duration: { args: { id: string, duration_ms: integer }, returns: Note }
   set_note_language: { args: { id: string, language: Language }, returns: Note }
   delete_note: { args: { id: string }, returns: null }
-  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。pinned・hidden_from_ai は元のまま (spec 03 D10)。まとめて閉じたとき (spec 01 D26) は画面が元の並びの順に 1 枚ずつ呼ぶ。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。固定したタブは固定の列の中、ふつうのタブは列の外に寄せる (spec 01 D36)。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
+  restore_note: { args: { note: Note }, returns: Note, doc: "直前に閉じた 1 枚を戻す (spec 01 棚卸し #6)。pinned・hidden_from_ai は元のまま (spec 03 D10)。no_expiry は今の RetentionSettings に合わせる (固定でオンなら true、外れていれば今から数え直す — spec 01 D38)。まとめて閉じたとき (spec 01 D26) は画面が元の並びの順に 1 枚ずつ呼ぶ。created_at_ms は元のまま。並びは note.order の位置 (はみ出せば末尾) に差し込み、振り直す。固定したタブは固定の列の中、ふつうのタブは列の外に寄せる (spec 01 D36)。title は content から作り直す。期限を過ぎていたら expired、同じ id があれば invalid_argument" }
   reorder_notes: { args: { ids: "string[]" }, returns: null, doc: "ids は期限内のメモ全部をちょうど 1 回ずつ。固定したタブがふつうのタブの後ろに来る並びは invalid_argument (spec 01 D36)" }
-  set_note_pinned: { args: { id: string, pinned: boolean }, returns: "Note[] — 並べ直した後の期限内の全部 (list_notes と同じ)", doc: "spec 01 D36。固定すると固定の列の末尾、外すと固定の列のすぐ右へ移す。保持期間は変えない" }
+  set_note_pinned: { args: { id: string, pinned: boolean }, returns: "Note[] — 並べ直した後の期限内の全部 (list_notes と同じ)", doc: "spec 01 D36。固定すると固定の列の末尾、外すと固定の列のすぐ右へ移す。保持期間は変えない。RetentionSettings.pinned_no_expiry がオンなら、固定すると no_expiry、外すと no_expiry を外して外した時刻から数え直す (spec 01 D38)" }
+  retention_settings: { args: {}, returns: RetentionSettings, doc: "spec 01 D38。retention.json が読めなければ io / invalid_argument" }
+  set_pinned_no_expiry: { args: { enabled: boolean }, returns: "Note[] — 期限内の全部 (list_notes と同じ)", doc: "spec 01 D38。retention.json に書いてから、固定中のタブの no_expiry を揃える (RetentionSettings.pinned_no_expiry)" }
   set_note_hidden_from_ai: { args: { id: string, hidden: boolean }, returns: Note, doc: "spec 03 D10。並び・保持期間は変えない。フォームのタブは invalid_argument" }
   archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけ・hidden_from_ai のメモ (spec 03 D10)・pinned のメモ (spec 01 D38 — 固定を外してから) なら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
@@ -264,8 +275,8 @@ McpTools:
   hidden_from_ai: "spec 03 D10。Note.hidden_from_ai のメモは、どの道具からも無いのと同じに見せる: list_notes・grep_notes (ids に入れても) は除き、read_note・replace_in_note・run_note は無い id と同じ not_found (文も同じ)。判定は Rust (replace_in_note は画面に頼む前に断る)。道具の説明とサーバの案内には書かない"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code、message は英語 — spec 06 D5)"
   language: "サーバの案内・道具の説明・引数の説明・エラー文は英語 (spec 06 D5。表示の言語に関係しない)"
-  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms, pinned (v32), chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
-  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms, content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
+  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
   create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)" }, returns: "{ id, title, expires_at_ms }", doc: "末尾にメモを足し note_added を出す。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }
   read_archive: { args: { name: string }, returns: "{ name, title, language, content }", annotations: read_only, doc: "Archive.restore と同じ検査 (フォルダの直下・知らない拡張子・UTF-8・5 MB)。ファイルは消さない" }
@@ -329,6 +340,7 @@ UiPrefs:
     pugi.languages: "言語の一覧に出す Language をカンマで。1 つ以上。既定は全部"
     pugi.languages_known: "pugi.languages を書いたときにアプリが知っていた Language をカンマで (v23)。読むとき、ここに無い Language (後から足した言語) は一覧に出す。無ければ前身と同じ 10 種を知っていたとみなす"
     pugi.default_language: "新しいメモの Language。pugi.languages に無ければ一覧の先頭。既定 markdown"
+    pugi.close_archive: "true | false — タブを閉じるとき (✕・Ctrl+W・中クリック・メニューの閉じる・他のタブを閉じる・右側を閉じる・すべて閉じる — 閉じる操作はすべて。利用者が選んだ) にアーカイブにしまうか。既定 false (spec 01 D38)。しまえないタブ (固定・AI に読ませない・空・回答待ちのフォーム) はふつうに閉じ、状態欄に 1 回。期限切れはしまわない。Ctrl+Shift+T はアーカイブから戻す"
     pugi.close_action: "tray | quit — ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか。既定 tray"
     pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"
     pugi.ai_raise_window: "true | false — 切り替えるとき、窓も前に出すか (トレイからも出す)。既定 false。pugi.ai_switch_tab が false なら効かない (spec 03 D7)"

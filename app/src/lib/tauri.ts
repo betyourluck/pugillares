@@ -12,6 +12,7 @@ import type {
   Note,
   ReplaceAnswer,
   ReplaceRequest,
+  RetentionSettings,
   RunOutput,
   RunRequested,
   RunResult,
@@ -31,6 +32,9 @@ export const api = {
   reorderNotes: (ids: string[]) => invoke<void>('reorder_notes', { ids }),
   /** タブを固定する・外す (spec 01 D36)。並べ直した後の全部が返る */
   setNotePinned: (id: string, pinned: boolean) => invoke<Note[]>('set_note_pinned', { id, pinned }),
+  /** 固定で期限なし (spec 01 D38)。設定画面を開いたときだけ読む (起動の道筋では呼ばない) */
+  retentionSettings: () => invoke<RetentionSettings>('retention_settings'),
+  setPinnedNoExpiry: (enabled: boolean) => invoke<Note[]>('set_pinned_no_expiry', { enabled }),
   /** AI に読ませない印を付ける・外す (spec 03 D10)。並びは変わらない */
   setNoteHiddenFromAi: (id: string, hidden: boolean) => invoke<Note>('set_note_hidden_from_ai', { id, hidden }),
   /** メモをアーカイブにしまう (spec 02 D8)。ファイルに書けたらメモは消える。呼ぶ前に書きかけを保存しておく */

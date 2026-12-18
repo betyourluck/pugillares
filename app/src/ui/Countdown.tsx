@@ -3,7 +3,19 @@ import { useEffect, useState } from 'react';
 import { formatRemaining, urgencyOf } from '../lib/time';
 import { t } from '../i18n';
 
-export function Countdown({ expiresAt }: { expiresAt: number }) {
+/** expiresAt が null なら期限なし (固定で期限なし — spec 01 D38)。毎秒は描かない */
+export function Countdown({ expiresAt }: { expiresAt: number | null }) {
+  if (expiresAt === null) {
+    return (
+      <span className="countdown normal" title={t('countdown.noExpiryTitle')}>
+        {t('countdown.noExpiry')}
+      </span>
+    );
+  }
+  return <Ticking expiresAt={expiresAt} />;
+}
+
+function Ticking({ expiresAt }: { expiresAt: number }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());

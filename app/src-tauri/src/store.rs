@@ -27,6 +27,8 @@ pub struct OpenReport {
 pub struct NoteStore {
     dir: PathBuf,
     notes: HashMap<String, Note>,
+    /// 固定したタブを期限なしにする (data_contract RetentionSettings — spec 01 D38)。ファイル (retention.json) は呼ぶ側が持つ
+    pinned_no_expiry: bool,
 }
 
 impl NoteStore {
@@ -64,7 +66,7 @@ impl NoteStore {
                 }
             }
         }
-        Ok((Self { dir, notes }, report))
+        Ok((Self { dir, notes, pinned_no_expiry: false }, report))
     }
 
     #[cfg(test)]
@@ -79,9 +81,29 @@ impl NoteStore {
         v
     }
 
-    /// いちばん近い期限 (期限切れが残っていればそれも含む)
+    /// いちばん近い期限 (期限切れが残っていればそれも含む)。期限なしのメモは数えない
     pub fn next_expiry_ms(&self) -> Option<i64> {
-        self.notes.values().map(Note::expires_at_ms).min()
+        self.notes.values().filter_map(Note::expires_at_ms).min()
+    }
+
+    /// 起動時に retention.json の値を入れる。メモは書き換えない (揃えるのは設定を変えたときだけ — set_pinned_no_expiry)
+    pub fn use_pinned_no_expiry(&mut self, on: bool) {
+        self.pinned_no_expiry = on;
+    }
+
+    /// 設定を変えて、固定中のタブを揃える (spec 01 D38)。オンなら固定中は全部期限なし、
+    /// オフなら期限なしだったタブは今から数え直す (作成時刻から数えると、古い固定のタブがまとめて消える — 利用者が選んだ)。
+    /// 返すのは期限内の全部
+    pub fn set_pinned_no_expiry(&mut self, now_ms: i64, on: bool) -> Result<Vec<Note>, CommandError> {
+        self.pinned_no_expiry = on;
+        for n in self.list(now_ms) {
+            let mut m = n.clone();
+            settle_expiry(&mut m, on, now_ms);
+            if m != n {
+                self.put(m)?;
+            }
+        }
+        Ok(self.list(now_ms))
     }
 
     /// 期限切れを消して、その id を返す。脇に置いた壊れたファイルも、最長の保持期間を過ぎたら消す。
@@ -300,13 +322,15 @@ impl NoteStore {
         Ok(())
     }
 
-    /// 直前に閉じたメモを戻す (spec 01 棚卸し #6)。作成時刻は元のまま。並びは元の位置 (はみ出せば末尾) に差し込む
+    /// 直前に閉じたメモを戻す (spec 01 棚卸し #6)。作成時刻は元のまま。並びは元の位置 (はみ出せば末尾) に差し込む。
+    /// 期限なしは今の設定に合わせる (spec 01 D38)
     pub fn restore(&mut self, now_ms: i64, mut n: Note) -> Result<Note, CommandError> {
         check_id(&n.id)?;
         check_duration(n.duration_ms)?;
         if self.notes.contains_key(&n.id) {
             return Err(CommandError::invalid(tr("同じ id のメモが既にあります", "a note with the same id already exists")));
         }
+        settle_expiry(&mut n, self.pinned_no_expiry, now_ms);
         if n.is_expired(now_ms) {
             return Err(CommandError::expired());
         }
@@ -352,12 +376,14 @@ impl NoteStore {
     }
 
     /// タブを固定する・外す (spec 01 D36)。固定すると固定の列の末尾、外すと列のすぐ右へ移す。保持期間は変えない。
+    /// 固定で期限なし (spec 01 D38) がオンなら、固定すると期限なし、外すと外した時刻から数え直す。
     /// 返すのは並べ直した後の期限内の全部
     pub fn set_pinned(&mut self, now_ms: i64, id: &str, pinned: bool) -> Result<Vec<Note>, CommandError> {
         let mut n = self.live(now_ms, id)?.clone();
         let mut others: Vec<Note> = self.list(now_ms).into_iter().filter(|x| x.id != id).collect();
         let at = others.iter().filter(|x| x.pinned).count();
         n.pinned = pinned;
+        settle_expiry(&mut n, self.pinned_no_expiry, now_ms);
         others.insert(at, n.clone());
         self.put(n)?;
         let ids: Vec<String> = others.into_iter().map(|x| x.id).collect();
@@ -407,6 +433,8 @@ impl NoteStore {
             order,
             pinned: false,
             hidden_from_ai: false,
+            no_expiry: false,
+            counted_from_ms: None,
             form: None,
         };
         self.put(n.clone())?;
@@ -471,6 +499,16 @@ impl NoteStore {
             }
         }
     }
+}
+
+/// 期限なしを設定と固定に揃える (spec 01 D38)。期限なしは「固定していて設定がオン」のときだけ。
+/// 期限なしから外れたら、その時刻から数え直す
+fn settle_expiry(n: &mut Note, pinned_no_expiry: bool, now_ms: i64) {
+    let want = n.pinned && pinned_no_expiry;
+    if n.no_expiry && !want {
+        n.counted_from_ms = Some(now_ms);
+    }
+    n.no_expiry = want;
 }
 
 fn check_id(id: &str) -> Result<(), CommandError> {
@@ -612,7 +650,7 @@ mod tests {
         let n = s.create(T0, None, Some(6 * HOUR)).unwrap();
         let m = s.set_duration(T0 + 2 * HOUR, &n.id, HOUR).unwrap();
         assert_eq!(m.created_at_ms, T0);
-        assert_eq!(m.expires_at_ms(), T0 + HOUR); // もう過ぎている → 次の sweep で消える
+        assert_eq!(m.expires_at_ms(), Some(T0 + HOUR)); // もう過ぎている → 次の sweep で消える
         assert_eq!(s.sweep(T0 + 2 * HOUR), vec![n.id]);
     }
 
@@ -776,6 +814,117 @@ mod tests {
         s.set_pinned(T0, &a.id, false).unwrap();
         s.archive(T0, &a.id, &dir, &chrono::Utc).unwrap();
         assert_eq!(s.get(T0, &a.id).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn with_pinned_no_expiry_a_pinned_tab_outlives_its_keep_time_and_unpinning_restarts_the_clock() {
+        // spec 01 D38 の 2 回目: 固定で期限なし。外すと外した時刻から数え直す (利用者が選んだ)
+        let (_tmp, mut s) = fresh();
+        s.use_pinned_no_expiry(true);
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let b = s.create(T0, None, Some(HOUR)).unwrap();
+        let listed = s.set_pinned(T0, &a.id, true).unwrap();
+        let pa = listed.iter().find(|n| n.id == a.id).unwrap();
+        assert!(pa.no_expiry);
+        assert_eq!(pa.expires_at_ms(), None);
+        assert_eq!(s.next_expiry_ms(), Some(T0 + HOUR), "期限なしは見張りの的にしない");
+
+        // 保持期間を何回過ぎても消えない (b はふつうに消える)
+        let later = T0 + 30 * 24 * HOUR;
+        assert_eq!(s.sweep(later), vec![b.id.clone()]);
+        assert_eq!(ids_of(&s, later), vec![a.id.clone()]);
+        // ファイルに残る
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        assert!(again.list(later)[0].no_expiry);
+
+        // 外すと外した時刻から数え直す。作成時刻は変えない (アーカイブの名前の日時)
+        let back = s.set_pinned(later, &a.id, false).unwrap();
+        assert!(!back[0].no_expiry);
+        assert_eq!(back[0].counted_from_ms, Some(later));
+        assert_eq!(back[0].created_at_ms, T0);
+        assert_eq!(back[0].expires_at_ms(), Some(later + HOUR));
+        assert!(s.sweep(later + HOUR - 1).is_empty());
+        assert_eq!(s.sweep(later + HOUR), vec![a.id]);
+    }
+
+    #[test]
+    fn without_the_setting_pinning_keeps_the_keep_time() {
+        // D36 の形 (設定オフ): 固定しても期限は変わらない
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let listed = s.set_pinned(T0, &a.id, true).unwrap();
+        assert!(!listed[0].no_expiry);
+        assert_eq!(listed[0].expires_at_ms(), Some(T0 + HOUR));
+        let back = s.set_pinned(T0 + 1, &a.id, false).unwrap();
+        assert_eq!(back[0].counted_from_ms, None, "期限なしでなければ数え直さない");
+    }
+
+    #[test]
+    fn switching_the_setting_on_and_off_applies_to_pinned_tabs_and_off_restarts_from_now() {
+        let (_tmp, mut s) = fresh();
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        let b = s.create(T0, None, Some(HOUR)).unwrap();
+        s.set_pinned(T0, &a.id, true).unwrap();
+        // オンにすると固定中のタブは期限なし。固定していないタブは変わらない
+        let on = s.set_pinned_no_expiry(T0 + 10, true).unwrap();
+        assert!(on.iter().find(|n| n.id == a.id).unwrap().no_expiry);
+        assert!(!on.iter().find(|n| n.id == b.id).unwrap().no_expiry);
+        // 後から固定したタブも期限なし
+        let later = T0 + HOUR / 2;
+        assert!(s.set_pinned(later, &b.id, true).unwrap().iter().all(|n| n.no_expiry));
+        // オフにすると、その時刻から数え直す (作成時刻から数えるとまとめて消える — 利用者が選んだ)
+        let off_at = T0 + 5 * HOUR;
+        let off = s.set_pinned_no_expiry(off_at, false).unwrap();
+        assert_eq!(off.len(), 2);
+        for n in &off {
+            assert!(!n.no_expiry && n.pinned);
+            assert_eq!(n.expires_at_ms(), Some(off_at + HOUR));
+        }
+        // オフの後に固定しても期限なしにならない
+        let c = s.create(off_at, None, Some(HOUR)).unwrap();
+        assert!(!s.set_pinned(off_at, &c.id, true).unwrap().iter().any(|n| n.no_expiry));
+    }
+
+    #[test]
+    fn restore_follows_the_current_setting() {
+        // Ctrl+Shift+T: 戻したタブは今の設定に合わせる
+        let (_tmp, mut s) = fresh();
+        s.use_pinned_no_expiry(true);
+        let a = s.create(T0, None, Some(HOUR)).unwrap();
+        s.set_pinned(T0, &a.id, true).unwrap();
+        let closed = s.get(T0, &a.id).unwrap();
+        s.delete(&a.id).unwrap();
+        // 期限なしで閉じ、設定がオンのまま戻す (作成から保持期間を過ぎていても戻せる)
+        let late = T0 + 3 * HOUR;
+        assert!(s.restore(late, closed.clone()).unwrap().no_expiry);
+        s.delete(&a.id).unwrap();
+        // 設定をオフにした後に戻すと、戻した時刻から数える
+        s.use_pinned_no_expiry(false);
+        let back = s.restore(late, closed.clone()).unwrap();
+        assert!(!back.no_expiry);
+        assert_eq!(back.expires_at_ms(), Some(late + HOUR));
+        s.delete(&a.id).unwrap();
+        // 固定していないタブが期限なしを名乗っても期限なしにしない
+        s.use_pinned_no_expiry(true);
+        let forged = Note { pinned: false, ..closed };
+        let back = s.restore(late, forged).unwrap();
+        assert!(!back.no_expiry);
+    }
+
+    #[test]
+    fn old_files_without_no_expiry_read_as_counting_from_creation() {
+        let (_tmp, mut s) = fresh();
+        let n = s.create(T0, None, Some(HOUR)).unwrap();
+        let path = s.dir().join(format!("{}.json", n.id));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(v.get("counted_from_ms").is_none(), "無ければ書かない");
+        let mut v = v;
+        v.as_object_mut().unwrap().remove("no_expiry");
+        std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+        let m = &again.list(T0)[0];
+        assert!(!m.no_expiry);
+        assert_eq!(m.expires_at_ms(), Some(T0 + HOUR));
     }
 
     #[test]
@@ -956,7 +1105,7 @@ mod tests {
         assert_eq!(names, vec![format!("{base} (2).md"), format!("{base} (3).md"), format!("{base}.md")]);
         let other = s.create(T0, None, Some(3_600_000)).unwrap();
         let kept = s.create(T0, None, None).unwrap();
-        s.sweep(other.expires_at_ms());
+        s.sweep(other.expires_at_ms().unwrap());
         s.delete(&kept.id).unwrap();
         assert_eq!(files(&dir).len(), 3, "期限切れ・閉じるはアーカイブに触らない");
     }

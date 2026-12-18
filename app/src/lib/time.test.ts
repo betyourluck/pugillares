@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { afterEach } from 'vitest';
 import { burningIds, formatRemaining, nextIgnition, urgencyOf } from './time';
 import { setLanguage } from '../i18n';
-import { DURATIONS } from './types';
+import { DURATIONS, expiresAt } from './types';
 
 afterEach(() => setLanguage('ja'));
 
@@ -49,6 +49,20 @@ describe('タブの火 (spec 01 D37 — 期限まで 15 分以内)', () => {
     expect(nextIgnition([n('a', 20 * M), n('b', 16 * M), n('c', 5 * M)], now)).toBe(now + M);
     expect(nextIgnition([n('c', 5 * M)], now)).toBeNull();
     expect(nextIgnition([], now)).toBeNull();
+  });
+});
+
+describe('固定で期限なし (spec 01 D38 の 2 回目)', () => {
+  const now = 1_800_000_000_000;
+  it('expiresAt: 期限なしは null、数え直した起点があればそこから', () => {
+    expect(expiresAt({ created_at_ms: now, duration_ms: H })).toBe(now + H);
+    expect(expiresAt({ created_at_ms: now, duration_ms: H, no_expiry: true })).toBeNull();
+    expect(expiresAt({ created_at_ms: now, duration_ms: H, counted_from_ms: now + 5 * H })).toBe(now + 6 * H);
+  });
+  it('期限なしのタブは火がつかず、火の時刻にもならない', () => {
+    const forever = { id: 'p', created_at_ms: now - 2 * H, duration_ms: H, no_expiry: true };
+    expect([...burningIds([forever], now)]).toEqual([]);
+    expect(nextIgnition([forever], now)).toBeNull();
   });
 });
 

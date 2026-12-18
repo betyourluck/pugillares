@@ -9,6 +9,7 @@ mod i18n;
 mod mcp;
 mod note;
 mod notes;
+mod retention;
 mod run;
 mod store;
 mod tray;
@@ -152,7 +153,27 @@ fn reorder_notes(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), Com
 /// タブを固定する・外す (spec 01 D36)。並べ直した後の全部を返す
 #[tauri::command]
 fn set_note_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Result<Vec<Note>, CommandError> {
-    state.notes.store().set_pinned(system_now_ms(), &id, pinned)
+    let listed = state.notes.store().set_pinned(system_now_ms(), &id, pinned)?;
+    // 期限なし (spec 01 D38) が付いた・外れたら、見張りの眠る長さが変わる
+    state.notes.wake.notify_one();
+    Ok(listed)
+}
+
+/// 期限についての設定 (spec 01 D38)。設定画面が開いたときに読む
+#[tauri::command]
+fn retention_settings(app: tauri::AppHandle) -> Result<retention::RetentionSettings, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
+    retention::load(&retention::settings_path(&data))
+}
+
+/// 固定で期限なし (spec 01 D38)。retention.json に書けてから、固定中のタブを揃える。期限内の全部を返す
+#[tauri::command]
+fn set_pinned_no_expiry(app: tauri::AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<Vec<Note>, CommandError> {
+    let data = app.path().app_data_dir().map_err(|e| CommandError::invalid(tr(format!("設定のフォルダが引けません: {e}"), format!("couldn't find the settings folder: {e}"))))?;
+    retention::save(&retention::settings_path(&data), retention::RetentionSettings { pinned_no_expiry: enabled })?;
+    let listed = state.notes.store().set_pinned_no_expiry(system_now_ms(), enabled)?;
+    state.notes.wake.notify_one();
+    Ok(listed)
 }
 
 /// AI に読ませない印を付ける・外す (spec 03 D10)
@@ -423,6 +444,8 @@ pub fn run() {
             tray::build_tray_later(app.handle(), SHOW_WINDOW_FALLBACK);
             let dir = app.path().app_data_dir()?.join("notes");
             let (mut store, report) = NoteStore::open(dir)?;
+            // 固定で期限なし (spec 01 D38)。sweep より先に入れる (メモの no_expiry は既にファイルにあるので、ここではメモを書き換えない)
+            store.use_pinned_no_expiry(retention::load_or_default(&retention::settings_path(&app.path().app_data_dir()?)).pinned_no_expiry);
             for p in &report.broken {
                 eprintln!("pugillares: 読めないメモを脇に置きました: {}", p.display());
             }
@@ -498,6 +521,8 @@ pub fn run() {
             reorder_notes,
             set_note_pinned,
             set_note_hidden_from_ai,
+            retention_settings,
+            set_pinned_no_expiry,
             archive_note,
             list_archives,
             restore_archive,

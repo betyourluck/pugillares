@@ -44,7 +44,18 @@ const RunPane = lazy(() => import('./ui/RunPane'));
 
 /** 直前に閉じたもの (Ctrl+Shift+T で戻す)。閉じたタブか、アーカイブしたタブ (spec 02 D13) */
 /** Ctrl+Shift+T で戻すもの。まとめて閉じたら、まとめて戻す (spec 01 D26)。activeId は閉じる前に開いていたタブ */
-type Closed = { kind: 'notes'; notes: Note[]; activeId: string | null } | { kind: 'archive'; name: string; durationMs: number };
+/** 閉じたタブを開き直すための控え。閉じるときにしまったタブ (spec 01 D38) は archives — アーカイブから戻す */
+type ClosedArchive = { id: string; name: string; durationMs: number };
+type Closed =
+  | { kind: 'notes'; notes: Note[]; activeId: string | null; archives: ClosedArchive[] }
+  | { kind: 'archive'; name: string; durationMs: number };
+
+/** 閉じるときにしまえるか (spec 01 D38)。固定・AI に読ませない・空・回答待ちのフォームはふつうに閉じる (Rust の archive_note と同じ線) */
+function archivableOnClose(n: Note): boolean {
+  if (n.pinned || n.hidden_from_ai) return false;
+  if (n.form) return n.form.status !== 'pending';
+  return n.content.trim() !== '';
+}
 
 const MESSAGE_MS = 3000;
 
@@ -268,23 +279,47 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     [newNote, switchTo],
   );
 
-  /** タブを閉じる (メモを消す)。まとめて閉じても確認しない — Ctrl+Shift+T 1 回で全部戻る (spec 01 D26、棚卸し #6) */
+  /** タブを閉じる (メモを消す)。まとめて閉じても確認しない — Ctrl+Shift+T 1 回で全部戻る (spec 01 D26、棚卸し #6)。
+   *  「閉じるときにアーカイブ」がオンなら、しまえるタブはしまう (spec 01 D38)。しまえないタブはふつうに閉じ、状態欄に 1 回。
+   *  アーカイブに書けなかったタブは閉じない (本文を失わない) */
   const closeNotes = useCallback(
     async (ids: string[]) => {
       const metas = notesRef.current.filter((n) => ids.includes(n.id));
       if (metas.length === 0) return;
       const wasActive = activeRef.current;
+      const host = hostRef.current;
       // 閉じた分は、アプリを閉じるまでメモリに持つ (書きかけも含める)
-      const snap = metas.map((m) => ({ ...m, content: hostRef.current?.textOf(m.id) ?? m.content }));
-      const results = await Promise.allSettled(metas.map((m) => api.deleteNote(m.id)));
-      const closed = snap.filter((_, i) => results[i].status === 'fulfilled');
-      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-      if (closed.length > 0) {
-        setClosed({ kind: 'notes', notes: closed, activeId: wasActive });
-        removeLocal(closed.map((n) => n.id));
+      const snap = metas.map((m) => ({ ...m, content: host?.textOf(m.id) ?? m.content }));
+      const toArchive = prefsRef.current.closeArchive ? snap.filter(archivableOnClose) : [];
+      const plain = snap.filter((n) => !toArchive.includes(n));
+      const archived: ClosedArchive[] = [];
+      let archiveError: string | null = null;
+      for (const n of toArchive) {
+        try {
+          await host?.flush(n.id);
+          const r = await api.archiveNote(n.id);
+          archived.push({ id: n.id, name: r.name, durationMs: n.duration_ms });
+        } catch (e) {
+          archiveError = errorText(e);
+        }
       }
-      if (failed) fail(errorText(failed.reason));
-      else if (closed.length > 1) say(t('app.closedMany', { count: closed.length }));
+      const results = await Promise.allSettled(plain.map((m) => api.deleteNote(m.id)));
+      const closed = plain.filter((_, i) => results[i].status === 'fulfilled');
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (closed.length > 0 || archived.length > 0) {
+        setClosed({ kind: 'notes', notes: closed, activeId: wasActive, archives: archived });
+        removeLocal([...closed.map((n) => n.id), ...archived.map((a) => a.id)]);
+      }
+      if (archiveError) fail(t('app.archiveFailed', { reason: archiveError }));
+      else if (failed) fail(errorText(failed.reason));
+      else if (!prefsRef.current.closeArchive) {
+        if (closed.length > 1) say(t('app.closedMany', { count: closed.length }));
+      } else if (archived.length > 0 && closed.length > 0) {
+        say(t('app.closeArchiveMixed', { archived: archived.length, plain: closed.length }));
+      } else if (archived.length === 1) say(t('app.archived', { name: archived[0].name }));
+      else if (archived.length > 1) say(t('app.closeArchivedMany', { count: archived.length }));
+      else if (closed.length === 1) say(t('app.closePlainOne'));
+      else if (closed.length > 1) say(t('app.closePlainMany', { count: closed.length }));
     },
     [fail, removeLocal, say, setClosed],
   );
@@ -296,6 +331,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       const n = await api.restoreArchive(name, durationMs);
       const c = closedRef.current;
       if (c?.kind === 'archive' && c.name === name) setClosed(null);
+      // 閉じるときにしまった分 (spec 01 D38) を一覧から戻したら、開き直しの控えからも外す
+      if (c?.kind === 'notes' && c.archives.some((a) => a.name === name))
+        setClosed({ ...c, archives: c.archives.filter((a) => a.name !== name) });
       const list = [...notesRef.current, n];
       notesRef.current = list;
       setNotes(list);
@@ -328,14 +366,26 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         else error = errorText(e);
       }
     }
-    if (back.length > 0) {
+    // 閉じるときにしまったタブはアーカイブから戻す (spec 01 D38 — 末尾に入り、戻した時刻から数える。spec 02 D9)
+    const fromArchive: Note[] = [];
+    let activeFromArchive: Note | undefined;
+    for (const a of closed.archives) {
+      try {
+        const n = await api.restoreArchive(a.name, a.durationMs);
+        fromArchive.push(n);
+        if (a.id === closed.activeId) activeFromArchive = n;
+      } catch (e) {
+        error = t('app.restoreFailed', { reason: errorText(e) });
+      }
+    }
+    if (back.length > 0 || fromArchive.length > 0) {
       const list = notesRef.current.slice();
       for (const n of back) list.splice(Math.min(n.order, list.length), 0, n);
       // Rust と同じく、固定したタブは固定の列の中に寄せる (spec 01 D36)
-      const next = renumber(pinnedFirst(list));
+      const next = renumber(pinnedFirst([...list, ...fromArchive]));
       notesRef.current = next;
       setNotes(next);
-      switchTo(back.find((n) => n.id === closed.activeId) ?? back[0]);
+      switchTo(back.find((n) => n.id === closed.activeId) ?? activeFromArchive ?? back[0] ?? fromArchive[0]);
     }
     if (error) fail(error);
     else if (expired > 0)
@@ -432,19 +482,22 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
-  /** タブを固定する・外す (spec 01 D36)。Rust が並べ直した順を受け取る。本文は画面の持っているものを残す */
+  /** Rust が並べ直した・期限を揃えた一覧を受け取る。本文は画面の持っているものを残す */
+  const takeListed = useCallback((listed: Note[]) => {
+    const byId = new Map(listed.map((n) => [n.id, n]));
+    const next = notesRef.current
+      .map((x) => {
+        const r = byId.get(x.id);
+        return r ? { ...x, pinned: r.pinned, order: r.order, no_expiry: r.no_expiry, counted_from_ms: r.counted_from_ms } : x;
+      })
+      .sort((a, b) => a.order - b.order);
+    notesRef.current = next;
+    setNotes(next);
+  }, []);
+
   const setPinned = async (id: string, pinned: boolean) => {
     try {
-      const listed = await api.setNotePinned(id, pinned);
-      const byId = new Map(listed.map((n) => [n.id, n]));
-      const next = notesRef.current
-        .map((x) => {
-          const r = byId.get(x.id);
-          return r ? { ...x, pinned: r.pinned, order: r.order } : x;
-        })
-        .sort((a, b) => a.order - b.order);
-      notesRef.current = next;
-      setNotes(next);
+      takeListed(await api.setNotePinned(id, pinned));
     } catch (e) {
       fail(errorText(e));
     }
@@ -1018,6 +1071,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             onMcpStatus={setMcp}
             focus={settingsFocus}
             onClose={() => setShowSettings(false)}
+            onNotes={takeListed}
           />
         </Suspense>
       )}

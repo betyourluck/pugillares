@@ -28,18 +28,27 @@ export function urgencyOf(ms: number): Urgency {
   return 'normal';
 }
 
-type Timed = Pick<Note, 'id' | 'created_at_ms' | 'duration_ms'>;
+type Timed = Pick<Note, 'id' | 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms'>;
 
-/** 火のついているタブ (期限まで FIRE_MS 以内)。消すかは決めない (決めるのは Rust — spec 01 D13) */
+/** 火のついているタブ (期限まで FIRE_MS 以内)。期限なしには火がつかない (spec 01 D38)。消すかは決めない (決めるのは Rust — spec 01 D13) */
 export function burningIds(notes: readonly Timed[], now: number): Set<string> {
-  return new Set(notes.filter((n) => expiresAt(n) - now <= FIRE_MS).map((n) => n.id));
+  return new Set(
+    notes
+      .filter((n) => {
+        const at = expiresAt(n);
+        return at !== null && at - now <= FIRE_MS;
+      })
+      .map((n) => n.id),
+  );
 }
 
 /** まだ火のついていないタブのうち、いちばん早く火がつく時刻。無ければ null */
 export function nextIgnition(notes: readonly Timed[], now: number): number | null {
   let next: number | null = null;
   for (const n of notes) {
-    const at = expiresAt(n) - FIRE_MS;
+    const end = expiresAt(n);
+    if (end === null) continue;
+    const at = end - FIRE_MS;
     if (at > now && (next === null || at < next)) next = at;
   }
   return next;

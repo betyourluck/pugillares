@@ -15,7 +15,7 @@ import {
   resetPrefs,
   type Prefs,
 } from '../lib/prefs';
-import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus } from '../lib/types';
+import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus, type Note } from '../lib/types';
 import { t, type UiLanguagePref } from '../i18n';
 import McpSettings from './McpSettings';
 import RunSettings from './RunSettings';
@@ -56,12 +56,17 @@ interface Props {
   focus: { section: SettingsSection; nonce: number } | null;
   /** 右上の「戻る」。Esc と同じくエディタに戻る */
   onClose(): void;
+  /** 固定で期限なし (spec 01 D38) を変えたあと、Rust が揃えたメモの一覧 */
+  onNotes(listed: Note[]): void;
 }
 
-export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose }: Props) {
+export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose, onNotes }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [autostartError, setAutostartError] = useState<string | null>(null);
+  /** 固定で期限なし (spec 01 D38)。Rust の retention.json。読めるまで null (押せない) */
+  const [pinnedNoExpiry, setPinnedNoExpiry] = useState<boolean | null>(null);
+  const [retentionError, setRetentionError] = useState<string | null>(null);
 
   const patch = (p: Partial<Prefs>) => onPrefs((cur) => normalizePrefs({ ...cur, ...p }));
 
@@ -71,10 +76,29 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
       .autostartStatus()
       .then((on) => !cancelled && setAutostart(on))
       .catch((e) => !cancelled && setAutostartError(errorText(e)));
+    api
+      .retentionSettings()
+      .then((s) => !cancelled && setPinnedNoExpiry(s.pinned_no_expiry))
+      .catch((e) => {
+        if (cancelled) return;
+        // 読めなくても選び直せる (選ぶと書き直す)。いまの値は「オフ」として見せる — 起動でもオフとして読んでいる
+        setPinnedNoExpiry(false);
+        setRetentionError(errorText(e));
+      });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const togglePinnedNoExpiry = async (on: boolean) => {
+    setRetentionError(null);
+    try {
+      onNotes(await api.setPinnedNoExpiry(on));
+      setPinnedNoExpiry(on);
+    } catch (e) {
+      setRetentionError(errorText(e));
+    }
+  };
 
   const show = (section: SettingsSection) => {
     bodyRef.current?.querySelector(`#settings-${section}`)?.scrollIntoView?.({ block: 'start' });
@@ -137,6 +161,14 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
               <span>{t('settings.closeQuits')}</span>
             </label>
             <p className="settings-hint">{t('settings.closeHint')}</p>
+          </div>
+          <div className="settings-field">
+            {/* 閉じるときにアーカイブ (spec 01 D38)。画面の設定 */}
+            <label className="settings-choice">
+              <input type="checkbox" checked={prefs.closeArchive} onChange={(e) => patch({ closeArchive: e.target.checked })} />
+              <span>{t('settings.closeArchive')}</span>
+            </label>
+            <p className="settings-hint">{t('settings.closeArchiveHint')}</p>
           </div>
           <div className="settings-field">
             <label className="settings-choice">
@@ -232,6 +264,20 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
                 </label>
               );
             })}
+          </div>
+          <div className="settings-field">
+            {/* 固定で期限なし (spec 01 D38)。期限を決めるのは Rust なので Rust に書く */}
+            <label className="settings-choice">
+              <input
+                type="checkbox"
+                checked={pinnedNoExpiry ?? false}
+                disabled={pinnedNoExpiry === null}
+                onChange={(e) => void togglePinnedNoExpiry(e.target.checked)}
+              />
+              <span>{t('settings.pinnedNoExpiry')}</span>
+            </label>
+            <p className="settings-hint">{t('settings.pinnedNoExpiryHint')}</p>
+            {retentionError && <p className="settings-error">{retentionError}</p>}
           </div>
         </section>
 

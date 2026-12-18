@@ -241,7 +241,8 @@ struct NoteItem {
     title: String,
     language: Language,
     created_at_ms: i64,
-    expires_at_ms: i64,
+    /// 期限なし (spec 01 D38 — 利用者が固定で期限なしにした) なら null
+    expires_at_ms: Option<i64>,
     /// 利用者がタブを固定している (spec 01 D36)。AI は固定できない — 見るだけ
     pinned: bool,
     chars: usize,
@@ -275,7 +276,8 @@ struct NoteBody {
     title: String,
     language: Language,
     created_at_ms: i64,
-    expires_at_ms: i64,
+    /// 期限なしなら null (spec 01 D38)
+    expires_at_ms: Option<i64>,
     content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     form: Option<FormState>,
@@ -285,7 +287,8 @@ struct NoteBody {
 struct Created {
     id: String,
     title: String,
-    expires_at_ms: i64,
+    /// 作ったばかりのメモは固定していないので、いつも期限がある
+    expires_at_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -335,8 +338,8 @@ impl PugiTools {
 impl PugiTools {
     #[tool(
         description = "List the notes (tabs) that haven't expired, in tab order. Returns id, title, language, created_at_ms, \
-                       expires_at_ms (both UNIX ms), pinned (the user pinned the tab; pinned tabs come first and still \
-                       expire) and chars. Read the content with read_note.",
+                       expires_at_ms (both UNIX ms; expires_at_ms is null when the user keeps a pinned tab with no expiry), \
+                       pinned (the user pinned the tab; pinned tabs come first) and chars. Read the content with read_note.",
         annotations(read_only_hint = true)
     )]
     async fn list_notes(&self) -> Result<CallToolResult, ErrorData> {

@@ -31,6 +31,8 @@ export interface Prefs {
   /** 新しいメモの言語。languages のうちの 1 つ */
   defaultLanguage: Language;
   closeAction: CloseAction;
+  /** タブを閉じるときにアーカイブにしまうか (spec 01 D38)。しまえないタブはふつうに閉じる */
+  closeArchive: boolean;
   /** プレビューの文字の大きさ (%)。100% は fontBase の px。50〜200 の 10 刻み (spec 01 D29) */
   previewZoom: number;
   /** AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか (spec 03 D7) */
@@ -74,6 +76,7 @@ const KEYS = {
   languagesKnown: 'pugi.languages_known',
   defaultLanguage: 'pugi.default_language',
   closeAction: 'pugi.close_action',
+  closeArchive: 'pugi.close_archive',
   previewZoom: 'pugi.preview_zoom',
   aiSwitchTab: 'pugi.ai_switch_tab',
   aiRaiseWindow: 'pugi.ai_raise_window',
@@ -94,6 +97,7 @@ export const DEFAULT_PREFS: Prefs = {
   languages: LANGUAGES.map((l) => l.value),
   defaultLanguage: 'markdown',
   closeAction: 'tray',
+  closeArchive: false,
   previewZoom: 100,
   aiSwitchTab: true,
   aiRaiseWindow: false,
@@ -208,7 +212,7 @@ export function normalizePrefs(p: Prefs): Prefs {
   };
 }
 
-/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・行番号・空白の印 (D38)・プレビュー・仕切り・表示の言語は残す (spec 01 D25・spec 06)。
+/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・行番号・空白の印・閉じたらしまう (D38)・プレビュー・仕切り・表示の言語は残す (spec 01 D25・spec 06)。
  *  AI のタブの切り替えも残す (MCP の設定と同じく別に決めるもの — spec 03 D7) */
 export function resetPrefs(p: Prefs): Prefs {
   return {
@@ -217,6 +221,8 @@ export function resetPrefs(p: Prefs): Prefs {
     ruler: p.ruler,
     lineNumbers: p.lineNumbers,
     whitespace: p.whitespace,
+    // 閉じたらしまう (D38) も残す — 既定 (消す) に戻ると、閉じたタブが知らずに消える
+    closeArchive: p.closeArchive,
     preview: p.preview,
     splitRatio: p.splitRatio,
     aiSwitchTab: p.aiSwitchTab,
@@ -260,6 +266,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
     languages,
     defaultLanguage: (storage.getItem(KEYS.defaultLanguage) as Language | null) ?? DEFAULT_PREFS.defaultLanguage,
     closeAction: close === 'quit' ? 'quit' : 'tray',
+    closeArchive: storage.getItem(KEYS.closeArchive) === 'true',
     previewZoom: zoom === null ? DEFAULT_PREFS.previewZoom : clampPreviewZoom(Number.parseInt(zoom, 10)),
     aiSwitchTab: storage.getItem(KEYS.aiSwitchTab) !== 'false',
     aiRaiseWindow: storage.getItem(KEYS.aiRaiseWindow) === 'true',
@@ -284,6 +291,7 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.languagesKnown, DEFAULT_PREFS.languages.join(','));
   storage.setItem(KEYS.defaultLanguage, p.defaultLanguage);
   storage.setItem(KEYS.closeAction, p.closeAction);
+  storage.setItem(KEYS.closeArchive, p.closeArchive ? 'true' : 'false');
   storage.setItem(KEYS.previewZoom, String(p.previewZoom));
   storage.setItem(KEYS.aiSwitchTab, p.aiSwitchTab ? 'true' : 'false');
   storage.setItem(KEYS.aiRaiseWindow, p.aiRaiseWindow ? 'true' : 'false');

@@ -26,8 +26,12 @@ export interface Note {
   created_at_ms: number;
   duration_ms: number;
   order: number;
-  /** タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。保持期間には関わらない */
+  /** タブを固定している (spec 01 D36)。固定したタブは order の頭にまとまる。保持期間に関わるのは「固定で期限なし」がオンのときだけ (no_expiry) */
   pinned: boolean;
+  /** 期限が無い (spec 01 D38)。固定したタブで「固定で期限なし」がオンのときだけ。決めるのは Rust */
+  no_expiry?: boolean;
+  /** 保持期間を数え直した起点 (期限なしを外した時刻)。無ければ作成時刻から */
+  counted_from_ms?: number | null;
   /** AI に読ませない (spec 03 D10)。MCP の道具から見えない・アーカイブにしまえない。保持期間には関わらない */
   hidden_from_ai: boolean;
   /** フォームのタブのときだけ (spec 04 D4)。エディタ側は読むだけ、右がフォームになる */
@@ -95,8 +99,15 @@ export const DURATIONS: readonly { ms: number; readonly label: string }[] = [
 
 export const DEFAULT_DURATION_MS = 86_400_000;
 
-export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms'>): number {
-  return n.created_at_ms + n.duration_ms;
+/** 期限 (data_contract Note.expires_at_ms)。期限なしなら null。消すかは決めない (決めるのは Rust — spec 01 D13) */
+export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms'>): number | null {
+  if (n.no_expiry) return null;
+  return (n.counted_from_ms ?? n.created_at_ms) + n.duration_ms;
+}
+
+/** data_contract RetentionSettings (spec 01 D38) */
+export interface RetentionSettings {
+  pinned_no_expiry: boolean;
 }
 
 /** MCP の待ち受けの状態 (data_contract McpStatus — spec 03 D4) */

@@ -43,6 +43,8 @@ const { api } = vi.hoisted(() => ({
     reorderNotes: vi.fn(),
     setNotePinned: vi.fn(),
     setNoteHiddenFromAi: vi.fn(),
+    retentionSettings: vi.fn(async () => ({ pinned_no_expiry: false })),
+    setPinnedNoExpiry: vi.fn(),
     archiveNote: vi.fn(),
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
@@ -1519,6 +1521,109 @@ describe('App', () => {
       expect(item('アーカイブにしまう').disabled).toBe(false);
       fireEvent.click(item('アーカイブにしまう'));
       await waitFor(() => expect(calls).toContain(`archive:${note.id}`));
+    });
+
+    it('固定で期限なしのタブは火がつかず、残り時間は「期限なし」(spec 01 D38)', async () => {
+      const forever: Note = { ...note, pinned: true, no_expiry: true, created_at_ms: Date.now() - 2 * 3_600_000, order: 0 };
+      api.listNotes.mockResolvedValue([forever, { ...other, order: 1 }]);
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      await waitFor(() => expect(container.querySelector('.countdown')?.textContent).toBe('期限なし'));
+      expect(tabNamed('見出し').classList.contains('burning')).toBe(false);
+      expect(screen.queryByText('期限切れ')).toBeNull();
+    });
+
+    it('設定画面の「保持期間」で固定したタブを期限なしにでき、Rust の返したタブに揃う (spec 01 D38)', async () => {
+      api.listNotes.mockResolvedValue([{ ...note, pinned: true, order: 0 }, { ...other, order: 1 }]);
+      api.setPinnedNoExpiry.mockResolvedValueOnce([{ ...note, pinned: true, no_expiry: true, order: 0 }, { ...other, order: 1 }]);
+      const { container } = start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      fireEvent.click(screen.getByRole('button', { name: '設定' }));
+      const page = await screen.findByRole('region', { name: '設定' });
+      const box = within(page).getByRole('checkbox', { name: '固定したタブは期限なしにする' }) as HTMLInputElement;
+      await waitFor(() => expect(box.disabled).toBe(false));
+      expect(box.checked).toBe(false);
+      fireEvent.click(box);
+      await waitFor(() => expect(api.setPinnedNoExpiry).toHaveBeenCalledWith(true));
+      await waitFor(() => expect(box.checked).toBe(true));
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(container.querySelector('.countdown')?.textContent).toBe('期限なし'));
+    });
+
+    describe('閉じるときにアーカイブ (spec 01 D38)', () => {
+      beforeEach(() => {
+        api.restoreArchive.mockImplementation(async (name: string, ms: number) => {
+          calls.push(`restoreArchive:${name}`);
+          return restored(name, ms);
+        });
+      });
+
+      it('設定画面の「一般」で選べて覚える。既定はオフ (閉じると消す)', async () => {
+        start();
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+        await waitFor(() => expect(calls).toContain(`delete:${note.id}`));
+        expect(api.archiveNote).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: '設定' }));
+        const page = await screen.findByRole('region', { name: '設定' });
+        const box = within(page).getByRole('checkbox', { name: 'タブを閉じるときにアーカイブにしまう' }) as HTMLInputElement;
+        expect(box.checked).toBe(false);
+        fireEvent.click(box);
+        expect(localStorage.getItem('pugi.close_archive')).toBe('true');
+      });
+
+      it('オンなら Ctrl+W はしまってタブを外し、Ctrl+Shift+T でアーカイブから戻す', async () => {
+        start({ closeArchive: true });
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+        await waitFor(() => expect(calls).toContain(`archive:${note.id}`));
+        await waitFor(() => expect(tabNames()).toEqual(['別のメモ', '三つ目']));
+        expect(api.deleteNote).not.toHaveBeenCalled();
+        expect(screen.getByText(`アーカイブしました: ${ARCHIVE_NAME}（Ctrl+Shift+T で戻す）`)).toBeTruthy();
+
+        fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
+        await waitFor(() => expect(calls).toContain(`restoreArchive:${ARCHIVE_NAME}`));
+        expect(api.restoreArchive).toHaveBeenCalledWith(ARCHIVE_NAME, note.duration_ms);
+      });
+
+      it('まとめて閉じると、しまえるものはしまい、しまえないもの (空・AI に読ませない) はふつうに閉じて 1 回言う。Ctrl+Shift+T で両方戻る', async () => {
+        const empty: Note = { ...other, content: '  \n', title: '無題のメモ' };
+        const hidden: Note = { ...third, hidden_from_ai: true };
+        api.listNotes.mockResolvedValue([note, empty, hidden]);
+        start({ closeArchive: true });
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.contextMenu(tabNamed('見出し'));
+        fireEvent.click(item('すべて閉じる'));
+        await waitFor(() => expect(tabNames()).toEqual(['無題のメモ']));
+        expect(calls.filter((c) => c.startsWith('archive:'))).toEqual([`archive:${note.id}`]);
+        expect(calls.filter((c) => c.startsWith('delete:')).sort()).toEqual([`delete:${empty.id}`, `delete:${hidden.id}`].sort());
+        expect(screen.getByText('1 枚をアーカイブにしまい、しまえない 2 枚はふつうに閉じました（Ctrl+Shift+T で戻す）')).toBeTruthy();
+
+        fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
+        await waitFor(() => expect(calls).toContain(`restoreArchive:${ARCHIVE_NAME}`));
+        expect(calls.filter((c) => c.startsWith('restoreNote:'))).toEqual([`restoreNote:${empty.id}`, `restoreNote:${hidden.id}`]);
+      });
+
+      it('固定したタブを Ctrl+W で閉じると、しまわずに閉じてそう言う', async () => {
+        api.listNotes.mockResolvedValue([{ ...third, pinned: true, order: 0 }, { ...note, order: 1 }]);
+        start({ closeArchive: true });
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+        await waitFor(() => expect(calls).toContain(`delete:${third.id}`));
+        expect(api.archiveNote).not.toHaveBeenCalled();
+        expect(screen.getByText('しまえないタブなので、ふつうに閉じました（Ctrl+Shift+T で戻す）')).toBeTruthy();
+      });
+
+      it('アーカイブに書けなかったタブは閉じない (本文を失わない)', async () => {
+        api.archiveNote.mockRejectedValueOnce({ code: 'io', message: 'ディスクがいっぱい' });
+        start({ closeArchive: true });
+        await screen.findByRole('tab', { name: /三つ目/ });
+        fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
+        await waitFor(() => expect(screen.getByText('アーカイブできません: ディスクがいっぱい')).toBeTruthy());
+        expect(tabNames()).toEqual(['見出し', '別のメモ', '三つ目']);
+        expect(api.deleteNote).not.toHaveBeenCalled();
+      });
     });
 
     it('ドラッグは同じ列の中だけ。ふつうのタブを固定の列に落とすと列の端に止まる (spec 01 D36)', async () => {

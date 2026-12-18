@@ -14,7 +14,7 @@ The name comes from the wax tablets of ancient Rome (pugillares — a notebook y
 
 - **Vanishing tabs** — one tab is one note. A note disappears once its keep time (1 hour, 6 hours, 12 hours, 24 hours, 3 days or 7 days) has passed since it was created.
   It is saved 0.3 seconds after you stop typing and comes back on the next start if the app crashes. Closed tabs can be reopened with Ctrl+Shift+T.
-  Pin a tab you want to keep at hand for a while: it shrinks and moves to the left end (pinned tabs still expire).
+  Pin a tab you want to keep at hand for a while: it shrinks and moves to the left end (pinned tabs still expire, unless you turn on "Pinned tabs don't expire" in Settings — then the keep time starts again when you unpin).
   15 minutes before a tab disappears it catches fire, and the status bar tells you (choosing a longer keep time puts the fire out).
 - **Archive** — save a tab you want to keep to a file with Ctrl+S (`Documents\pugillares\{created}_{title}.{extension}`).
   Restore it from the list with Ctrl+O and it becomes an expiring tab again.
@@ -63,7 +63,7 @@ To build from source, see "Development".
 
 On macOS use ⌘ instead of Ctrl. Right-clicking (or long-pressing) a tab opens a menu with Pin, Hide from AI, the close-many commands, Archive and more (pinned tabs stay when you close many at once, and a pinned tab can't be archived until you unpin it).
 Right-clicking the editor gives Cut, Copy, Paste and Select all, plus "Format SQL" in SQL tabs.
-Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙). Under Editor in Settings you can hide line numbers and show marks for whitespace and line breaks (dotted boxes for spaces, boxes for full-width spaces, `→` for tabs, `↵` for line breaks).
+Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙). Under Editor in Settings you can hide line numbers and show marks for whitespace and line breaks (dotted boxes for spaces, boxes for full-width spaces, `→` for tabs, `↵` for line breaks). Under General you can have closing a tab archive it instead (pinned, hidden-from-AI, empty and unanswered form tabs are just closed; Ctrl+Shift+T brings it back from the archive).
 
 ### Running code
 

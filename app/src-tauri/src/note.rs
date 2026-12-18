@@ -69,6 +69,13 @@ pub struct Note {
     /// AI に読ませない (spec 03 D10)。MCP の道具から見えない・アーカイブにしまえない。無いファイル (v33 より前) は false として読む
     #[serde(default)]
     pub hidden_from_ai: bool,
+    /// 期限が無い (spec 01 D38 の 2 回目)。固定したタブで RetentionSettings.pinned_no_expiry がオンのときだけ true (NoteStore が保つ)。
+    /// 無いファイル (v36 より前) は false として読む
+    #[serde(default)]
+    pub no_expiry: bool,
+    /// 保持期間を数え直した起点 (期限なしを外した時刻)。無ければ作成時刻から数える (spec 01 D2)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_from_ms: Option<i64>,
     /// フォームのタブのときだけ (spec 04 D4)。無いファイル (spec 04 より前) は None として読む
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<FormState>,
@@ -95,12 +102,16 @@ pub enum FormStatus {
 }
 
 impl Note {
-    pub fn expires_at_ms(&self) -> i64 {
-        self.created_at_ms.saturating_add(self.duration_ms)
+    /// 期限。期限なし (no_expiry) なら None。起点は数え直した時刻があればそれ、無ければ作成時刻
+    pub fn expires_at_ms(&self) -> Option<i64> {
+        if self.no_expiry {
+            return None;
+        }
+        Some(self.counted_from_ms.unwrap_or(self.created_at_ms).saturating_add(self.duration_ms))
     }
 
     pub fn is_expired(&self, now_ms: i64) -> bool {
-        self.expires_at_ms() <= now_ms
+        self.expires_at_ms().is_some_and(|t| t <= now_ms)
     }
 }
 
@@ -193,9 +204,11 @@ mod tests {
             order: 0,
             pinned: false,
             hidden_from_ai: false,
+            no_expiry: false,
+            counted_from_ms: None,
             form: None,
         };
-        assert_eq!(n.expires_at_ms(), 3_601_000);
+        assert_eq!(n.expires_at_ms(), Some(3_601_000));
         assert!(!n.is_expired(3_600_999));
         assert!(n.is_expired(3_601_000));
     }
