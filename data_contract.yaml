@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 37
+  version: 38
   updated: 2026-12-19
   changes:
+    - "v38 (2026-12-19, spec 07 D4〜D7): 宛先付きタブ。Note.addressed (Addressed) と DeliveryState、AgentId (ID ごとの鍵 — mcp_agents.json・mcp_agent_tokens/)、McpServer.caller (利用者の鍵か ID の鍵か)、McpTools.scope (ID の鍵で使える道具 — spec 07 D6)、create_note の to。コマンド approve_addressed_note・reject_addressed_note・list_agents・create_agent・retire_agent・agent_connect_line、イベント addressed_approval_requested。通知の口 McpEvents と期限・設定は draft (spec 07 U5〜U14 待ち)"
     - "v37 (2026-12-19, spec 01 D38 の 3 回目): Export (書き出し — 写しをファイルに書く。タブも期限もそのまま) とコマンド export_note・open_dropped_file (ドロップしたファイルの写しを新しいタブに) を足した。UiPrefs に pugi.ctrl_s"
     - "v36 (2026-12-19, spec 01 D38 の 2 回目): Note に no_expiry・counted_from_ms を足し、expires_at_ms は no_expiry なら null。RetentionSettings (retention.json の pinned_no_expiry) とコマンド retention_settings・set_pinned_no_expiry を足した。set_note_pinned・restore_note は no_expiry を設定に合わせる。McpTools の expires_at_ms は null になりうる。UiPrefs に pugi.close_archive"
     - "v35 (2026-12-18, spec 01 D38 の 1 回目): UiPrefs に pugi.line_numbers・pugi.whitespace を足した。archive_note は固定したメモ (pinned) を断る"
@@ -100,6 +101,7 @@ Note:
     counted_from_ms: "integer? — 保持期間を数え直した起点 (v36)。no_expiry を外した時刻 (固定を外した・設定をオフにした)。無ければ created_at_ms から数える。古い版のファイルには無い"
     hidden_from_ai: "boolean — AI に読ませない (spec 03 D10、v33)。MCP の道具から見えない・アーカイブにしまえない。保持期間には関わらない。フォームのタブには付けない。古い版のファイルには無い (無ければ false として読む)"
     form: "FormState? — フォームのタブ (spec 04 D4) のときだけ。無ければふつうのメモ。古い版のファイルには無い (無ければ null として読む)"
+    addressed: "Addressed? — 宛先付きタブ (spec 07、v38) のときだけ。無ければふつうのメモ。古い版のファイルには無い (無ければ null として読む)。form とは並ばない"
   derived:
     expires_at_ms: "no_expiry なら null。ほかは (counted_from_ms か created_at_ms) + duration_ms。保存しない"
 
@@ -117,6 +119,37 @@ FormState:
     - "完了・やめるは pending のときだけ。送ったら変えられない"
     - "フォームのタブの本文・言語は変えられない (update_note_content・set_note_language は invalid_argument)"
     - "restore_note (Ctrl+Shift+T) で戻すと、form はそのまま戻る (title は form.title から作る)"
+
+Addressed:
+  status: accepted   # spec 07 D1・D4・D5・D7 (期限は U5、連なりは U8 — draft)
+  doc: "宛先付きタブ (spec 07)。AI どうしの指令と結果。利用者のタブ列に宛先の札を付けて出す。切り替えない・窓を前に出さない (D1 — 確認の窓だけは例外、D3)"
+  fields:
+    to: "string — 宛先の AgentId.id (spec 07 D7)。作った時に実在を確かめる"
+    from: "string? — 作った AgentId.id。鍵から決める (引数で名乗らせない — D7)。利用者の鍵で作ったタブには無い"
+    state: "DeliveryState"
+    state_changed_at_ms: "integer — state が変わった時刻"
+    read_at_ms: "integer? — 宛先の ID が初めて read_note した時刻 (D5)。送り手・利用者・他の ID の読みでは付かない"
+    chain_id: "string? — 返信の連なり (spec 07 U8 — draft)"
+  rules:
+    - "作った時から本文・言語を変えない (spec 07 D4): update_note_content・set_note_language・replace_in_note (利用者の鍵でも) は invalid_argument"
+    - "宛先の ID から見えるのは state が deliverable・read・replied のときだけ。pending_approval・rejected は宛先からは無い id と同じ (spec 07 D3・D5)"
+    - "期限の数え方は spec 07 U5 (draft)。決まるまでは今のメモと同じ (created_at_ms から duration_ms)"
+    - "hidden_from_ai の付いた宛先付きタブは、どの鍵からも無いのと同じ (spec 03 D10)。通知もしない (spec 07 U10 — draft)"
+
+DeliveryState:
+  status: accepted   # spec 07 D5
+  values: [pending_approval, deliverable, rejected, read, replied]
+  doc: "宛先付きタブの配送の状態。1 本の遷移: 作る → pending_approval (D3 の確認がオン) か deliverable (オフ)。pending_approval → deliverable (利用者が送る) か rejected (断る)。deliverable → read (宛先の ID が初めて read_note)。read → replied (宛先がその from 宛てに返信のタブを作る)。どの状態からも期限で消える (消えたメモは not_found / expired — 期限切れという値は持たない)。送り手は自分のタブの state を list_notes・read_note で読める"
+
+AgentId:
+  status: accepted   # spec 07 D7 (鍵の置き方は P1 で確かめる)
+  doc: "宛先付きタブの送り手・受け手の識別 ID と、その ID の鍵。利用者が設定画面の MCP の所で作る。AI が自分で申請する口は無い"
+  file: "{app_data_dir}/mcp_agents.json — { agents: [{ id, description, created_at_ms }], retired: [id] }。読めない・形が違うときは ID の鍵を全部断り (利用者の鍵は通す)、上書きしない (McpSettings.broken と同じ)"
+  id: "[a-z][a-z0-9-]{0,31} — 小文字の英数字とハイフン、頭は英字。正規化しない (形が違えば invalid_argument)。予約: user (spec 07 U11)"
+  description: "string — 利用者が書く (1〜200 字)。自己申告で、確かめない"
+  token: "{app_data_dir}/mcp_agent_tokens/<id> — McpServer.token と同じ形 (32 バイトの乱数を base64url)。McpServer.token.never と同じく、ログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)"
+  retire: "消すと鍵のファイルを消し、id を retired に足す (墓標)。retired の id は再び作れない。その id 宛てで未読のタブは期限で消える。その id が作ったタブの from は残る"
+  subscription: "同じ id の購読 (McpEvents) は 1 本だけ。新しくつないだら古い接続を切る"
 
 Archive:
   status: accepted   # spec 02 D1・D4・D5・D8〜D13
@@ -234,6 +267,12 @@ commands:
   set_mcp_port: { args: { port: integer }, returns: McpStatus, doc: "1024〜65535。書いてから待ち受け直す (前の待ち受けが閉じるのを待つ)" }
   regenerate_mcp_token: { args: {}, returns: McpStatus, doc: "鍵を作り直して待ち受け直す。前の鍵の要求は次から 401" }
   mcp_connect_line: { args: {}, returns: "string — McpServer.connect_line (鍵が入る)", doc: "画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
+  list_agents: { args: {}, returns: "{ agents: [{ id, description, created_at_ms }], retired: [string] }", doc: "spec 07 D7 (v38)。設定画面の MCP の所が読む。鍵は返さない" }
+  create_agent: { args: { id: string, description: string }, returns: "{ id, description, created_at_ms }", doc: "spec 07 D7。AgentId.id の形・予約・retired・既にある id は invalid_argument。鍵を作ってから mcp_agents.json に書く" }
+  retire_agent: { args: { id: string }, returns: null, doc: "spec 07 D7。AgentId.retire。つないでいる購読は切る" }
+  agent_connect_line: { args: { id: string }, returns: "string — McpServer.connect_line と同じ形で、その id の鍵が入る", doc: "spec 07 D7。画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
+  approve_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5 (v38)。確認の窓の「送る」。state が pending_approval のときだけ deliverable に (ほかは invalid_argument)" }
+  reject_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5。確認の窓の「断る」。pending_approval のときだけ rejected に。タブは残る (spec 07 U13 — 推奨)" }
   open_archive_folder: { args: {}, returns: "string — フォルダの絶対パス", doc: "Archive.dir を作ってから OS のファイルマネージャで開く (Windows は explorer、Mac は open)。入口は一覧の窓の「フォルダ」(spec 02 D12)" }
   window_ready: { args: {}, returns: null, doc: "spec 01 D25。画面ができたら 1 回呼ぶ。窓を出す (サインインで起動したときは出さない) ・トレイの絵を 500 ms 後に作る。主窓は tauri.conf.json で create: false、Rust が起動時に作る" }
   autostart_status: { args: {}, returns: boolean, doc: "spec 01 D25。サインインで起動するよう OS に登録されているか (Windows はログオン時の起動、Mac は LaunchAgent)" }
@@ -258,6 +297,7 @@ events:
   run_output: { payload: "{ run_id: string, stream: 'stdout' | 'stderr' | 'warning', text: string }", doc: "spec 05 D3・D9。届いた順に、行ごとに出す (長い行は 4 KB ずつ)。1 MB を超えた分は出さない。Lean の誤りは stderr (赤)・警告は warning、位置は '行:桁: error: …'。一時ファイルの道は「このタブ」(English では「this tab」— spec 06 D4) に置き換える" }
   run_finished: { payload: RunResult, doc: "spec 05 D3。止めた・起こせなかったときも出す" }
   run_requested: { payload: "{ request_id: string, id: string }", doc: "spec 05 D7・D10。MCP の run_note。画面は確認の窓を列に足し、窓を前に出す (タブは切り替えない)" }
+  addressed_approval_requested: { payload: "{ id: string }", doc: "spec 07 D3 (v38)。確認がオンで宛先付きタブが pending_approval で作られたとき。画面は確認の窓 (本文の全部・from・to) を列に足し、窓を前に出す (タブは切り替えない — spec 07 D1 の例外)。確認の設定の置き場所と既定は spec 07 U13 (draft)" }
   replace_requested: { payload: "{ request_id: string, id: string, pattern: string, replacement: string, flags: string }", doc: "spec 03 D9。MCP の replace_in_note。画面はメモの今の本文 (開いていなければ取っておいた状態か Note.content) に当て、1 つの取り消しのまとまりにして保存の道に載せ、answer_replace で答える。タブは切り替えない。開いていないタブなら印を付ける" }
   tray_new_note: { payload: null, doc: "spec 01 D25。トレイのメニューの「新しいメモ」。Rust は窓を出してから送り、画面は新しいメモを作って開く" }
   quit_requested: { payload: null, doc: "spec 01 D25。トレイのメニューの「終了」。画面は書きかけを保存して quit_app を呼ぶ。画面が 3 秒で呼ばなければ Rust が終える" }
@@ -271,11 +311,22 @@ McpServer:
   start: "setup で非同期に開く (窓を出す道筋を待たせない — spec 03 D5)"
   stack: "rmcp 3.6 (server・macros・transport-streamable-http-server) を hyper 1 の http1 に載せる。axum は足さない"
   guard: "パス 404 → 鍵 401 → Host 403 (rmcp の既定の loopback 3 つ + McpSettings.allowedHosts — spec 03 D6) → Origin 403 (付いていれば断る — CLI のクライアントは付けない) → 本文の大きさ 413 (4 MiB)"
+  caller: "spec 07 D7 (v38)。鍵で呼び手を決める: McpServer.token なら User、AgentId.token のどれかなら Agent(id)。比べるのは定数時間。どれでもなければ 401。道具の範囲は McpTools.scope"
   token:
     file: "{app_data_dir}/mcp_token — 32 バイトの乱数を base64url (43 字)。無い・形が違えば作り直す (前の鍵は効かなくなる)"
     never: "ログ・エラーの文・イベント・McpStatus に載せない。画面にも出さない (mcp_connect_line でコピーするだけ)"
   connect_line: 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:{port}/mcp --header "Authorization: Bearer {token}"'
   stop: "待ち受けを止めるときは合図を出し、受付のタスクが終わる (ポートが空く) のを待つ。開いたままの接続は合図で切る"
+
+McpEvents:
+  status: draft   # spec 07 D2・D5 (accepted)、U6・U7・U10 (未決)
+  doc: "宛先付きタブの通知の口 (spec 07)。受け手のプログラムが外向きに長くつなぐ SSE。pugillares から受け手へは呼ばない"
+  endpoint: "/events (spec 07 U7 — draft。McpServer と同じポート・同じ guard)"
+  caller: "Agent(id) だけ (User の鍵の購読は spec 07 U11 — draft)。同じ id は 1 本 (AgentId.subscription)"
+  routing: "宛先の id の接続にだけ流す (spec 07 D2)。全部の購読者に流さない"
+  sync: "つないだらまず、その id 宛てで state が deliverable・read のタブを全部送り、その後は state が変わるたびに送る (spec 07 D5)。連番もイベントの記録も持たない"
+  payload: "{ tab_id, to, from, state } (spec 07 U6 — draft。title は入れない案が推奨)。本文は入れない"
+  heartbeat: "spec 07 U7 — draft (案 15 秒ごとのコメント行)"
 
 McpSettings:
   status: accepted   # spec 03 D3
@@ -294,9 +345,10 @@ McpTools:
   hidden_from_ai: "spec 03 D10。Note.hidden_from_ai のメモは、どの道具からも無いのと同じに見せる: list_notes・grep_notes (ids に入れても) は除き、read_note・replace_in_note・run_note は無い id と同じ not_found (文も同じ)。判定は Rust (replace_in_note は画面に頼む前に断る)。道具の説明とサーバの案内には書かない"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code、message は英語 — spec 06 D5)"
   language: "サーバの案内・道具の説明・引数の説明・エラー文は英語 (spec 06 D5。表示の言語に関係しない)"
+  scope: "spec 07 D6 (v38)。McpServer.caller が Agent(id) のとき: list_notes・read_note・grep_notes (メモ) は Addressed.to が id で state が deliverable・read・replied のタブと、Addressed.from が id のタブだけ (ほかは一覧に出さず、id を指せば not_found)。grep_notes の archives・list_archives・read_archive・replace_in_note・ask_form・get_form_result・run_note・get_run_result は呼べない (permission_denied)。create_note は to が要る (無ければ invalid_argument)。User のときは今までどおり全部 (宛先付きタブの replace_in_note は Addressed.rules で断る)。hidden_from_ai はどの呼び手からも今までどおり"
   list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
   read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
-  create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)" }, returns: "{ id, title, expires_at_ms }", doc: "末尾にメモを足し note_added を出す。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
+  create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)", to: "string? — 宛先の AgentId.id (spec 07 D7、v38)。Agent の鍵では要る。User の鍵で付けられるかは spec 07 U11 (draft)" }, returns: "{ id, title, expires_at_ms, state? (DeliveryState — to を付けたとき) }", doc: "末尾にメモを足し note_added を出す。to が無い・retired の id なら not_found。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }
   read_archive: { args: { name: string }, returns: "{ name, title, language, content }", annotations: read_only, doc: "Archive.restore と同じ検査 (フォルダの直下・知らない拡張子・UTF-8・5 MB)。ファイルは消さない" }
   ask_form: { args: { title: string, schema: object, duration: "'1h' | … | '7d' (既定 24h)" }, returns: "{ form_id, expires_at_ms }", doc: "spec 04 D1・D5。末尾にフォームのタブを足し note_added を出す (切り替えない)。schema がオブジェクトでない・一番上が type: object でない・256 KB 超、title が空・100 字超は invalid_argument。form_id はメモの id" }
