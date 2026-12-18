@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 38
+  version: 39
   updated: 2026-12-19
   changes:
+    - "v39 (2026-12-19, spec 07 rev4 — ミュゼの差分案から): McpEvents.sync は deliverable だけを送り、read 以降はつなぎ直しても送らない (届くのは最大 1 回)。AgentId.retire はその id 宛ての pending_approval・deliverable のタブをその場で消す。retire_agent は Note[] を返す"
     - "v38 (2026-12-19, spec 07 D4〜D7): 宛先付きタブ。Note.addressed (Addressed) と DeliveryState、AgentId (ID ごとの鍵 — mcp_agents.json・mcp_agent_tokens/)、McpServer.caller (利用者の鍵か ID の鍵か)、McpTools.scope (ID の鍵で使える道具 — spec 07 D6)、create_note の to。コマンド approve_addressed_note・reject_addressed_note・list_agents・create_agent・retire_agent・agent_connect_line、イベント addressed_approval_requested。通知の口 McpEvents と期限・設定は draft (spec 07 U5〜U14 待ち)"
     - "v37 (2026-12-19, spec 01 D38 の 3 回目): Export (書き出し — 写しをファイルに書く。タブも期限もそのまま) とコマンド export_note・open_dropped_file (ドロップしたファイルの写しを新しいタブに) を足した。UiPrefs に pugi.ctrl_s"
     - "v36 (2026-12-19, spec 01 D38 の 2 回目): Note に no_expiry・counted_from_ms を足し、expires_at_ms は no_expiry なら null。RetentionSettings (retention.json の pinned_no_expiry) とコマンド retention_settings・set_pinned_no_expiry を足した。set_note_pinned・restore_note は no_expiry を設定に合わせる。McpTools の expires_at_ms は null になりうる。UiPrefs に pugi.close_archive"
@@ -148,7 +149,7 @@ AgentId:
   id: "[a-z][a-z0-9-]{0,31} — 小文字の英数字とハイフン、頭は英字。正規化しない (形が違えば invalid_argument)。予約: user (spec 07 U11)"
   description: "string — 利用者が書く (1〜200 字)。自己申告で、確かめない"
   token: "{app_data_dir}/mcp_agent_tokens/<id> — McpServer.token と同じ形 (32 バイトの乱数を base64url)。McpServer.token.never と同じく、ログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)"
-  retire: "消すと鍵のファイルを消し、id を retired に足す (墓標)。retired の id は再び作れない。その id 宛てで未読のタブは期限で消える。その id が作ったタブの from は残る"
+  retire: "消すと鍵のファイルを消し、id を retired に足す (墓標)。retired の id は再び作れない。その id 宛てで state が pending_approval・deliverable のタブはその場で消す (期限切れと同じ — v39)。read 以降のタブと、その id が作ったタブ (from は残る) はふつうの期限で消える"
   subscription: "同じ id の購読 (McpEvents) は 1 本だけ。新しくつないだら古い接続を切る"
 
 Archive:
@@ -269,7 +270,7 @@ commands:
   mcp_connect_line: { args: {}, returns: "string — McpServer.connect_line (鍵が入る)", doc: "画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   list_agents: { args: {}, returns: "{ agents: [{ id, description, created_at_ms }], retired: [string] }", doc: "spec 07 D7 (v38)。設定画面の MCP の所が読む。鍵は返さない" }
   create_agent: { args: { id: string, description: string }, returns: "{ id, description, created_at_ms }", doc: "spec 07 D7。AgentId.id の形・予約・retired・既にある id は invalid_argument。鍵を作ってから mcp_agents.json に書く" }
-  retire_agent: { args: { id: string }, returns: null, doc: "spec 07 D7。AgentId.retire。つないでいる購読は切る" }
+  retire_agent: { args: { id: string }, returns: "Note[] — 期限内の全部 (list_notes と同じ。消したタブが減っている — v39)", doc: "spec 07 D7。AgentId.retire。つないでいる購読は切る" }
   agent_connect_line: { args: { id: string }, returns: "string — McpServer.connect_line と同じ形で、その id の鍵が入る", doc: "spec 07 D7。画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   approve_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5 (v38)。確認の窓の「送る」。state が pending_approval のときだけ deliverable に (ほかは invalid_argument)" }
   reject_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5。確認の窓の「断る」。pending_approval のときだけ rejected に。タブは残る (spec 07 U13 — 推奨)" }
@@ -324,7 +325,7 @@ McpEvents:
   endpoint: "/events (spec 07 U7 — draft。McpServer と同じポート・同じ guard)"
   caller: "Agent(id) だけ (User の鍵の購読は spec 07 U11 — draft)。同じ id は 1 本 (AgentId.subscription)"
   routing: "宛先の id の接続にだけ流す (spec 07 D2)。全部の購読者に流さない"
-  sync: "つないだらまず、その id 宛てで state が deliverable・read のタブを全部送り、その後は state が変わるたびに送る (spec 07 D5)。連番もイベントの記録も持たない"
+  sync: "つないだらまず、その id 宛てで state が deliverable のタブ (未読) を全部送り、その後は state が変わるたびに送る (spec 07 D5)。連番もイベントの記録も持たない。届くのは最大 1 回 — read 以降のタブはつなぎ直しても送らない (v39。受け手は list_notes で拾い直せる)"
   payload: "{ tab_id, to, from, state } (spec 07 U6 — draft。title は入れない案が推奨)。本文は入れない"
   heartbeat: "spec 07 U7 — draft (案 15 秒ごとのコメント行)"
 
