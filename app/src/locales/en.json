@@ -14,6 +14,7 @@
     "burningMany": "{count} tabs will disappear in 15 minutes",
     "burning": "{title} will disappear in 15 minutes",
     "archiveHidden": "Tabs hidden from AI can't be archived",
+    "archivePinned": "Unpin the tab before archiving it",
     "copiedAll": "Copied the whole note",
     "copyFailed": "Couldn't copy: {reason}",
     "aiAskedForm": "AI is asking for input: {title}",
@@ -89,6 +90,7 @@
     "section": {
       "general": "General",
       "display": "Fonts",
+      "editor": "Editor",
       "durations": "Keep times",
       "languages": "Note languages",
       "run": "Run",
@@ -103,6 +105,9 @@
     "closeHint": "Notes still expire while hidden. To quit, right-click the tray icon and choose Quit.",
     "autostart": "Start when I sign in",
     "autostartHint": "When started at sign-in, it waits in the tray without opening a window.",
+    "hideLineNumbers": "Hide line numbers",
+    "showWhitespace": "Show whitespace and line breaks",
+    "whitespaceHint": "Spaces show as ·, tabs as →, full-width spaces as □, and line breaks as ↵.",
     "font": "Font",
     "fontPlaceholder": "Default (Fira Code and others)",
     "fontSample": "0Oo 1lI |---| => quick notes",
@@ -259,8 +264,8 @@
     "zoomReset": "Reset the preview size",
     "zoomResetTitle": "Reset to 100%",
     "wide": "Widen the preview",
-    "wideOnTitle": "Cover the editor (Esc to restore)",
-    "wideOffTitle": "Back to the split (Esc)"
+    "wideOnTitle": "Cover the editor (F12)",
+    "wideOffTitle": "Back to the split (F12 or Esc)"
   },
   "editor": {
     "clipboardWriteFailed": "Couldn't copy to the clipboard",

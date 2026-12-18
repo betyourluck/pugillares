@@ -14,6 +14,7 @@
     "burningMany": "{count} 枚のタブがあと 15 分で消えます",
     "burning": "{title} はあと 15 分で消えます",
     "archiveHidden": "AI に読ませないタブはしまえません",
+    "archivePinned": "固定を外してからしまえます",
     "copiedAll": "全文をコピーしました",
     "copyFailed": "コピーできません: {reason}",
     "aiAskedForm": "AI が入力を求めています: {title}",
@@ -89,6 +90,7 @@
     "section": {
       "general": "一般",
       "display": "フォント表示",
+      "editor": "エディタ",
       "durations": "保持期間",
       "languages": "メモの言語",
       "run": "実行",
@@ -103,6 +105,9 @@
     "closeHint": "しまっている間も、期限の来たメモは消えます。終えるのはトレイの右クリックの「終了」。",
     "autostart": "サインインしたら起動する",
     "autostartHint": "サインインで起動したときは窓を出さず、トレイで待ちます。",
+    "hideLineNumbers": "行番号を消す",
+    "showWhitespace": "空白と改行を表示する",
+    "whitespaceHint": "半角空白は ·、タブは →、全角空白は □、改行は ↵ で出します。",
     "font": "書体",
     "fontPlaceholder": "既定 (Fira Code ほか)",
     "fontSample": "0Oo 1lI |---| => 日本語のメモ",
@@ -259,8 +264,8 @@
     "zoomReset": "プレビューの大きさを戻す",
     "zoomResetTitle": "100% に戻す",
     "wide": "プレビューを広げる",
-    "wideOnTitle": "エディタの所まで広げる (Esc で戻る)",
-    "wideOffTitle": "元の幅に戻す (Esc)"
+    "wideOnTitle": "エディタの所まで広げる (F12)",
+    "wideOffTitle": "元の幅に戻す (F12・Esc)"
   },
   "editor": {
     "clipboardWriteFailed": "クリップボードに写せません",

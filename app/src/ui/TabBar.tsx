@@ -328,7 +328,8 @@ function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): R
   if (!notes.some(closable)) off.add('closeAll');
   if (!canReopen) off.add('reopen');
   // AI に読ませないタブはアーカイブにしまえない (spec 03 D10)
-  if (notes[i]?.hidden_from_ai) off.add('archive');
+  // 固定したタブも (spec 01 D38 — 固定を外してから)
+  if (notes[i]?.hidden_from_ai || notes[i]?.pinned) off.add('archive');
   return off;
 }
 

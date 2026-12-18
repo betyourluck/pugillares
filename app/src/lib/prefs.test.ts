@@ -31,6 +31,18 @@ describe('prefs', () => {
     expect(p.aiRaiseWindow).toBe(false);
     expect(p.uiLang).toBe('auto');
   });
+  it('行番号は既定で出し、空白の印は既定で出さない。書いて読め、既定に戻しても残す (spec 01 D38)', () => {
+    const s = memoryStorage();
+    expect(loadPrefs(s).lineNumbers).toBe(true);
+    expect(loadPrefs(s).whitespace).toBe(false);
+    const p = { ...DEFAULT_PREFS, lineNumbers: false, whitespace: true };
+    savePrefs(p, s);
+    expect(s.getItem('pugi.line_numbers')).toBe('false');
+    expect(s.getItem('pugi.whitespace')).toBe('true');
+    expect(loadPrefs(s)).toEqual(p);
+    expect(resetPrefs(p).lineNumbers).toBe(false);
+    expect(resetPrefs(p).whitespace).toBe(true);
+  });
   it('表示の言語は auto・ja・en。ほかは auto (spec 06 D2)', () => {
     const s = memoryStorage();
     s.setItem('pugi.ui_lang', 'en');

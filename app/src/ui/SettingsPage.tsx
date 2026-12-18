@@ -20,9 +20,9 @@ import { t, type UiLanguagePref } from '../i18n';
 import McpSettings from './McpSettings';
 import RunSettings from './RunSettings';
 
-export type SettingsSection = 'general' | 'display' | 'durations' | 'languages' | 'run' | 'mcp';
+export type SettingsSection = 'general' | 'display' | 'editor' | 'durations' | 'languages' | 'run' | 'mcp';
 
-const SECTIONS: readonly SettingsSection[] = ['general', 'display', 'durations', 'languages', 'run', 'mcp'];
+const SECTIONS: readonly SettingsSection[] = ['general', 'display', 'editor', 'durations', 'languages', 'run', 'mcp'];
 
 /** 表示の言語の選択肢。日本語・English はその言語で書く (spec 06 D2) */
 const UI_LANGS: readonly { value: UiLanguagePref; label: () => string }[] = [
@@ -193,6 +193,22 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             <p className="settings-hint">
               {t('settings.fontRange', { min: MIN_FONT, max: MAX_FONT })}
             </p>
+          </div>
+        </section>
+
+        <section id="settings-editor" className="settings-section">
+          <h2>{t('settings.section.editor')}</h2>
+          <div className="settings-field">
+            {/* 行番号を消す・空白と改行の印 (spec 01 D38) */}
+            <label className="settings-choice">
+              <input type="checkbox" checked={!prefs.lineNumbers} onChange={(e) => patch({ lineNumbers: !e.target.checked })} />
+              <span>{t('settings.hideLineNumbers')}</span>
+            </label>
+            <label className="settings-choice">
+              <input type="checkbox" checked={prefs.whitespace} onChange={(e) => patch({ whitespace: e.target.checked })} />
+              <span>{t('settings.showWhitespace')}</span>
+            </label>
+            <p className="settings-hint">{t('settings.whitespaceHint')}</p>
           </div>
         </section>
 

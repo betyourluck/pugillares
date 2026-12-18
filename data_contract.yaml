@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 34
-  updated: 2026-12-15
+  version: 35
+  updated: 2026-12-18
   changes:
+    - "v35 (2026-12-18, spec 01 D38 の 1 回目): UiPrefs に pugi.line_numbers・pugi.whitespace を足した。archive_note は固定したメモ (pinned) を断る"
     - "v34 (2026-12-15, spec 01 D37): RetentionPolicy に warning (画面だけの知らせ) を足した。残り 15 分でタブに火・残り時間が赤 (前は 10 分)。保存の形・コマンドは変わらない"
     - "v33 (2026-12-15, spec 03 D10): Note.hidden_from_ai (AI に読ませないタブ) を足した。コマンド set_note_hidden_from_ai、archive_note は印の付いたメモを断る、restore_note は印を戻す。McpTools の list_notes・grep_notes は印の付いたメモを除き、read_note・replace_in_note・run_note は無い id と同じ not_found"
     - "v32 (2026-12-15, spec 01 D36): Note.pinned (タブの固定) を足した。固定したタブは order の頭にまとまる。コマンド set_note_pinned、reorder_notes は固定がふつうの後ろに来る並びを断る、restore_note は固定の列に合わせて差し込む。McpTools の list_notes に pinned"
@@ -186,7 +187,7 @@ commands:
   reorder_notes: { args: { ids: "string[]" }, returns: null, doc: "ids は期限内のメモ全部をちょうど 1 回ずつ。固定したタブがふつうのタブの後ろに来る並びは invalid_argument (spec 01 D36)" }
   set_note_pinned: { args: { id: string, pinned: boolean }, returns: "Note[] — 並べ直した後の期限内の全部 (list_notes と同じ)", doc: "spec 01 D36。固定すると固定の列の末尾、外すと固定の列のすぐ右へ移す。保持期間は変えない" }
   set_note_hidden_from_ai: { args: { id: string, hidden: boolean }, returns: Note, doc: "spec 03 D10。並び・保持期間は変えない。フォームのタブは invalid_argument" }
-  archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけ・hidden_from_ai のメモ (spec 03 D10) なら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
+  archive_note: { args: { id: string }, returns: ArchiveResult, doc: "spec 02 D8。本文をファイルに書き、書けたらメモを消す (タブから消える)。本文が空白だけ・hidden_from_ai のメモ (spec 03 D10)・pinned のメモ (spec 01 D38 — 固定を外してから) なら invalid_argument。画面は呼ぶ前に書きかけを保存する (flush)" }
   list_archives: { args: {}, returns: "ArchiveEntry[] — 新しい順", doc: "spec 02 D11。フォルダが無ければ空" }
   restore_archive: { args: { name: string, duration_ms: integer }, returns: "Note — 末尾に足したもの", doc: "spec 02 D9・D10。name は ArchiveEntry.name (フォルダの直下のファイル名だけ。区切り文字・.. ・. で始まる名前・知らない拡張子は invalid_argument)。無ければ not_found" }
   submit_form: { args: { id: string, answer: object }, returns: Note, doc: "spec 04 D1 の 3。pending のフォームを submitted にし answer を書く。answer がオブジェクトでない・1 MB 超・pending でない・フォームでないなら invalid_argument" }
@@ -332,6 +333,8 @@ UiPrefs:
     pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"
     pugi.ai_raise_window: "true | false — 切り替えるとき、窓も前に出すか (トレイからも出す)。既定 false。pugi.ai_switch_tab が false なら効かない (spec 03 D7)"
     pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
+    pugi.line_numbers: "true | false — エディタの行番号を出すか。既定 true (spec 01 D38)"
+    pugi.whitespace: "true | false — 半角空白・タブ・全角空白・改行に印を出すか。既定 false (spec 01 D38)"
     pugi.preview: "off | split"
     pugi.split_ratio: "0.2〜0.8 の小数の文字列 — エディタの幅の割合 (右のペインがあるとき)。既定 0.5。範囲の外・読めない値は既定 (spec 01 D16)"
 

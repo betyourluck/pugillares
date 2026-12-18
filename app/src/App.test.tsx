@@ -987,6 +987,80 @@ describe('App', () => {
     await waitFor(() => expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(true));
   });
 
+  it('F12 でプレビューを広げ、もう一度 F12 か Esc で戻る。連打・設定画面・プレビューが無いときは何もしない (spec 01 D38)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const workspace = container.querySelector('main.workspace') as HTMLElement;
+    const wide = () => workspace.classList.contains('preview-max');
+    expect(screen.getByRole('button', { name: 'プレビューを広げる' }).title).toContain('(F12)');
+
+    // F12 は自分で受ける (既定の動きは止める)
+    expect(fireEvent.keyDown(window, { key: 'F12' })).toBe(false);
+    expect(wide()).toBe(true);
+    fireEvent.keyDown(window, { key: 'F12', repeat: true });
+    expect(wide()).toBe(true);
+    fireEvent.keyDown(window, { key: 'F12' });
+    expect(wide()).toBe(false);
+    await waitFor(() => expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(true));
+
+    fireEvent.keyDown(window, { key: 'F12' });
+    expect(wide()).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(wide()).toBe(false);
+
+    // 設定画面の間は広げない
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    fireEvent.keyDown(window, { key: 'F12' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('region', { name: '設定' })).toBeNull());
+    expect(wide()).toBe(false);
+
+    // プレビューを閉じていれば何もしない (開き直しても広がっていない)
+    const eye = screen.getByRole('button', { name: 'プレビュー' });
+    fireEvent.click(eye);
+    await waitFor(() => expect(container.querySelector('.preview')).toBeNull());
+    fireEvent.keyDown(window, { key: 'F12' });
+    fireEvent.click(eye);
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    expect(wide()).toBe(false);
+  });
+
+  it('設定画面の「エディタ」で行番号を消し、空白と改行の印を出せる。覚えている (spec 01 D38)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    expect(container.querySelector('.cm-lineNumbers')).not.toBeNull();
+    expect(container.querySelector('.cm-pg-eol')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const page = await screen.findByRole('region', { name: '設定' });
+    expect(within(page).getByRole('heading', { name: 'エディタ' })).toBeTruthy();
+    const hide = within(page).getByRole('checkbox', { name: '行番号を消す' }) as HTMLInputElement;
+    const marks = within(page).getByRole('checkbox', { name: '空白と改行を表示する' }) as HTMLInputElement;
+    expect(hide.checked).toBe(false);
+    expect(marks.checked).toBe(false);
+
+    fireEvent.click(hide);
+    await waitFor(() => expect(container.querySelector('.cm-lineNumbers')).toBeNull());
+    expect(localStorage.getItem('pugi.line_numbers')).toBe('false');
+    // 折りたたみの印の列は残す
+    expect(container.querySelector('.cm-foldGutter')).not.toBeNull();
+
+    fireEvent.click(marks);
+    await waitFor(() => expect(container.querySelector('.cm-pg-eol')).not.toBeNull());
+    expect(localStorage.getItem('pugi.whitespace')).toBe('true');
+    // タブを切り替えても (取っておいた状態にも) 効く
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('tab', { name: /別のメモ/ }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /別のメモ/ }).getAttribute('aria-selected')).toBe('true'));
+    expect(container.querySelector('.cm-lineNumbers')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    fireEvent.click(within(await screen.findByRole('region', { name: '設定' })).getByRole('checkbox', { name: '行番号を消す' }));
+    await waitFor(() => expect(container.querySelector('.cm-lineNumbers')).not.toBeNull());
+  });
+
   it('広げている間も AI の足したタブ・TODO の入れ替えが映り、Esc で戻る。プレビューを閉じると覚えていない (spec 01 D34)', async () => {
     const { container } = start({ preview: 'split' });
     await screen.findByRole('tab', { name: /見出し/ });
@@ -1420,6 +1494,31 @@ describe('App', () => {
 
       fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
       await waitFor(() => expect(calls).toContain(`delete:${third.id}`));
+    });
+
+    it('固定したタブはアーカイブにしまえない。メニューは灰色、Ctrl+S・道具の帯は状態欄で知らせる。外せばしまえる (spec 01 D38)', async () => {
+      api.listNotes.mockResolvedValue([{ ...note, pinned: true, order: 0 }, { ...other, order: 1 }, { ...third, order: 2 }]);
+      start();
+      await screen.findByRole('tab', { name: /三つ目/ });
+      fireEvent.contextMenu(tabNamed('見出し'));
+      expect(item('アーカイブにしまう').disabled).toBe(true);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      await waitFor(() => expect(screen.getByText('固定を外してからしまえます')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'アーカイブ' }));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(api.archiveNote).not.toHaveBeenCalled();
+
+      api.setNotePinned.mockResolvedValueOnce([{ ...note, order: 0 }, { ...other, order: 1 }, { ...third, order: 2 }]);
+      fireEvent.contextMenu(tabNamed('見出し'));
+      fireEvent.click(item('固定を外す'));
+      await waitFor(() => expect(tabNamed('見出し').classList.contains('pinned')).toBe(false));
+      fireEvent.contextMenu(tabNamed('見出し'));
+      expect(item('アーカイブにしまう').disabled).toBe(false);
+      fireEvent.click(item('アーカイブにしまう'));
+      await waitFor(() => expect(calls).toContain(`archive:${note.id}`));
     });
 
     it('ドラッグは同じ列の中だけ。ふつうのタブを固定の列に落とすと列の端に止まる (spec 01 D36)', async () => {

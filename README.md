@@ -58,11 +58,12 @@ To build from source, see "Development".
 | Alt+drag, Ctrl+drag, Shift+Alt+arrows | Box selection |
 | Shift+F1 / Shift+F2 | Start or stop recording keystrokes / play them back (Ctrl+Shift+F2 to repeat a number of times) |
 | F5 / Shift+F5 | Run / stop a Python or Lean tab |
+| F12 | Let the preview cover the editor / restore it (Esc also restores) |
 | Shift+Alt+F | Format SQL (in a SQL tab; only the selection if there is one) |
 
-On macOS use ⌘ instead of Ctrl. Right-clicking (or long-pressing) a tab opens a menu with Pin, Hide from AI, the close-many commands, Archive and more (pinned tabs stay when you close many at once).
+On macOS use ⌘ instead of Ctrl. Right-clicking (or long-pressing) a tab opens a menu with Pin, Hide from AI, the close-many commands, Archive and more (pinned tabs stay when you close many at once, and a pinned tab can't be archived until you unpin it).
 Right-clicking the editor gives Cut, Copy, Paste and Select all, plus "Format SQL" in SQL tabs.
-Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙).
+Keep time, language, text size and theme are in the title bar and toolbar; everything else is in Settings (⚙). Under Editor in Settings you can hide line numbers and show marks for whitespace and line breaks (`·` `→` `□` `↵`).
 
 ### Running code
 

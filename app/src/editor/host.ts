@@ -40,6 +40,7 @@ import { loadLanguage } from './languages';
 import { phrasesExtension } from './phrases';
 import { subscribeLanguage } from '../i18n';
 import { LINE_PAD_LEFT, rulerExtension } from './ruler';
+import { whitespaceExtension } from './whitespace';
 import { t } from '../i18n';
 
 export const SAVE_DELAY_MS = 300;
@@ -58,6 +59,10 @@ export interface EditorSettings {
   /** 書体。空なら既定の並び (spec 01 D25) */
   fontFamily: string;
   ruler: boolean;
+  /** 行番号を出すか (spec 01 D38) */
+  lineNumbers: boolean;
+  /** 空白と改行の印を出すか (spec 01 D38) */
+  whitespace: boolean;
 }
 
 export interface HostCallbacks {
@@ -179,6 +184,8 @@ export class EditorHost {
   private readonly themeC = new Compartment();
   private readonly fontC = new Compartment();
   private readonly rulerC = new Compartment();
+  private readonly lineNumbersC = new Compartment();
+  private readonly whitespaceC = new Compartment();
   private readonly langC = new Compartment();
   /** CodeMirror の文言 (検索の欄など) — 表示の言語 (spec 06 D8) */
   private readonly phrasesC = new Compartment();
@@ -246,6 +253,8 @@ export class EditorHost {
         this.themeC.reconfigure(themeExtension(this.settings.theme)),
         this.fontC.reconfigure(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.reconfigure(this.settings.ruler ? rulerExtension() : []),
+        this.lineNumbersC.reconfigure(this.settings.lineNumbers ? lineNumbers() : []),
+        this.whitespaceC.reconfigure(this.settings.whitespace ? whitespaceExtension() : []),
         this.phrasesC.reconfigure(phrasesExtension()),
       ],
     });
@@ -314,6 +323,20 @@ export class EditorHost {
   setRuler(on: boolean): void {
     this.settings.ruler = on;
     this.view.dispatch({ effects: this.rulerC.reconfigure(on ? rulerExtension() : []) });
+  }
+
+  /** 行番号の列を出す・消す (spec 01 D38)。折りたたみの印の列は残す */
+  setLineNumbers(on: boolean): void {
+    if (this.settings.lineNumbers === on) return;
+    this.settings.lineNumbers = on;
+    this.view.dispatch({ effects: this.lineNumbersC.reconfigure(on ? lineNumbers() : []) });
+  }
+
+  /** 空白と改行の印を出す・消す (spec 01 D38) */
+  setWhitespace(on: boolean): void {
+    if (this.settings.whitespace === on) return;
+    this.settings.whitespace = on;
+    this.view.dispatch({ effects: this.whitespaceC.reconfigure(on ? whitespaceExtension() : []) });
   }
 
   /** 検索の欄を開け閉めする (タイトルバーの検索 — spec 01 D21。Ctrl+F と同じ欄) */
@@ -458,7 +481,7 @@ export class EditorHost {
       doc,
       extensions: [
         EditorState.readOnly.of(readOnly),
-        lineNumbers(),
+        this.lineNumbersC.of(this.settings.lineNumbers ? lineNumbers() : []),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -484,6 +507,7 @@ export class EditorHost {
         this.themeC.of(themeExtension(this.settings.theme)),
         this.fontC.of(fontExtension(this.settings.fontSize, this.settings.fontFamily)),
         this.rulerC.of(this.settings.ruler ? rulerExtension() : []),
+        this.whitespaceC.of(this.settings.whitespace ? whitespaceExtension() : []),
         this.langC.of([]),
         this.phrasesC.of(phrasesExtension()),
         EditorView.updateListener.of((u) => {

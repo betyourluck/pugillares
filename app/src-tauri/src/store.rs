@@ -228,6 +228,10 @@ impl NoteStore {
         if n.hidden_from_ai {
             return Err(CommandError::invalid(tr("AI に読ませないタブはしまえません", "tabs hidden from AI can't be archived")));
         }
+        // 固定したメモ (spec 01 D38): 固定を外してからしまう
+        if n.pinned {
+            return Err(CommandError::invalid(tr("固定を外してからしまえます", "unpin the tab before archiving it")));
+        }
         // フォームのタブ (spec 04 D6): 完了なら答え、やめたなら Schema を JSON でしまう。待っているものはしまわない
         if let Some(f) = &n.form {
             let body = match f.status {
@@ -754,6 +758,24 @@ mod tests {
         let f = s.create_form(T0, "申請", serde_json::json!({ "type": "object" }), HOUR).unwrap();
         assert_eq!(s.set_hidden_from_ai(T0, &f.id, true).unwrap_err().code, ErrorCode::InvalidArgument);
         assert!(!s.get(T0, &f.id).unwrap().hidden_from_ai);
+    }
+
+    #[test]
+    fn pinned_notes_are_not_archived_until_unpinned() {
+        // spec 01 D38: 固定したタブはしまわない。外せばしまえる
+        let (tmp, mut s) = fresh();
+        let a = s.create(T0, None, None).unwrap();
+        s.update_content(T0, &a.id, "残しておくメモ".into()).unwrap();
+        s.set_pinned(T0, &a.id, true).unwrap();
+        let dir = archive_dir(&tmp);
+        let e = s.archive(T0, &a.id, &dir, &chrono::Utc).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument);
+        assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none(), "ファイルを書かない");
+        assert!(s.get(T0, &a.id).unwrap().pinned, "メモは固定のまま残る");
+
+        s.set_pinned(T0, &a.id, false).unwrap();
+        s.archive(T0, &a.id, &dir, &chrono::Utc).unwrap();
+        assert_eq!(s.get(T0, &a.id).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]

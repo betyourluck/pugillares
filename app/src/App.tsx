@@ -129,6 +129,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [previewMax, setPreviewMax] = useState(false);
   /** 今その形で見えているか (右がプレビューのとき)。Esc はこれを見る */
   const previewWideRef = useRef(false);
+  /** 右がプレビューか (閉じている・フォーム・出力のときは false)。F12 が見る (spec 01 D38) */
+  const previewShownRef = useRef(false);
   /** 広げたのを戻した後、エディタに焦点を返す */
   const refocusRef = useRef(false);
   /** F5・Shift+F5 で ▶・■ と同じことをする (spec 05 D11)。中身は ▶ の作りの後で入れる */
@@ -187,6 +189,12 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   useEffect(() => {
     hostRef.current?.setRuler(prefs.ruler);
   }, [prefs.ruler]);
+  useEffect(() => {
+    hostRef.current?.setLineNumbers(prefs.lineNumbers);
+  }, [prefs.lineNumbers]);
+  useEffect(() => {
+    hostRef.current?.setWhitespace(prefs.whitespace);
+  }, [prefs.whitespace]);
   useEffect(() => {
     hostRef.current?.setTextListener(prefs.preview === 'split' ? setPreviewText : null);
   }, [prefs.preview]);
@@ -390,6 +398,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       fail(t('app.archiveHidden'));
       return;
     }
+    // 固定したタブはしまわない (spec 01 D38 — 固定を外してから)。Rust も断る
+    if (meta.pinned) {
+      fail(t('app.archivePinned'));
+      return;
+    }
     try {
       await host.flush(id);
       const r = await api.archiveNote(id);
@@ -471,7 +484,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     mark('app_effect');
     const host = new EditorHost(
       editorEl.current!,
-      { theme: initialPrefs.theme, fontSize: fontPx(initialPrefs), fontFamily: initialPrefs.fontFamily, ruler: initialPrefs.ruler },
+      { theme: initialPrefs.theme, fontSize: fontPx(initialPrefs), fontFamily: initialPrefs.fontFamily, ruler: initialPrefs.ruler, lineNumbers: initialPrefs.lineNumbers, whitespace: initialPrefs.whitespace },
       {
         onSaved: (id, saved) =>
           setNotes((ns) => ns.map((n) => (n.id === id && n.title !== saved.title ? { ...n, title: saved.title } : n))),
@@ -707,6 +720,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         setPreviewMax(false);
         return;
       }
+      if (e.key === 'F12' && !mod && !e.altKey && !e.shiftKey) {
+        // F12 でプレビューを広げる・戻す (spec 01 D38)。右がプレビューのときだけ
+        e.preventDefault();
+        if (e.repeat || modalRef.current || showSettingsRef.current || !previewShownRef.current) return;
+        refocusRef.current = previewWideRef.current;
+        setPreviewMax(!previewWideRef.current);
+        return;
+      }
       if (e.key === 'F5' && !mod && !e.altKey) {
         // F5 は ▶、Shift+F5 は ■ (spec 05 D11)。どちらの場合も WebView の再読み込みは止める
         e.preventDefault();
@@ -834,7 +855,9 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** 右のペイン (プレビュー・フォーム・出力) が出ているか */
   const paneOpen = prefs.preview === 'split' || !!active?.form || !!activeRun;
   /** 右がプレビューで、広げている (spec 01 D34)。フォーム・出力のタブではふつうの左右 */
-  const previewWide = previewMax && prefs.preview === 'split' && !active?.form && !activeRun;
+  const previewShown = prefs.preview === 'split' && !active?.form && !activeRun;
+  previewShownRef.current = previewShown;
+  const previewWide = previewMax && previewShown;
   previewWideRef.current = previewWide;
   // 戻したらエディタで打てるように。隠れている間は焦点を当てられないので、描いた後に当てる
   useEffect(() => {
