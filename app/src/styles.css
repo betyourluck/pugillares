@@ -491,6 +491,31 @@ select {
   margin-right: 4px;
 }
 
+/* 保持期間の欄と残り時間。期限なし (spec 01 D38) は 2 つを隠して幅だけ残し、その上に「期限なし」を重ねる */
+.keep-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.keep-group.no-expiry > .field,
+.keep-group.no-expiry > .countdown {
+  visibility: hidden;
+}
+
+.keep-none {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
 .countdown.warning {
   background: var(--warning-soft);
   color: var(--warning-color);

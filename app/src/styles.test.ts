@@ -33,6 +33,13 @@ describe('styles.css', () => {
     expect(zIndex('.modal-backdrop')).toBeLessThan(zIndex('.tab-menu'));
   });
 
+  it('期限なしの帯は、保持期間の欄と残り時間を隠して幅だけ残し、その上に「期限なし」を重ねる (spec 01 D38)', () => {
+    expect(rule('.keep-group')).toMatch(/position:\s*relative/);
+    expect(rule('.keep-group.no-expiry > .field,\n.keep-group.no-expiry > .countdown')).toMatch(/visibility:\s*hidden/);
+    expect(rule('.keep-none')).toMatch(/position:\s*absolute/);
+    expect(rule('.keep-none')).toMatch(/inset:\s*0/);
+  });
+
   it('プレビューの帯は、消えている間はマウスを通し、浮かぶと押せる (spec 01 D29)', () => {
     expect(rule('.preview-zoom')).toMatch(/opacity:\s*0/);
     expect(rule('.preview-zoom')).toMatch(/pointer-events:\s*none/);

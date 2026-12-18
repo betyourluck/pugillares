@@ -30,7 +30,7 @@ import { EditorMenu, type EditorMenuState } from './ui/EditorMenu';
 import type { SettingsSection } from './ui/SettingsPage';
 import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
-import { burningIds, nextIgnition } from './lib/time';
+import { burningIds, formatRemaining, nextIgnition } from './lib/time';
 
 const Preview = lazy(() => import('./preview/Preview'));
 // フォームの部品 (rjsf・cfworker) はフォームのタブを開くときに読む (spec 04 D2)
@@ -903,6 +903,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   };
 
   const active = notes.find((n) => n.id === activeId);
+  /** 開いているタブの期限。期限なし (spec 01 D38) なら null */
+  const activeEnd = active ? expiresAt(active) : 0;
   const activeRun = active && !active.form ? runs.get(active.id) : undefined;
   const runnable = !!active && !active.form && RUNNABLE.includes(active.language);
   /** 右のペイン (プレビュー・フォーム・出力) が出ているか */
@@ -978,17 +980,35 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       />
       {!showSettings && (
         <div className="toolbar">
-          <label className="field" title={t('toolbar.durationTitle')}>
-            <span>{t('toolbar.duration')}</span>
-            <select value={active?.duration_ms ?? DEFAULT_DURATION_MS} onChange={(e) => void setDuration(Number(e.target.value))}>
-              {durationChoices.map((d) => (
-                <option key={d.ms} value={d.ms}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {active && <Countdown expiresAt={expiresAt(active)} />}
+          {/* 保持期間と残り時間。期限なし (spec 01 D38) なら 2 つを隠して幅だけ残し、その上に「期限なし」を重ねる (2026-12-19 利用者) */}
+          <div className={`keep-group${activeEnd === null ? ' no-expiry' : ''}`}>
+            <label className="field" title={t('toolbar.durationTitle')} aria-hidden={activeEnd === null || undefined}>
+              <span>{t('toolbar.duration')}</span>
+              <select
+                value={active?.duration_ms ?? DEFAULT_DURATION_MS}
+                tabIndex={activeEnd === null ? -1 : undefined}
+                onChange={(e) => void setDuration(Number(e.target.value))}
+              >
+                {durationChoices.map((d) => (
+                  <option key={d.ms} value={d.ms}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {active && activeEnd !== null && <Countdown expiresAt={activeEnd} />}
+            {active && activeEnd === null && (
+              <>
+                {/* 幅の控え: 外したときに数え始める長さ */}
+                <span className="countdown" aria-hidden="true">
+                  {formatRemaining(active.duration_ms)}
+                </span>
+                <span className="keep-none" title={t('countdown.noExpiryTitle')}>
+                  {t('countdown.noExpiry')}
+                </span>
+              </>
+            )}
+          </div>
           <label className="field" title={t('toolbar.languageTitle')}>
             <span>{t('toolbar.language')}</span>
             <select
@@ -1039,7 +1059,13 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
                 <span className="label">{t('toolbar.run')}</span>
               </button>
             ))}
-          <button className="btn" onClick={() => void archiveNote(activeRef.current)} title={t('toolbar.archiveTitle')}>
+          <button
+            className="btn"
+            onClick={() => void archiveNote(activeRef.current)}
+            // 固定したタブはしまえない (spec 01 D38 — 2026-12-19 利用者「ボタンも非活性に」)。Ctrl+S は状態欄で知らせる
+            disabled={!!active?.pinned}
+            title={active?.pinned ? t('app.archivePinned') : t('toolbar.archiveTitle')}
+          >
             <Archive size={14} aria-hidden="true" />
             <span className="label">{t('toolbar.archive')}</span>
           </button>

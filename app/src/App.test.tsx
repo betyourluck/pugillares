@@ -1528,9 +1528,34 @@ describe('App', () => {
       api.listNotes.mockResolvedValue([forever, { ...other, order: 1 }]);
       const { container } = start();
       await screen.findByRole('tab', { name: /見出し/ });
-      await waitFor(() => expect(container.querySelector('.countdown')?.textContent).toBe('期限なし'));
+      await waitFor(() => expect(container.querySelector('.keep-none')?.textContent).toBe('期限なし'));
       expect(tabNamed('見出し').classList.contains('burning')).toBe(false);
       expect(screen.queryByText('期限切れ')).toBeNull();
+      // 保持期間の欄は出さず、欄と残り時間の 2 つ分の幅に「期限なし」を出す (2026-12-19 利用者)。
+      // 幅を取っておくため欄と残り時間は描いたまま隠す (読み上げ・Tab からも外す)
+      const group = container.querySelector('.keep-group') as HTMLElement;
+      expect(group.classList.contains('no-expiry')).toBe(true);
+      expect(within(group).queryByRole('combobox')).toBeNull();
+      expect(group.querySelector('select')).not.toBeNull();
+      expect(group.querySelector('select')?.closest('[aria-hidden="true"]')).not.toBeNull();
+      expect(group.querySelector('select')?.tabIndex).toBe(-1);
+
+      // 期限のあるタブに切り替えると、欄と残り時間に戻る
+      fireEvent.click(tabNamed('別のメモ'));
+      await waitFor(() => expect(container.querySelector('.keep-group')?.classList.contains('no-expiry')).toBe(false));
+      expect(within(container.querySelector('.keep-group') as HTMLElement).getByRole('combobox')).toBeTruthy();
+      expect(container.querySelector('.keep-none')).toBeNull();
+    });
+
+    it('固定したタブを開いている間は、道具の帯の「アーカイブ」を押せない (2026-12-19 利用者)', async () => {
+      api.listNotes.mockResolvedValue([{ ...note, pinned: true, order: 0 }, { ...other, order: 1 }]);
+      start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      const button = () => screen.getByRole('button', { name: 'アーカイブ' }) as HTMLButtonElement;
+      await waitFor(() => expect(button().disabled).toBe(true));
+      expect(button().title).toBe('固定を外してからしまえます');
+      fireEvent.click(tabNamed('別のメモ'));
+      await waitFor(() => expect(button().disabled).toBe(false));
     });
 
     it('設定画面の「保持期間」で固定したタブを期限なしにでき、Rust の返したタブに揃う (spec 01 D38)', async () => {
@@ -1547,7 +1572,7 @@ describe('App', () => {
       await waitFor(() => expect(api.setPinnedNoExpiry).toHaveBeenCalledWith(true));
       await waitFor(() => expect(box.checked).toBe(true));
       fireEvent.keyDown(window, { key: 'Escape' });
-      await waitFor(() => expect(container.querySelector('.countdown')?.textContent).toBe('期限なし'));
+      await waitFor(() => expect(container.querySelector('.keep-none')?.textContent).toBe('期限なし'));
     });
 
     describe('閉じるときにアーカイブ (spec 01 D38)', () => {
