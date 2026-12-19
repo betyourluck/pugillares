@@ -266,8 +266,8 @@ export class EditorHost {
   private stateOf(note: Note): EditorState {
     let state = this.states.get(note.id);
     if (!state) {
-      // フォームのタブ (spec 04 D1) は Schema を見せるだけで、書き換えさせない
-      state = this.createState(note.content, !!note.form);
+      // フォームのタブ (spec 04 D1) は Schema を見せるだけ、宛先付きタブ (spec 07 D4) は作った時から凍結。どちらも書き換えさせない
+      state = this.createState(note.content, !!note.form || !!note.addressed);
       this.states.set(note.id, state);
       this.languages.set(note.id, note.language);
       void this.applyLanguage(note.id, note.language);
@@ -282,7 +282,7 @@ export class EditorHost {
   replaceIn(note: Note, pattern: string, replacement: string, flags: string): ReplaceAnswer {
     const active = note.id === this.activeId;
     const state = active ? this.view.state : this.stateOf(note);
-    if (state.readOnly) return { error: { code: 'invalid_argument', message: 'form tabs cannot be modified' } };
+    if (state.readOnly) return { error: { code: 'invalid_argument', message: note.addressed ? 'addressed tabs cannot be modified' : 'form tabs cannot be modified' } };
     const r = regexReplace(state.doc.toString(), pattern, replacement, flags);
     if ('error' in r) return r;
     if (r.change) {

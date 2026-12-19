@@ -17,7 +17,7 @@ use super::token::Token;
 use super::agents::Agents;
 use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
 use crate::run::{RunResult, Stream};
-use crate::note::{Language, Note};
+use crate::note::{DeliveryState, Language, Note};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
 
@@ -40,6 +40,8 @@ struct Harness {
     agents: Arc<Agents>,
     /// 確認の窓を頼まれた宛先付きタブ (spec 07 D3)
     approvals: Arc<Mutex<Vec<String>>>,
+    /// 画面に知らせた宛先の状態の変化 (spec 07 — 札をそろえる)
+    changed: Arc<Mutex<Vec<(String, DeliveryState)>>>,
 }
 
 fn harness() -> Harness {
@@ -60,6 +62,7 @@ fn harness() -> Harness {
         run_requested: Arc::new(Mutex::new(Vec::new())),
         agents,
         approvals: Arc::new(Mutex::new(Vec::new())),
+        changed: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
@@ -91,6 +94,10 @@ impl Harness {
             on_approval: {
                 let seen = self.approvals.clone();
                 Arc::new(move |n: &Note| seen.lock().unwrap().push(n.id.clone()))
+            },
+            on_changed: {
+                let seen = self.changed.clone();
+                Arc::new(move |n: &Note| seen.lock().unwrap().push((n.id.clone(), n.addressed.as_ref().unwrap().state)))
             },
         }
     }
@@ -974,6 +981,8 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
     assert_eq!(read["content"], "# 指令\nテストを流して");
     assert_eq!(read["addressed"]["state"], "read", "宛先が読んだら既読 (D5)");
     assert_eq!(ok(&call(&muse, "read_note", json!({ "id": id })).await)["addressed"]["state"], "read");
+    ok(&call(&cc, "read_note", json!({ "id": id })).await);
+    assert_eq!(*h.changed.lock().unwrap(), vec![(id.clone(), DeliveryState::Read)], "既読になった 1 回だけ画面に知らせる (読み直しや送り手の読みでは知らせない)");
     let hit = ok(&call(&cc, "grep_notes", json!({ "pattern": "テスト" })).await);
     assert_eq!(hit["matches"][0]["id"], id.as_str(), "自分宛てのタブは探せる");
 

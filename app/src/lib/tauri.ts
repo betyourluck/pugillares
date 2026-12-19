@@ -5,6 +5,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { UiLanguage } from '../i18n';
 import type {
+  AgentEntry,
+  AgentList,
   ArchiveEntry,
   ArchiveResult,
   Language,
@@ -57,6 +59,23 @@ export const api = {
   regenerateMcpToken: () => invoke<McpStatus>('regenerate_mcp_token'),
   /** Claude Code に登録する 1 行 (鍵が入る)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
   mcpConnectLine: () => invoke<string>('mcp_connect_line'),
+  /** 宛先の ID の一覧と、送る前に確かめるか (spec 07 D7・D9)。設定画面を開いたときだけ読む */
+  listAgents: () => invoke<AgentList>('list_agents'),
+  createAgent: (id: string, description: string) => invoke<AgentEntry>('create_agent', { id, description }),
+  /** ID を消す。その ID 宛ての未読のタブも消え、期限内の全部が返る (spec 07 D7) */
+  retireAgent: (id: string) => invoke<Note[]>('retire_agent', { id }),
+  /** その ID の鍵で登録する 1 行。mcpConnectLine と同じく、すぐクリップボードへ書いて画面に出さない */
+  agentConnectLine: (id: string) => invoke<string>('agent_connect_line', { id }),
+  setConfirmBeforeDelivery: (enabled: boolean) => invoke<null>('set_confirm_before_delivery', { enabled }),
+  /** 確認の窓の「送る」「断る」(spec 07 D3・D9) */
+  approveAddressedNote: (id: string) => invoke<Note>('approve_addressed_note', { id }),
+  rejectAddressedNote: (id: string) => invoke<Note>('reject_addressed_note', { id }),
+  /** タブの写しを宛先付きにして送る (spec 07 D11 の 1) */
+  sendNoteToAgent: (id: string, to: string) => invoke<Note>('send_note_to_agent', { id, to }),
+  /** 利用者宛てのタブを開いた (spec 07 D11 の 3) */
+  markAddressedRead: (id: string) => invoke<Note>('mark_addressed_read', { id }),
+  /** AI の操作で宛先付きタブの状態が変わった (data_contract events.addressed_changed) */
+  onAddressedChanged: (cb: (n: Note) => void): Promise<UnlistenFn> => listen<Note>('addressed_changed', (e) => cb(e.payload)),
   benchReady: (marks: Record<string, number>) => invoke<void>('bench_ready', { marks }),
   /** 画面ができた。窓を出す (隠したまま起動する形のとき)。サインインで起動したときは出さずトレイで待つ (spec 01 D25) */
   windowReady: () => invoke<void>('window_ready'),

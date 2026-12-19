@@ -205,7 +205,8 @@
     "previewTitle": "Markdown preview",
     "theme": "Theme",
     "toLight": "Switch to light",
-    "toDark": "Switch to dark"
+    "toDark": "Switch to dark",
+    "addressedTitle": "{title} — {badge}"
   },
   "tabMenu": {
     "label": "Tab menu",
@@ -347,5 +348,41 @@
     "tooMany": "Too many",
     "submitted": "Sent — these answers went to the AI",
     "done": "Done"
+  },
+  "addressed": {
+    "you": "you",
+    "badge": "Addressed: {from} → {to} ({state})",
+    "state": {
+      "pending_approval": "waiting for approval",
+      "deliverable": "deliverable",
+      "rejected": "declined",
+      "read": "read",
+      "replied": "replied"
+    },
+    "approvalTitle": "An AI wants to send an addressed tab",
+    "approvalMeta": "{from} → {to} · {title} · {language}",
+    "send": "Send",
+    "deny": "Decline",
+    "denyHint": "Declining can't be undone (the tab stays, marked declined)",
+    "sent": "Sent: {title}",
+    "denied": "Declined: {title}"
+  },
+  "agents": {
+    "title": "Agent IDs (addressed tabs between AIs)",
+    "confirm": "Confirm before sending",
+    "confirmHint": "When on, a confirmation dialog appears each time an AI creates an addressed tab. Turning it off doesn't send tabs already waiting for approval.",
+    "empty": "No IDs yet",
+    "copy": "Copy",
+    "copyLabel": "Copy the registration command for {id}",
+    "copied": "Copied the registration command for {id}. Run it on the other AI's machine",
+    "retire": "Delete",
+    "retireLabel": "Delete {id}",
+    "retireWarn": "Deleting {id} disables its key, and unread tabs addressed to {id} disappear.",
+    "retireConfirm": "Delete (the same ID can never be created again)",
+    "newId": "New ID",
+    "newIdHint": "Lowercase letters, digits and hyphens, starting with a letter (e.g. claude-code)",
+    "description": "Description",
+    "create": "Create ID",
+    "created": "Created ID {id}. Use Copy to get its registration command"
   }
 }

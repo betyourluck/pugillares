@@ -22,6 +22,8 @@ import {
 } from './lib/types';
 import { MacroRepeat } from './ui/MacroRepeat';
 import { RunApproval } from './ui/RunApproval';
+import { AddressedApproval } from './ui/AddressedApproval';
+import { approvalQueue } from './lib/addressed';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
@@ -692,11 +694,21 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     api
       .onNoteAdded((note) => {
         if (notesRef.current.some((n) => n.id === note.id)) return;
-        const next = [...notesRef.current, note];
+        // 返信 (spec 07 D12) なら、元のタブは Rust の側で 返信あり になった。札をそろえる
+        const origin = note.addressed?.in_reply_to;
+        const base = origin
+          ? notesRef.current.map((n) =>
+              n.id === origin && n.addressed
+                ? { ...n, addressed: { ...n.addressed, state: 'replied' as const, state_changed_at_ms: note.created_at_ms, read_at_ms: n.addressed.read_at_ms ?? note.created_at_ms } }
+                : n,
+            )
+          : notesRef.current;
+        const next = [...base, note];
         notesRef.current = next;
         setNotes(next);
         const p = prefsRef.current;
-        if (p.aiSwitchTab && hostRef.current) {
+        // 宛先付きタブ (spec 07 D1) には切り替えない。承認待ちなら確認の窓の列に入る (列は承認待ちのタブそのもの — D9)
+        if (p.aiSwitchTab && hostRef.current && !note.addressed) {
           // 設定画面は閉じない (AI が書くたびに設定の途中から追い出さない)。戻るとこのタブが開いている
           hostRef.current.open(note);
           setActiveId(note.id);
@@ -723,6 +735,15 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           if (host?.active !== target.id) setFresh((f) => new Set(f).add(target.id));
           say(t('app.aiReplaced', { title: noteTitle(target.title), count: answer.replaced }));
         }
+      })
+      .then(keep)
+      .catch(() => {});
+    api
+      .onAddressedChanged((changed) => {
+        // 宛先が読んだ (spec 07 D5)。札と期限 (既読から数える — D8) をそろえる。本文は凍結なので触らない
+        const next = notesRef.current.map((n) => (n.id === changed.id ? { ...n, addressed: changed.addressed, counted_from_ms: changed.counted_from_ms } : n));
+        notesRef.current = next;
+        setNotes(next);
       })
       .then(keep)
       .catch(() => {});
@@ -973,6 +994,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   };
 
   const active = notes.find((n) => n.id === activeId);
+  // 宛先付きタブの送る前の確認 (spec 07 D3・D9)。列は承認待ちのタブそのもの。答えた (答えに行った) タブは出し直さない
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const addressedAsk = approval ? undefined : approvalQueue(notes).find((n) => !answered.has(n.id));
+  const answerAddressed = async (n: Note, send: boolean) => {
+    setAnswered((s) => new Set(s).add(n.id));
+    try {
+      replaceNote(await (send ? api.approveAddressedNote(n.id) : api.rejectAddressedNote(n.id)));
+      say(t(send ? 'addressed.sent' : 'addressed.denied', { title: noteTitle(n.title) }));
+    } catch (e) {
+      fail(errorText(e));
+    }
+    hostRef.current?.focus();
+  };
   /** 開いているタブの期限。期限なし (spec 01 D38) なら null */
   const activeEnd = active ? expiresAt(active) : 0;
   const activeRun = active && !active.form ? runs.get(active.id) : undefined;
@@ -1084,7 +1118,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             <span>{t('toolbar.language')}</span>
             <select
               value={active?.language ?? 'markdown'}
-              disabled={!!active?.form}
+              disabled={!!active?.form || !!active?.addressed}
               onChange={(e) => void setLanguage(e.target.value as Language)}
             >
               {languageChoices.map((l) => (
@@ -1170,6 +1204,11 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             focus={settingsFocus}
             onClose={() => setShowSettings(false)}
             onNotes={takeListed}
+            onAgentRetired={(listed) => {
+              const kept = new Set(listed.map((n) => n.id));
+              const gone = notesRef.current.filter((n) => !kept.has(n.id)).map((n) => n.id);
+              if (gone.length > 0) removeLocal(gone);
+            }}
           />
         </Suspense>
       )}
@@ -1275,6 +1314,14 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           busy={!!running}
           onRun={() => answerApproval(true)}
           onDeny={() => answerApproval(false)}
+        />
+      )}
+      {addressedAsk && (
+        <AddressedApproval
+          note={addressedAsk}
+          language={LANGUAGES.find((l) => l.value === addressedAsk.language)?.label ?? addressedAsk.language}
+          onSend={() => void answerAddressed(addressedAsk, true)}
+          onDeny={() => void answerAddressed(addressedAsk, false)}
         />
       )}
       {askRepeat && (

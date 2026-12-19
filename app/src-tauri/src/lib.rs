@@ -54,6 +54,8 @@ pub const EVENT_RUN_FINISHED: &str = "run_finished";
 pub const EVENT_RUN_REQUESTED: &str = "run_requested";
 /// 宛先付きタブが承認待ちで作られた (spec 07 D3)。画面は確認の窓を出す
 pub const EVENT_ADDRESSED_APPROVAL_REQUESTED: &str = "addressed_approval_requested";
+/// data_contract events.addressed_changed (spec 07 — 既読を画面の札に)
+pub const EVENT_ADDRESSED_CHANGED: &str = "addressed_changed";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
@@ -565,6 +567,7 @@ pub fn run() {
             let status_to = app.handle().clone();
             let asks = Arc::new(Asks::default());
             let approval_to = app.handle().clone();
+            let changed_to = app.handle().clone();
             let agents = Arc::new(Agents::load(app.path().app_data_dir()?));
             let screen = Screen {
                 on_added: Arc::new(move |n: &Note| {
@@ -594,6 +597,11 @@ pub fn run() {
                     }
                     // 確認の窓だけは前に出す (spec 07 D1 の例外 — D3)
                     tray::show_main(&approval_to);
+                }),
+                on_changed: Arc::new(move |n: &Note| {
+                    if let Err(e) = changed_to.emit(EVENT_ADDRESSED_CHANGED, n.clone()) {
+                        eprintln!("pugillares: addressed_changed を送れません: {e}");
+                    }
                 }),
             };
             let host = McpHost::new(

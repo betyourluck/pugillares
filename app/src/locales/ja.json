@@ -205,7 +205,8 @@
     "previewTitle": "Markdown のプレビュー",
     "theme": "テーマ",
     "toLight": "ライトにする",
-    "toDark": "ダークにする"
+    "toDark": "ダークにする",
+    "addressedTitle": "{title} — {badge}"
   },
   "tabMenu": {
     "label": "タブのメニュー",
@@ -347,5 +348,41 @@
     "tooMany": "多すぎます",
     "submitted": "送信済み — この答えを AI に渡しました",
     "done": "完了"
+  },
+  "addressed": {
+    "you": "あなた",
+    "badge": "宛先: {from} → {to}（{state}）",
+    "state": {
+      "pending_approval": "承認待ち",
+      "deliverable": "届けてよい",
+      "rejected": "却下",
+      "read": "既読",
+      "replied": "返信あり"
+    },
+    "approvalTitle": "AI が宛先付きタブを送ろうとしています",
+    "approvalMeta": "{from} → {to} · {title} · {language}",
+    "send": "送る",
+    "deny": "断る",
+    "denyHint": "断ると取り消せません（タブは却下の札で残ります）",
+    "sent": "送りました: {title}",
+    "denied": "断りました: {title}"
+  },
+  "agents": {
+    "title": "宛先の ID（AI どうしの宛先付きタブ）",
+    "confirm": "送る前に確かめる",
+    "confirmHint": "オンなら、AI が宛先付きタブを作るたびに確認の窓を出します。オフにしても、今の承認待ちは自動では送りません。",
+    "empty": "ID はまだありません",
+    "copy": "コピー",
+    "copyLabel": "{id} の登録コマンドをコピー",
+    "copied": "{id} の登録コマンドをコピーしました。相手の AI の端末で実行してください",
+    "retire": "消す",
+    "retireLabel": "{id} を消す",
+    "retireWarn": "{id} を消すと鍵が効かなくなり、{id} 宛ての未読のタブも消えます。",
+    "retireConfirm": "消す（同じ ID は二度と作れません）",
+    "newId": "新しい ID",
+    "newIdHint": "小文字の英数字とハイフン、英字から（例: claude-code）",
+    "description": "説明",
+    "create": "ID を作る",
+    "created": "ID {id} を作りました。コピーで登録コマンドを取れます"
   }
 }

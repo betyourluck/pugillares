@@ -88,6 +88,16 @@ const { api } = vi.hoisted(() => ({
     closeWindow: vi.fn(async () => {}),
     isMaximized: vi.fn(async () => false),
     onResized: vi.fn(async () => () => {}),
+    listAgents: vi.fn(),
+    createAgent: vi.fn(),
+    retireAgent: vi.fn(),
+    agentConnectLine: vi.fn(),
+    setConfirmBeforeDelivery: vi.fn(async () => null),
+    approveAddressedNote: vi.fn(),
+    rejectAddressedNote: vi.fn(),
+    sendNoteToAgent: vi.fn(),
+    markAddressedRead: vi.fn(),
+    onAddressedChanged: vi.fn(),
   },
 }));
 
@@ -99,6 +109,8 @@ let replaceRequested: ((r: ReplaceRequest) => void) | null = null;
 let runOutput: ((o: RunOutput) => void) | null = null;
 let runFinished: ((r: RunResult) => void) | null = null;
 let runRequested: ((r: RunRequested) => void) | null = null;
+/** Rust が出す addressed_changed の代わり (spec 07 — 既読を札に) */
+let addressedChanged: ((n: Note) => void) | null = null;
 const py: Note = { ...note, id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'print(1)', content: 'print(1)', language: 'python', order: 2 };
 const SETTINGS = { python: 'python', lean: 'lean', lake: 'lake', lean_project: '' };
 /** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
@@ -162,6 +174,14 @@ beforeEach(() => {
   api.runSettings.mockResolvedValue(SETTINGS);
   api.setRunSettings.mockImplementation(async (s: typeof SETTINGS) => s);
   api.mcpStatus.mockResolvedValue(LISTENING);
+  addressedChanged = null;
+  api.onAddressedChanged.mockImplementation(async (cb: (n: Note) => void) => {
+    addressedChanged = cb;
+    return () => {
+      if (addressedChanged === cb) addressedChanged = null;
+    };
+  });
+  api.listAgents.mockResolvedValue({ agents: [], retired: [], confirm_before_delivery: true });
   api.onCloseRequested.mockImplementation(async (cb: typeof closeRequested) => {
     closeRequested = cb;
     return () => {};
@@ -1895,5 +1915,129 @@ describe('App', () => {
       expect(within(panel()).getByRole('button', { name: 'next' })).toBeTruthy();
       expect(field()!.value).toBe('abc'); // 開き直しても打ちかけの語は残る
     });
+  });
+});
+
+describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
+  const at = (id: string, title: string, addressed: NonNullable<Note['addressed']>, order: number): Note => ({
+    ...note,
+    id,
+    title,
+    content: `# ${title}\n本文の全部`,
+    order,
+    addressed,
+  });
+  const sent = at('7a8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '頼んだこと', { from: 'user', to: 'cc', state: 'deliverable', state_changed_at_ms: 0 }, 1);
+  const toMe = at('7b8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '結果', { from: 'muse', to: 'user', state: 'read', state_changed_at_ms: 0, read_at_ms: 1 }, 2);
+  const declined = at('7c8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '断ったもの', { from: 'muse', to: 'cc', state: 'rejected', state_changed_at_ms: 0 }, 3);
+  const pending = (id: string, title: string, order: number) =>
+    at(id, title, { from: 'muse', to: 'cc', state: 'pending_approval', state_changed_at_ms: 0 }, order);
+
+  it('タブに相手と状態の札が付き、開くとエディタも言語も変えられない (D4)', async () => {
+    api.listNotes.mockResolvedValue([note, sent, toMe, declined]);
+    start();
+    const tab = await screen.findByRole('tab', { name: /頼んだこと/ });
+    expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc');
+    expect(screen.getByRole('tab', { name: /結果/ }).querySelector('.tab-addressed')?.textContent).toBe('muse→✓');
+    expect(screen.getByRole('tab', { name: /断ったもの/ }).querySelector('.tab-addressed.rejected')).toBeTruthy();
+    expect(tab.getAttribute('title')).toContain('→ cc');
+    fireEvent.click(tab);
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(EditorView.findFromDOM(document.querySelector('.cm-content') as HTMLElement)!.state.readOnly).toBe(true));
+    expect(document.querySelector('.cm-content')?.textContent).toContain('本文の全部');
+    expect((screen.getByRole('combobox', { name: /言語/ }) as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it('AI が足した宛先付きタブには切り替えない。点だけ付ける (D1)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    noteAdded!(at('7d8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '届いた指令', { from: 'muse', to: 'user', state: 'deliverable', state_changed_at_ms: 0 }, 4));
+    const tab = await screen.findByRole('tab', { name: /届いた指令/ });
+    expect(tab.getAttribute('aria-selected')).toBe('false');
+    expect(tab.querySelector('.tab-fresh')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('承認待ちのタブは起動したときにも確認の窓に出て、1 つずつ。送るは approve、断る・Esc は reject (D3・D9)', async () => {
+    const p1 = pending('7e8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '一つ目の指令', 1);
+    const p2 = pending('7f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '二つ目の指令', 2);
+    api.listNotes.mockResolvedValue([note, p1, p2]);
+    api.approveAddressedNote.mockImplementation(async (id: string) => ({ ...p1, id, addressed: { ...p1.addressed!, state: 'deliverable' } }));
+    api.rejectAddressedNote.mockImplementation(async (id: string) => ({ ...p2, id, addressed: { ...p2.addressed!, state: 'rejected' } }));
+    start();
+    let dialog = await screen.findByRole('dialog', { name: 'AI が宛先付きタブを送ろうとしています' });
+    expect(within(dialog).getByText(/muse → cc/)).toBeTruthy();
+    expect(dialog.querySelector('pre')?.textContent).toBe('# 一つ目の指令\n本文の全部');
+    expect(document.activeElement?.textContent).toBe('断る');
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(dialog).getByRole('button', { name: '送る' }));
+    await waitFor(() => expect(api.approveAddressedNote).toHaveBeenCalledWith(p1.id));
+
+    await waitFor(() => expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe('# 二つ目の指令\n本文の全部'));
+    dialog = screen.getByRole('dialog');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(api.rejectAddressedNote).toHaveBeenCalledWith(p2.id));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('tab', { name: /二つ目の指令/ }).querySelector('.tab-addressed.rejected')).toBeTruthy();
+    expect(api.approveAddressedNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('宛先が読むと札が ✓ に、返信が来ると元のタブは ↩ に (D5・D12)', async () => {
+    api.listNotes.mockResolvedValue([note, sent]);
+    start();
+    const tab = await screen.findByRole('tab', { name: /頼んだこと/ });
+    await waitFor(() => expect(addressedChanged).not.toBeNull());
+    addressedChanged!({ ...sent, addressed: { ...sent.addressed!, state: 'read', read_at_ms: 5 } });
+    await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc✓'));
+    noteAdded!(at('7a9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '返事', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 9, in_reply_to: sent.id }, 9));
+    await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc↩'));
+  });
+
+  it('AI が承認待ちのタブを足したら、そのまま確認の窓に出る (D3)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    noteAdded!(pending('708e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '新しい指令', 5));
+    const dialog = await screen.findByRole('dialog', { name: 'AI が宛先付きタブを送ろうとしています' });
+    expect(dialog.querySelector('pre')?.textContent).toBe('# 新しい指令\n本文の全部');
+  });
+
+  it('設定画面の MCP の所: 送る前に確かめるチェック・ID の一覧・登録コマンドのコピー・作る・消す (D7・D9)', async () => {
+    const line = 'claude mcp add --scope user --transport http pugillares-cc http://127.0.0.1:39643/mcp --header "Authorization: Bearer secret9"';
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }], retired: [], confirm_before_delivery: true });
+    api.agentConnectLine.mockResolvedValue(line);
+    api.createAgent.mockImplementation(async (id: string, description: string) => ({ id, description, created_at_ms: 1 }));
+    api.retireAgent.mockResolvedValue([note]);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    api.listNotes.mockResolvedValue([note, sent]);
+    start();
+    await screen.findByRole('tab', { name: /頼んだこと/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const check = (await screen.findByRole('checkbox', { name: '送る前に確かめる' })) as HTMLInputElement;
+    expect(check.checked).toBe(true);
+    expect(screen.getByText('Claude Code')).toBeTruthy();
+    fireEvent.click(check);
+    await waitFor(() => expect(api.setConfirmBeforeDelivery).toHaveBeenCalledWith(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'cc の登録コマンドをコピー' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(line));
+    expect(document.body.textContent).not.toContain('secret9');
+
+    fireEvent.change(screen.getByLabelText('新しい ID'), { target: { value: 'muse' } });
+    fireEvent.change(screen.getByLabelText('説明'), { target: { value: 'ミュゼ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ID を作る' }));
+    await waitFor(() => expect(api.createAgent).toHaveBeenCalledWith('muse', 'ミュゼ'));
+    expect(await screen.findByText('ミュゼ')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'cc を消す' }));
+    expect(api.retireAgent).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '消す（同じ ID は二度と作れません）' }));
+    await waitFor(() => expect(api.retireAgent).toHaveBeenCalledWith('cc'));
+    await waitFor(() => expect(screen.queryByText('Claude Code')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /頼んだこと/ })).toBeNull());
   });
 });

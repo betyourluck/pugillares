@@ -74,6 +74,8 @@ pub struct Screen {
     pub on_run_request: OnRunRequest,
     /// 宛先付きタブが承認待ちで作られた (spec 07 D3)
     pub on_approval: OnApproval,
+    /// AI の操作で宛先付きタブの状態が変わった (data_contract events.addressed_changed)。画面は札をそろえる
+    pub on_changed: OnApproval,
 }
 
 pub type OnRunRequest = Arc<dyn Fn(&RunRequested) + Send + Sync>;

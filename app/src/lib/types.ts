@@ -57,6 +57,20 @@ export interface Addressed {
   in_reply_to?: string | null;
 }
 
+/** 宛先の ID (data_contract AgentId — spec 07 D7)。鍵は画面に来ない */
+export interface AgentEntry {
+  id: string;
+  description: string;
+  created_at_ms: number;
+}
+
+/** data_contract commands.list_agents */
+export interface AgentList {
+  agents: AgentEntry[];
+  retired: string[];
+  confirm_before_delivery: boolean;
+}
+
 /** 宛先付きタブが読まれるまでの期限 (data_contract Addressed.expiry — spec 07 D8) */
 export const ADDRESSED_UNREAD_LIMIT_MS = 604_800_000;
 

@@ -432,15 +432,22 @@ impl PugiTools {
         let got = {
             let mut store = self.notes.store();
             match &caller {
-                Caller::User => store.get_for_ai(now, &args.id),
-                // 宛先が読んだら既読 (spec 07 D5)。見えるかを確かめてから
-                Caller::Agent(id) => store.get_for_agent(now, id, &args.id).and_then(|_| store.mark_read_by(now, &args.id, id)),
+                Caller::User => store.get_for_ai(now, &args.id).map(|n| (n, false)),
+                // 宛先が読んだら既読 (spec 07 D5)。見えるかを確かめてから。状態が変わったときだけ画面に知らせる
+                Caller::Agent(id) => store.get_for_agent(now, id, &args.id).and_then(|before| {
+                    let was = before.addressed.as_ref().map(|a| a.state);
+                    store.mark_read_by(now, &args.id, id).map(|n| {
+                        let changed = n.addressed.as_ref().map(|a| a.state) != was;
+                        (n, changed)
+                    })
+                }),
             }
         };
-        if got.is_ok() {
+        if let Ok((n, true)) = &got {
             self.notes.wake.notify_one();
+            (self.screen.on_changed)(n);
         }
-        match got {
+        match got.map(|(n, _)| n) {
             Ok(n) => ok_json(&NoteBody {
                 expires_at_ms: n.expires_at_ms(),
                 id: n.id,

@@ -58,9 +58,11 @@ interface Props {
   onClose(): void;
   /** 固定で期限なし (spec 01 D38) を変えたあと、Rust が揃えたメモの一覧 */
   onNotes(listed: Note[]): void;
+  /** 宛先の ID を消した後の期限内の全部。無いタブは消す (spec 07 D7) */
+  onAgentRetired(listed: Note[]): void;
 }
 
-export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose, onNotes }: Props) {
+export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose, onNotes, onAgentRetired }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [autostartError, setAutostartError] = useState<string | null>(null);
@@ -360,7 +362,7 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             </label>
             <p className="settings-hint">{t('settings.aiSwitchHint')}</p>
           </div>
-          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} /> : <p className="settings-hint">{t('settings.mcpLoading')}</p>}
+          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} onAgentRetired={onAgentRetired} /> : <p className="settings-hint">{t('settings.mcpLoading')}</p>}
         </section>
 
         <div className="settings-foot">

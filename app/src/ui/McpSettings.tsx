@@ -1,12 +1,15 @@
 // MCP の設定 (spec 03 D4)。設定画面の「MCP」の中身 (spec 01 D25 で窓から移した)。状態欄の「● MCP」はここを開く
 import { useEffect, useState } from 'react';
 import { api } from '../lib/tauri';
-import { errorText, type McpStatus } from '../lib/types';
+import { errorText, type McpStatus, type Note } from '../lib/types';
+import AgentSettings from './AgentSettings';
 import { t } from '../i18n';
 
 interface Props {
   status: McpStatus;
   onStatus(s: McpStatus): void;
+  /** 宛先の ID を消した後の期限内の全部 (spec 07 D7) */
+  onAgentRetired(listed: Note[]): void;
 }
 
 export function statusText(s: McpStatus): string {
@@ -20,7 +23,7 @@ export function statusText(s: McpStatus): string {
   }
 }
 
-export default function McpSettings({ status, onStatus }: Props) {
+export default function McpSettings({ status, onStatus, onAgentRetired }: Props) {
   const [port, setPort] = useState(status.state === 'off' ? '' : String(status.port));
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -121,6 +124,7 @@ export default function McpSettings({ status, onStatus }: Props) {
       </div>
       {error && <p className="mcp-error">{error}</p>}
       {note && <p className="mcp-note">{note}</p>}
+      <AgentSettings onRetired={onAgentRetired} />
     </div>
   );
 }
