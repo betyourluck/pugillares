@@ -220,7 +220,8 @@
     "unpin": "固定を外す",
     "showToAi": "AI に読ませる",
     "hideFromAi": "AI に読ませない",
-    "export": "ファイルに書き出す"
+    "export": "ファイルに書き出す",
+    "sendTo": "宛先を付けて送る…"
   },
   "editorMenu": {
     "label": "エディタのメニュー",
@@ -365,7 +366,8 @@
     "deny": "断る",
     "denyHint": "断ると取り消せません（タブは却下の札で残ります）",
     "sent": "送りました: {title}",
-    "denied": "断りました: {title}"
+    "denied": "断りました: {title}",
+    "sentTo": "{to} に送りました: {title}"
   },
   "agents": {
     "title": "宛先の ID（AI どうしの宛先付きタブ）",
@@ -377,12 +379,22 @@
     "copied": "{id} の登録コマンドをコピーしました。相手の AI の端末で実行してください",
     "retire": "消す",
     "retireLabel": "{id} を消す",
-    "retireWarn": "{id} を消すと鍵が効かなくなり、{id} 宛ての未読のタブも消えます。",
-    "retireConfirm": "消す（同じ ID は二度と作れません）",
+    "retireWarn": "{id} を消すと、この ID の鍵は効かなくなります。",
+    "retireConfirm": "ID を消す",
     "newId": "新しい ID",
     "newIdHint": "小文字の英数字とハイフン、英字から（例: claude-code）",
     "description": "説明",
     "create": "ID を作る",
-    "created": "ID {id} を作りました。コピーで登録コマンドを取れます"
+    "created": "ID {id} を作りました。コピーで登録コマンドを取れます",
+    "retireTabs": "{id} のタブが {total} 件あります（未読 {unread}・既読と返信あり・却下 {done}・{id} が送ったもの {sent}）。ID を消すと、これらのタブも消えます。残したいタブは、先にアーカイブにしまうか書き出してください。",
+    "retireWithTabs": "ID とタブを消す"
+  },
+  "sendTo": {
+    "title": "宛先を付けて送る",
+    "hint": "このタブの写しを、選んだ AI への宛先付きタブとして送ります。元のタブはそのまま書けます。",
+    "empty": "宛先の ID がまだありません。設定画面の MCP で作れます。",
+    "openSettings": "設定を開く",
+    "send": "送る",
+    "cancel": "やめる"
   }
 }

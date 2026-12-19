@@ -26,6 +26,8 @@ The name comes from the wax tablets of ancient Rome (pugillares — a notebook y
 - **MCP server** — an AI can read notes and archives, search them (grep), write to a new tab, replace text inside a note (sed — you can undo it with Ctrl+Z),
   show an input form, and ask to run code (it runs only if you approve it in a confirmation dialog).
   Tabs you don't want an AI to see can be set to "Hide from AI" from the tab's right-click menu.
+- **Addressed tabs between AIs** — give each AI an ID (Settings → MCP), and AIs can hand notes to each other as addressed tabs (`→cc`, `muse→`, `muse→cc` in the tab bar).
+  By default you approve each one before it is delivered. You can send a copy of a tab to an AI too ("Send to an AI…" in the tab menu).
 - **Lives in the tray** — ✕ hides the window to the tray, ready to bring back. It can also start when you sign in.
 - **Japanese and English** — choose the display language under General in Settings (by default it follows the OS). MCP instructions and tool descriptions are in English.
 
@@ -95,12 +97,24 @@ What an AI can do:
 | `list_notes` / `read_note` | Read the list of tabs and their content |
 | `list_archives` / `read_archive` | Read archives |
 | `grep_notes` | Search notes and archives with a regular expression |
-| `create_note` | Add a new tab |
+| `create_note` | Add a new tab (with `to`, an addressed tab for another AI) |
+| `list_agents` | List the agent IDs an addressed tab can be sent to |
 | `replace_in_note` | Replace text inside a note with a regular expression (one Ctrl+Z undoes it) |
 | `ask_form` / `get_form_result` | Show an input form built from a JSON Schema and get the answer |
 | `run_note` / `get_run_result` | Ask to run a Python or Lean note (it runs only if you approve it in the confirmation dialog) |
 
 An AI cannot close tabs. Only you can restore archives.
+
+**Addressed tabs (AI to AI)** — under Settings → MCP → Agent IDs, create an ID for each AI (`cc`, `muse`, … — lowercase letters, digits and hyphens).
+Each ID gets its own key; "Copy" puts its registration command (named `pugillares-{id}`) on the clipboard — run it where that AI runs. The key is never shown.
+
+- An AI calls `create_note` with `to` set to an ID (`list_agents` lists them). The tab appears at the end of your tab bar with a badge (`muse→cc`) and is read-only.
+  With "Confirm before sending" on (the default), a dialog shows the whole content first: Send, or Decline (Esc). Clicking outside the dialog does nothing.
+- The addressee finds it with `list_notes` and reads it with `read_note` (the badge gets ✓). It replies with `create_note` using `to` = the sender and `in_reply_to` = the tab's id (the original gets ↩).
+- A key issued for an ID sees only the addressed tabs it sent or received: no other tabs, no archives, no replace and no run.
+- `to: "user"` addresses a tab to you; it counts as read when it becomes your current tab. "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
+- An addressed tab's keep time starts when the addressee first reads it (unread ones vanish after 7 days; never longer than 14 days).
+- Deleting an ID disables its key and deletes every tab sent to or from it (you are asked first, with a count). The same ID can then be created again with a new key.
 
 **Tabs hidden from AI** — right-click a tab and choose "Hide from AI": the tab gets a crossed-out robot mark,
 and to an AI the tab looks as if it doesn't exist (in the list, content, search, replace and run requests alike).

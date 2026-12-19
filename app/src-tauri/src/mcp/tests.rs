@@ -934,6 +934,7 @@ async fn an_agent_key_sees_only_its_own_addressed_tabs_and_none_of_the_users_too
     ] {
         let e = err(&call(&c, "create_note", args.clone()).await);
         assert!(e.starts_with(code), "{args}: {e}");
+        assert!(!e.contains("list_notes / list_archives"), "宛先の誤りにタブの一覧の案内は付けない: {e}");
     }
     assert!(h.added.lock().unwrap().is_empty() && h.replaces.lock().unwrap().is_empty() && h.run_requested.lock().unwrap().is_empty());
 

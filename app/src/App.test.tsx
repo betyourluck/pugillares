@@ -181,7 +181,7 @@ beforeEach(() => {
       if (addressedChanged === cb) addressedChanged = null;
     };
   });
-  api.listAgents.mockResolvedValue({ agents: [], retired: [], confirm_before_delivery: true });
+  api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true });
   api.onCloseRequested.mockImplementation(async (cb: typeof closeRequested) => {
     closeRequested = cb;
     return () => {};
@@ -1326,6 +1326,7 @@ describe('App', () => {
         'すべて閉じる',
         'アーカイブにしまう',
         'ファイルに書き出す',
+        '宛先を付けて送る…',
         '閉じたタブを開き直す',
       ]);
       // 一番右のタブ・まだ何も閉じていない
@@ -2046,7 +2047,7 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
 
   it('設定画面の MCP の所: 送る前に確かめるチェック・ID の一覧・登録コマンドのコピー・作る・消す (D7・D9)', async () => {
     const line = 'claude mcp add --scope user --transport http pugillares-cc http://127.0.0.1:39643/mcp --header "Authorization: Bearer secret9"';
-    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }], retired: [], confirm_before_delivery: true });
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }], confirm_before_delivery: true });
     api.agentConnectLine.mockResolvedValue(line);
     api.createAgent.mockImplementation(async (id: string, description: string) => ({ id, description, created_at_ms: 1 }));
     api.retireAgent.mockResolvedValue([note]);
@@ -2074,10 +2075,84 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'cc を消す' }));
     expect(api.retireAgent).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole('button', { name: '消す（同じ ID は二度と作れません）' }));
+    // cc が関わるタブの数を出して聞く (D7 — v46)
+    expect(await screen.findByText('cc のタブが 1 件あります（未読 1・既読と返信あり・却下 0・cc が送ったもの 0）。ID を消すと、これらのタブも消えます。残したいタブは、先にアーカイブにしまうか書き出してください。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ID とタブを消す' }));
     await waitFor(() => expect(api.retireAgent).toHaveBeenCalledWith('cc'));
     await waitFor(() => expect(screen.queryByText('Claude Code')).toBeNull());
+    // 消した名前はまた作れる (D7 — v46)
+    fireEvent.change(screen.getByLabelText('新しい ID'), { target: { value: 'cc' } });
+    fireEvent.change(screen.getByLabelText('説明'), { target: { value: '二代目' } });
+    expect((screen.getByRole('button', { name: 'ID を作る' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: '設定' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: /頼んだこと/ })).toBeNull());
+  });
+
+  it('関わるタブが無い ID は、ふつうの確かめで消す (D7)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'dots', description: 'ドッツ', created_at_ms: 0 }], confirm_before_delivery: true });
+    api.retireAgent.mockResolvedValue([note]);
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'dots を消す' }));
+    expect(await screen.findByText('dots を消すと、この ID の鍵は効かなくなります。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ID を消す' }));
+    await waitFor(() => expect(api.retireAgent).toHaveBeenCalledWith('dots'));
+  });
+
+  it('タブのメニューの「宛先を付けて送る…」: ID を選んで写しを送る。タブは切り替えない (D11 の 1)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }, { id: 'muse', description: 'ミュゼ', created_at_ms: 0 }], confirm_before_delivery: true });
+    api.sendNoteToAgent.mockImplementation(async (_id: string, to: string) => ({ ...other, id: '7a7e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', order: 7, addressed: { from: 'user', to, state: 'deliverable', state_changed_at_ms: 1 } }));
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /別のメモ/ }), { clientX: 40, clientY: 12 });
+    fireEvent.click(within(screen.getByRole('menu', { name: 'タブのメニュー' })).getByRole('menuitem', { name: '宛先を付けて送る…' }));
+    const dialog = await screen.findByRole('dialog', { name: '宛先を付けて送る' });
+    expect((within(dialog).getByRole('button', { name: '送る' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await within(dialog).findByRole('radio', { name: /muse/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '送る' }));
+    await waitFor(() => expect(api.sendNoteToAgent).toHaveBeenCalledWith(other.id, 'muse'));
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    const copy = screen.getAllByRole('tab')[2];
+    expect(copy.querySelector('.tab-addressed')?.textContent).toBe('→muse');
+    expect(copy.getAttribute('title')).toContain('別のメモ');
+    expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('muse に送りました: 別のメモ')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('AI に読ませないタブ・フォームのタブでは「宛先を付けて送る…」は灰色。ID が無ければ設定画面へ案内する (D11)', async () => {
+    const hidden: Note = { ...other, hidden_from_ai: true };
+    api.listNotes.mockResolvedValue([note, hidden]);
+    api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true });
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /別のメモ/ }), { clientX: 40, clientY: 12 });
+    expect((within(screen.getByRole('menu', { name: 'タブのメニュー' })).getByRole('menuitem', { name: '宛先を付けて送る…' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'タブのメニュー' }), { key: 'Escape' });
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /見出し/ }), { clientX: 40, clientY: 12 });
+    fireEvent.click(within(screen.getByRole('menu', { name: 'タブのメニュー' })).getByRole('menuitem', { name: '宛先を付けて送る…' }));
+    const dialog = await screen.findByRole('dialog', { name: '宛先を付けて送る' });
+    expect(await within(dialog).findByText('宛先の ID がまだありません。設定画面の MCP で作れます。')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '設定を開く' }));
+    expect(await screen.findByRole('region', { name: '設定' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('利用者宛ての届けてよいタブは、今のタブになったら既読にする。1 回だけ (D11 の 3)', async () => {
+    const toMeUnread = at('7b9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '知らせ', { from: 'muse', to: 'user', state: 'deliverable', state_changed_at_ms: 0 }, 2);
+    api.listNotes.mockResolvedValue([note, toMeUnread]);
+    api.markAddressedRead.mockImplementation(async (id: string) => ({ ...toMeUnread, id, addressed: { ...toMeUnread.addressed!, state: 'read', read_at_ms: 5 } }));
+    start();
+    const tab = await screen.findByRole('tab', { name: /知らせ/ });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.markAddressedRead).not.toHaveBeenCalled();
+    fireEvent.click(tab);
+    await waitFor(() => expect(api.markAddressedRead).toHaveBeenCalledWith(toMeUnread.id));
+    await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('muse→✓'));
+    fireEvent.click(screen.getByRole('tab', { name: /見出し/ }));
+    fireEvent.click(tab);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.markAddressedRead).toHaveBeenCalledTimes(1);
   });
 });

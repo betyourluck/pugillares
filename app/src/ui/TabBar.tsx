@@ -351,6 +351,8 @@ function menuDisabled(notes: readonly Note[], id: string, canReopen: boolean): R
   if (notes[i]?.hidden_from_ai || notes[i]?.pinned) off.add('archive');
   // 回答待ちのフォームは書き出せない (spec 01 D38 の 3 回目 — アーカイブと同じ)。固定・AI に読ませないタブは書き出せる
   if (notes[i]?.form?.status === 'pending') off.add('export');
+  // 宛先を付けて送れないのは、フォームと AI に読ませないタブ (写しは AI が読めるので印と食い違う — spec 07 D11)
+  if (notes[i]?.form || notes[i]?.hidden_from_ai) off.add('sendTo');
   return off;
 }
 

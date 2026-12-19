@@ -128,20 +128,33 @@ fn 返信は自分宛てのタブにだけ_元の送り手へ_元は返信あり
 }
 
 #[test]
-fn 消したid宛ての未読はその場で消え_既読とそのidが作ったタブは残る() {
+fn 消したidが関わるタブは状態を問わずその場で消え_ほかのタブは残る() {
     let (_t, mut s) = fresh();
     let pending = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
     let unread = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
     let read = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
     s.mark_read_by(T0, &read.id, "cc").unwrap();
     let made = send(&mut s, "cc", "muse", DeliveryState::Deliverable);
-    let mut gone = s.remove_unread_addressed_to("cc");
+    let rejected = send(&mut s, "cc", "muse", DeliveryState::PendingApproval);
+    s.reject_addressed(T0, &rejected.id).unwrap();
+    let others = send(&mut s, "muse", "dots", DeliveryState::Deliverable);
+    let mine = s.create_with_content(T0, Language::Plaintext, HOUR, "ふつう".into()).unwrap();
+    let mut gone = s.remove_addressed_involving("cc");
     gone.sort();
-    let mut want = vec![pending.id, unread.id];
+    let mut want = vec![pending.id, unread.id, read.id, made.id, rejected.id];
     want.sort();
-    assert_eq!(gone, want);
+    assert_eq!(gone, want, "宛先でも送り手でも、未読でも既読でも却下でも (D7 — 同じ名前を作り直しても読めないように)");
     let left: Vec<String> = s.list(T0).into_iter().map(|n| n.id).collect();
-    assert_eq!(left, vec![read.id, made.id]);
+    assert_eq!(left, vec![others.id, mine.id]);
+}
+
+#[test]
+fn ai_に読ませないタブは写しを送れない() {
+    let (_t, mut s) = fresh();
+    let secret = s.create_with_content(T0, Language::Plaintext, HOUR, "秘密".into()).unwrap();
+    s.set_hidden_from_ai(T0, &secret.id, true).unwrap();
+    assert_eq!(s.send_copy(T0, &secret.id, "muse").unwrap_err().code, ErrorCode::InvalidArgument, "写しは AI が読めるので、印と食い違う (D11)");
+    assert_eq!(s.list(T0).len(), 1);
 }
 
 #[test]

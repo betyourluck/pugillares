@@ -17,6 +17,7 @@ import {
 } from '../lib/prefs';
 import { DURATIONS, LANGUAGES, errorText, type Language, type McpStatus, type Note } from '../lib/types';
 import { t, type UiLanguagePref } from '../i18n';
+import type { AgentTabs } from '../lib/addressed';
 import McpSettings from './McpSettings';
 import RunSettings from './RunSettings';
 
@@ -60,9 +61,11 @@ interface Props {
   onNotes(listed: Note[]): void;
   /** 宛先の ID を消した後の期限内の全部。無いタブは消す (spec 07 D7) */
   onAgentRetired(listed: Note[]): void;
+  /** その ID が関わるタブの数 (spec 07 D7) */
+  agentTabs(id: string): AgentTabs;
 }
 
-export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose, onNotes, onAgentRetired }: Props) {
+export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, onClose, onNotes, onAgentRetired, agentTabs }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [autostartError, setAutostartError] = useState<string | null>(null);
@@ -362,7 +365,7 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             </label>
             <p className="settings-hint">{t('settings.aiSwitchHint')}</p>
           </div>
-          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} onAgentRetired={onAgentRetired} /> : <p className="settings-hint">{t('settings.mcpLoading')}</p>}
+          {mcp ? <McpSettings status={mcp} onStatus={onMcpStatus} onAgentRetired={onAgentRetired} agentTabs={agentTabs} /> : <p className="settings-hint">{t('settings.mcpLoading')}</p>}
         </section>
 
         <div className="settings-foot">

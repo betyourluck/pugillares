@@ -522,12 +522,12 @@ impl NoteStore {
         self.decide(now_ms, id, DeliveryState::Rejected)
     }
 
-    /// 消した ID 宛てでまだ読まれていないタブ (承認待ち・届けてよい) を消し、その id を返す (D7)
-    pub fn remove_unread_addressed_to(&mut self, agent: &str) -> Vec<String> {
+    /// 消した ID が宛先か送り手のタブを、状態を問わず消し、その id を返す (D7 — 同じ名前を作り直した鍵から読めないように)
+    pub fn remove_addressed_involving(&mut self, agent: &str) -> Vec<String> {
         let ids: Vec<String> = self
             .notes
             .values()
-            .filter(|n| n.addressed.as_ref().is_some_and(|a| a.to == agent && matches!(a.state, DeliveryState::PendingApproval | DeliveryState::Deliverable)))
+            .filter(|n| n.addressed.as_ref().is_some_and(|a| a.to == agent || a.from == agent))
             .map(|n| n.id.clone())
             .collect();
         ids.into_iter().filter(|id| self.delete(id).is_ok()).collect()
@@ -539,6 +539,10 @@ impl NoteStore {
         let n = self.live(now_ms, id)?.clone();
         if n.form.is_some() {
             return Err(CommandError::invalid(tr("フォームのタブは送れません", "form tabs can't be sent")));
+        }
+        // 写しは宛先の AI が読めるので、AI に読ませない印と食い違う (D11)。送るなら印を外してから
+        if n.hidden_from_ai {
+            return Err(CommandError::invalid(tr("AI に読ませないタブは送れません (印を外してから)", "tabs hidden from AI can't be sent")));
         }
         let a = NewAddressed { to: to.to_owned(), from: USER.to_owned(), state: DeliveryState::Deliverable, in_reply_to: None };
         self.create_addressed(now_ms, n.language, n.duration_ms, n.content, a)

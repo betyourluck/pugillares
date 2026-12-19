@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/tauri';
 import { errorText, type McpStatus, type Note } from '../lib/types';
 import AgentSettings from './AgentSettings';
+import type { AgentTabs } from '../lib/addressed';
 import { t } from '../i18n';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   onStatus(s: McpStatus): void;
   /** 宛先の ID を消した後の期限内の全部 (spec 07 D7) */
   onAgentRetired(listed: Note[]): void;
+  agentTabs(id: string): AgentTabs;
 }
 
 export function statusText(s: McpStatus): string {
@@ -23,7 +25,7 @@ export function statusText(s: McpStatus): string {
   }
 }
 
-export default function McpSettings({ status, onStatus, onAgentRetired }: Props) {
+export default function McpSettings({ status, onStatus, onAgentRetired, agentTabs }: Props) {
   const [port, setPort] = useState(status.state === 'off' ? '' : String(status.port));
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -124,7 +126,7 @@ export default function McpSettings({ status, onStatus, onAgentRetired }: Props)
       </div>
       {error && <p className="mcp-error">{error}</p>}
       {note && <p className="mcp-note">{note}</p>}
-      <AgentSettings onRetired={onAgentRetired} />
+      <AgentSettings onRetired={onAgentRetired} tabsOf={agentTabs} />
     </div>
   );
 }

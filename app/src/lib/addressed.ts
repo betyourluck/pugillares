@@ -16,6 +16,27 @@ export function badgeMark(state: DeliveryState): string {
   return state === 'read' ? '✓' : state === 'replied' ? '↩' : '';
 }
 
+/** ID を消す前に数えるタブ (spec 07 D7)。未読・既読と返信あり・却下 (宛先がその ID)、その ID が送ったもの */
+export interface AgentTabs {
+  unread: number;
+  done: number;
+  sent: number;
+}
+
+export function agentTabs(notes: readonly Note[], id: string): AgentTabs {
+  const t = { unread: 0, done: 0, sent: 0 };
+  for (const n of notes) {
+    const a = n.addressed;
+    if (!a) continue;
+    if (a.from === id) t.sent += 1;
+    else if (a.to === id) {
+      if (a.state === 'pending_approval' || a.state === 'deliverable') t.unread += 1;
+      else t.done += 1;
+    }
+  }
+  return t;
+}
+
 /** 確認の窓の列 (spec 07 D9): 承認待ちのタブそのもの、タブ列の順 */
 export function approvalQueue(notes: readonly Note[]): Note[] {
   return notes.filter((n) => n.addressed?.state === 'pending_approval');

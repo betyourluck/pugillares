@@ -4,7 +4,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../i18n';
 import type { CtrlSAction } from '../lib/prefs';
 
-export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'export' | 'reopen';
+export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'export' | 'sendTo' | 'reopen';
 
 const MOD = platform === 'mac' ? '⌘' : 'Ctrl+';
 const SHIFT_MOD = platform === 'mac' ? '⇧⌘' : 'Ctrl+Shift+';
@@ -29,6 +29,8 @@ const rest = (ctrlS: CtrlSAction): readonly (readonly MenuItem<TabAction>[])[] =
   [
     { action: 'archive', get label() { return t('tabMenu.archive'); }, ...(ctrlS === 'archive' ? CTRL_S : {}) },
     { action: 'export', get label() { return t('tabMenu.export'); }, ...(ctrlS === 'export' ? CTRL_S : {}) },
+    // 写しを宛先付きタブにして AI へ (spec 07 D11 の 1)
+    { action: 'sendTo', get label() { return t('tabMenu.sendTo'); } },
     { action: 'reopen', get label() { return t('tabMenu.reopen'); }, keys: `${SHIFT_MOD}T`, aria: `${ARIA_MOD}+Shift+T` },
   ],
 ];

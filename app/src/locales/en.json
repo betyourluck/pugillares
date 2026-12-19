@@ -220,7 +220,8 @@
     "unpin": "Unpin",
     "showToAi": "Show to AI",
     "hideFromAi": "Hide from AI",
-    "export": "Export to file"
+    "export": "Export to file",
+    "sendTo": "Send to an AI…"
   },
   "editorMenu": {
     "label": "Editor menu",
@@ -365,7 +366,8 @@
     "deny": "Decline",
     "denyHint": "Declining can't be undone (the tab stays, marked declined)",
     "sent": "Sent: {title}",
-    "denied": "Declined: {title}"
+    "denied": "Declined: {title}",
+    "sentTo": "Sent to {to}: {title}"
   },
   "agents": {
     "title": "Agent IDs (addressed tabs between AIs)",
@@ -377,12 +379,22 @@
     "copied": "Copied the registration command for {id}. Run it on the other AI's machine",
     "retire": "Delete",
     "retireLabel": "Delete {id}",
-    "retireWarn": "Deleting {id} disables its key, and unread tabs addressed to {id} disappear.",
-    "retireConfirm": "Delete (the same ID can never be created again)",
+    "retireWarn": "Deleting {id} disables its key.",
+    "retireConfirm": "Delete ID",
     "newId": "New ID",
     "newIdHint": "Lowercase letters, digits and hyphens, starting with a letter (e.g. claude-code)",
     "description": "Description",
     "create": "Create ID",
-    "created": "Created ID {id}. Use Copy to get its registration command"
+    "created": "Created ID {id}. Use Copy to get its registration command",
+    "retireTabs": "{id} has {total} tabs (unread {unread}, read/replied/declined {done}, sent by {id} {sent}). Deleting the ID also deletes these tabs. Archive or export any you want to keep first.",
+    "retireWithTabs": "Delete ID and tabs"
+  },
+  "sendTo": {
+    "title": "Send to an AI",
+    "hint": "A copy of this tab is sent as an addressed tab to the AI you choose. You can keep editing the original.",
+    "empty": "There are no agent IDs yet. You can create one in Settings → MCP.",
+    "openSettings": "Open Settings",
+    "send": "Send",
+    "cancel": "Cancel"
   }
 }

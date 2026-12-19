@@ -189,7 +189,7 @@ fn create_agent(state: State<'_, AppState>, id: String, description: String) -> 
 fn retire_agent(state: State<'_, AppState>, id: String) -> Result<Vec<Note>, CommandError> {
     state.agents.retire(&id)?;
     let mut store = state.notes.store();
-    store.remove_unread_addressed_to(&id);
+    store.remove_addressed_involving(&id);
     state.notes.wake.notify_one();
     Ok(store.list(system_now_ms()))
 }

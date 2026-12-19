@@ -67,7 +67,6 @@ export interface AgentEntry {
 /** data_contract commands.list_agents */
 export interface AgentList {
   agents: AgentEntry[];
-  retired: string[];
   confirm_before_delivery: boolean;
 }
 

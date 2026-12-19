@@ -3,16 +3,27 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/tauri';
 import { errorText, type AgentList, type Note } from '../lib/types';
+import type { AgentTabs } from '../lib/addressed';
 import { t } from '../i18n';
 
 interface Props {
   /** ID を消した後の期限内の全部 (その ID 宛ての未読は消えている — D7) */
   onRetired(listed: Note[]): void;
+  /** その ID が関わるタブの数 (消す前に聞く — D7) */
+  tabsOf(id: string): AgentTabs;
 }
 
 const ID_FORM = /^[a-z][a-z0-9-]{0,31}$/;
 
-export default function AgentSettings({ onRetired }: Props) {
+const tabsTotal = (c: AgentTabs) => c.unread + c.done + c.sent;
+
+/** 消す前の確かめ (D7)。関わるタブがあれば数を出し、それも消えると言う */
+function retireText(id: string, c: AgentTabs): string {
+  const total = tabsTotal(c);
+  return total > 0 ? t('agents.retireTabs', { id, total, unread: c.unread, done: c.done, sent: c.sent }) : t('agents.retireWarn', { id });
+}
+
+export default function AgentSettings({ onRetired, tabsOf }: Props) {
   const [list, setList] = useState<AgentList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -46,7 +57,7 @@ export default function AgentSettings({ onRetired }: Props) {
   };
 
   if (!list) return error ? <p className="mcp-error">{error}</p> : null;
-  const idValid = ID_FORM.test(newId) && newId !== 'user' && !list.agents.some((a) => a.id === newId) && !list.retired.includes(newId);
+  const idValid = ID_FORM.test(newId) && newId !== 'user' && !list.agents.some((a) => a.id === newId);
 
   return (
     <div className="mcp-section agent-settings">
@@ -77,7 +88,7 @@ export default function AgentSettings({ onRetired }: Props) {
               <span className="agent-desc">{a.description}</span>
               {confirmRetire === a.id ? (
                 <>
-                  <span className="mcp-warn">{t('agents.retireWarn', { id: a.id })}</span>
+                  <span className="mcp-warn">{retireText(a.id, tabsOf(a.id))}</span>
                   <button
                     className="btn btn-danger"
                     disabled={busy}
@@ -85,12 +96,12 @@ export default function AgentSettings({ onRetired }: Props) {
                       setConfirmRetire(null);
                       void act(async () => {
                         const listed = await api.retireAgent(a.id);
-                        setList((l) => l && { ...l, agents: l.agents.filter((x) => x.id !== a.id), retired: [...l.retired, a.id] });
+                        setList((l) => l && { ...l, agents: l.agents.filter((x) => x.id !== a.id) });
                         onRetired(listed);
                       });
                     }}
                   >
-                    {t('agents.retireConfirm')}
+                    {tabsTotal(tabsOf(a.id)) > 0 ? t('agents.retireWithTabs') : t('agents.retireConfirm')}
                   </button>
                   <button className="btn" onClick={() => setConfirmRetire(null)}>
                     {t('common.cancel')}

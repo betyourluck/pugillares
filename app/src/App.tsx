@@ -23,7 +23,8 @@ import {
 import { MacroRepeat } from './ui/MacroRepeat';
 import { RunApproval } from './ui/RunApproval';
 import { AddressedApproval } from './ui/AddressedApproval';
-import { approvalQueue } from './lib/addressed';
+import { agentTabs, approvalQueue, USER } from './lib/addressed';
+import { SendToAgent } from './ui/SendToAgent';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
@@ -96,6 +97,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   /** キーマクロ (spec 01 D23): 記録中か・回数を聞く窓を出しているか */
   const [macroRecording, setMacroRecording] = useState(false);
   const [askRepeat, setAskRepeat] = useState(false);
+  /** 「宛先を付けて送る…」の窓を開いているタブ (spec 07 D11 の 1) */
+  const [sendFrom, setSendFrom] = useState<string | null>(null);
   /** AI の実行の頼み (spec 05 D7)。1 つずつ確認の窓に出す */
   const [runAsks, setRunAsks] = useState<RunRequested[]>([]);
   const runAsksRef = useRef(runAsks);
@@ -599,6 +602,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     else if (action === 'closeAll') void closeNotes(ids.filter((x) => closable.has(x)));
     else if (action === 'archive') void archiveNote(id);
     else if (action === 'export') void exportNote(id);
+    else if (action === 'sendTo') setSendFrom(id);
     else void restoreClosed();
   };
 
@@ -997,6 +1001,28 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   // 宛先付きタブの送る前の確認 (spec 07 D3・D9)。列は承認待ちのタブそのもの。答えた (答えに行った) タブは出し直さない
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const addressedAsk = approval ? undefined : approvalQueue(notes).find((n) => !answered.has(n.id));
+  /** タブの写しを宛先付きで送る (D11 の 1)。書きかけを保存してから。写しは末尾に足し、切り替えない */
+  const sendToAgent = async (id: string, to: string) => {
+    setSendFrom(null);
+    const n = notesRef.current.find((x) => x.id === id);
+    try {
+      await hostRef.current?.flush(id);
+      const copy = await api.sendNoteToAgent(id, to);
+      setNotes((ns) => [...ns, copy]);
+      say(t('addressed.sentTo', { to, title: noteTitle(n?.title ?? copy.title) }));
+    } catch (e) {
+      fail(errorText(e));
+    }
+    hostRef.current?.focus();
+  };
+  // 利用者宛てのタブは、今のタブになったら既読 (D11 の 3 — 起動して開いた時も)。1 回だけ頼む
+  const readAsked = useRef(new Set<string>());
+  const unreadToMe = active?.addressed?.to === USER && active.addressed.state === 'deliverable' ? active.id : null;
+  useEffect(() => {
+    if (!unreadToMe || readAsked.current.has(unreadToMe)) return;
+    readAsked.current.add(unreadToMe);
+    api.markAddressedRead(unreadToMe).then(replaceNote, (e) => fail(errorText(e)));
+  }, [unreadToMe, replaceNote, fail]);
   const answerAddressed = async (n: Note, send: boolean) => {
     setAnswered((s) => new Set(s).add(n.id));
     try {
@@ -1209,6 +1235,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               const gone = notesRef.current.filter((n) => !kept.has(n.id)).map((n) => n.id);
               if (gone.length > 0) removeLocal(gone);
             }}
+            agentTabs={(id) => agentTabs(notesRef.current, id)}
           />
         </Suspense>
       )}
@@ -1322,6 +1349,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           language={LANGUAGES.find((l) => l.value === addressedAsk.language)?.label ?? addressedAsk.language}
           onSend={() => void answerAddressed(addressedAsk, true)}
           onDeny={() => void answerAddressed(addressedAsk, false)}
+        />
+      )}
+      {sendFrom && (
+        <SendToAgent
+          onSend={(to) => void sendToAgent(sendFrom, to)}
+          onOpenSettings={() => {
+            setSendFrom(null);
+            openSettings('mcp');
+          }}
+          onCancel={() => {
+            setSendFrom(null);
+            hostRef.current?.focus();
+          }}
         />
       )}
       {askRepeat && (

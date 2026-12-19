@@ -1,6 +1,6 @@
 //! 宛先の ID と鍵 (data_contract AgentId — spec 07 D7・D9・D10)。
 //!
-//! `{app_data_dir}/mcp_agents.json` に ID の一覧・消した ID (墓標)・送る前に確かめるか、`{app_data_dir}/mcp_agent_tokens/<id>` に鍵。
+//! `{app_data_dir}/mcp_agents.json` に ID の一覧・送る前に確かめるか (消した ID は一覧から外すだけ — spec 07 D7、v46)、`{app_data_dir}/mcp_agent_tokens/<id>` に鍵。
 //! 読めない・形が違うときは ID の鍵を全部断り (利用者の鍵は通す)、上書きしない (McpSettings と同じ — Fuseforks #70)。
 //! 鍵はログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)。
 
@@ -33,8 +33,9 @@ pub struct AgentEntry {
 struct AgentsFile {
     #[serde(default)]
     agents: Vec<AgentEntry>,
-    #[serde(default)]
-    retired: Vec<String>,
+    /// v46 より前の墓標。読んで捨てる (書かない) — 消した ID はまた作れる (spec 07 D7)
+    #[serde(default, rename = "retired", skip_serializing)]
+    _legacy_retired: Vec<String>,
     /// 送る前に確かめる (spec 07 D9 — 既定オン)
     #[serde(default = "yes")]
     confirm_before_delivery: bool,
@@ -46,7 +47,7 @@ fn yes() -> bool {
 
 impl Default for AgentsFile {
     fn default() -> Self {
-        Self { agents: Vec::new(), retired: Vec::new(), confirm_before_delivery: true }
+        Self { agents: Vec::new(), _legacy_retired: Vec::new(), confirm_before_delivery: true }
     }
 }
 
@@ -54,7 +55,6 @@ impl Default for AgentsFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentList {
     pub agents: Vec<AgentEntry>,
-    pub retired: Vec<String>,
     pub confirm_before_delivery: bool,
 }
 
@@ -103,7 +103,7 @@ impl Agents {
     pub fn list(&self) -> Result<AgentList, CommandError> {
         let mut f = self.file()?;
         f.agents.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(AgentList { agents: f.agents, retired: f.retired, confirm_before_delivery: f.confirm_before_delivery })
+        Ok(AgentList { agents: f.agents, confirm_before_delivery: f.confirm_before_delivery })
     }
 
     /// 今ある ID か (消した ID は無い)
@@ -132,10 +132,10 @@ impl Agents {
         }
         let mut inner = self.lock();
         let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
-        if id == USER || f.retired.iter().any(|r| r == id) || f.agents.iter().any(|a| a.id == id) {
+        if id == USER || f.agents.iter().any(|a| a.id == id) {
             return Err(CommandError::invalid(tr(
-                format!("ID {id} は使えません (予約・使用中・消した ID は作れません)"),
-                format!("the ID {id} can't be used (reserved, in use, or retired)"),
+                format!("ID {id} は使えません (予約か、もうあります)"),
+                format!("the ID {id} can't be used (reserved or already exists)"),
             )));
         }
         let token = Token::reset(&token_path(&self.dir, id))?;
@@ -147,7 +147,7 @@ impl Agents {
         Ok(entry)
     }
 
-    /// ID を消す (spec 07 D7)。鍵を効かなくし、墓標を残す。宛先付きタブの片付けは呼ぶ側 (NoteStore::remove_unread_addressed_to)
+    /// ID を消す (spec 07 D7)。鍵を効かなくし、一覧から外す (同じ名前はまた作れる)。宛先付きタブの片付けは呼ぶ側 (NoteStore::remove_addressed_involving)
     pub fn retire(&self, id: &str) -> Result<(), CommandError> {
         let mut inner = self.lock();
         let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
@@ -155,7 +155,6 @@ impl Agents {
             return Err(CommandError::invalid(tr(format!("ID {id} はありません"), format!("there is no ID {id}"))));
         };
         f.agents.remove(at);
-        f.retired.push(id.to_owned());
         write_file(&self.dir, &f)?;
         inner.file = Ok(f);
         inner.tokens.retain(|(t, _)| t != id);
@@ -233,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn 作ったidは鍵で見分けられ_消すと鍵が効かず_同じidは二度と作れない() {
+    fn 作ったidは鍵で見分けられ_消すと鍵が効かず_同じidは新しい鍵で作り直せる() {
         let tmp = tempfile::tempdir().unwrap();
         let a = Agents::load(tmp.path().to_path_buf());
         assert!(a.list().unwrap().confirm_before_delivery, "確認の既定はオン (spec 07 D9)");
@@ -255,11 +254,22 @@ mod tests {
         a.retire("muse").unwrap();
         assert_eq!(a.authenticate(&bearer(&tm)), None);
         assert!(!token_path(tmp.path(), "muse").exists(), "鍵のファイルも消す");
-        assert_eq!(a.list().unwrap().retired, ["muse"]);
         assert!(!a.exists("muse").unwrap() && a.exists("cc").unwrap());
-        for id in ["muse", "cc", "user"] {
-            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 消した・ある・予約");
+        for id in ["cc", "user"] {
+            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: ある・予約");
         }
+        // 消した名前はまた作れる。鍵は出し直す (D7 — v46)
+        a.create(T0, "muse", "二代目").unwrap();
+        let tm2 = a.token_of("muse");
+        assert_ne!(tm2, tm);
+        assert_eq!(a.authenticate(&bearer(&tm)), None, "前の鍵は効かない");
+        assert_eq!(a.authenticate(&bearer(&tm2)).as_deref(), Some("muse"));
+        // v46 より前のファイルの retired は読んで捨てる (ID の鍵を全部断る壊れたファイル扱いにしない)
+        std::fs::write(tmp.path().join("mcp_agents.json"), r#"{"agents":[],"retired":["old"],"confirm_before_delivery":true}"#).unwrap();
+        let legacy = Agents::load(tmp.path().to_path_buf());
+        assert!(legacy.list().is_ok());
+        legacy.create(T0, "old", "x").unwrap();
+        assert!(!std::fs::read_to_string(tmp.path().join("mcp_agents.json")).unwrap().contains("retired"), "書くときは retired を持たない");
         for id in ["Muse", "1a", ""] {
             assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 形が違う");
         }

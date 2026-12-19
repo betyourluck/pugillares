@@ -361,8 +361,9 @@ fn ok_json(value: &impl Serialize) -> Result<CallToolResult, ErrorData> {
 }
 
 fn failure(e: &CommandError) -> Result<CallToolResult, ErrorData> {
+    // 宛先が無いときの文は list_agents を案内しているので、タブの一覧の案内は足さない
     let hint = match e.code {
-        ErrorCode::NotFound | ErrorCode::Expired => " (check the current list with list_notes / list_archives)",
+        ErrorCode::NotFound | ErrorCode::Expired if !e.message.en.contains("list_agents") => " (check the current list with list_notes / list_archives)",
         _ => "",
     };
     Ok(CallToolResult::error(vec![ContentBlock::text(format!("{}: {}{hint}", e.code.as_str(), e.message.en))]))
