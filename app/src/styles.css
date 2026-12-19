@@ -1781,6 +1781,24 @@ body.resizing {
   cursor: default;
 }
 
+/* 往復の上限の札 (spec 07 D21)。送れるようになるまで出したまま。失敗と同じ赤 */
+.rate-badge {
+  flex: none;
+  border: 1px solid var(--danger-color);
+  background: none;
+  padding: 0 6px;
+  margin-right: 6px;
+  font: inherit;
+  color: var(--danger-color);
+  cursor: pointer;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.rate-badge:hover {
+  background: var(--bg-hover);
+}
+
 /* 状態欄の失敗の知らせ (spec 01 D17) */
 .message.error {
   color: var(--danger-color);

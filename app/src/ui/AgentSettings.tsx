@@ -8,8 +8,8 @@ import type { AgentTabs } from '../lib/addressed';
 import { t } from '../i18n';
 
 interface Props {
-  /** ID を消した後の期限内の全部 (その ID 宛ての未読は消えている — D7) */
-  onRetired(listed: Note[]): void;
+  /** ID を消した後の期限内の全部 (その ID 宛ての未読は消えている — D7) と、消した ID (その ID の上限の札も消す — D21) */
+  onRetired(listed: Note[], id: string): void;
   /** その ID が関わるタブの数 (消す前に聞く — D7) */
   tabsOf(id: string): AgentTabs;
 }
@@ -172,7 +172,7 @@ export default function AgentSettings({ onRetired, tabsOf }: Props) {
                       void act(async () => {
                         const listed = await api.retireAgent(a.id);
                         setList((l) => l && { ...l, agents: l.agents.filter((x) => x.id !== a.id) });
-                        onRetired(listed);
+                        onRetired(listed, a.id);
                       });
                     }}
                   >

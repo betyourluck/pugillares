@@ -121,7 +121,7 @@ An AI cannot close tabs. Only you can restore archives.
 - An AI can't see tabs addressed to it until you approve them. An ID that is switched off keeps its addressed tabs waiting.
 - `to: "user"` addresses a tab to you; it counts as read when it is your current tab and the window is in front (not while it's hidden in the tray). "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
 - An addressed tab's keep time starts when the addressee first reads it (unread ones vanish after 7 days; never longer than 14 days).
-- Each ID can create at most 30 addressed tabs an hour (replies, pending and denied ones count too). Past that, `create_note` answers `rate_limited` with how many minutes to wait, and the status bar tells you. Tabs you send from the screen don't count.
+- Each ID can create at most 30 addressed tabs an hour (replies, pending and denied ones count too). Past that, `create_note` answers `rate_limited` with how many minutes to wait, and a red badge (e.g. `cc at limit · 25 min`) stays in the status bar, left of `● MCP`, until that ID can send again. Click it to open AI connections, where you can turn the ID off. Tabs you send from the screen don't count.
 - Deleting an ID disables its key and deletes every tab sent to or from it (you are asked first, with a count). The same ID can then be created again with a new key.
 
 **Notifications for addressed tabs (for a program that wakes an AI)** — a program can keep a connection open to `GET http://127.0.0.1:39643/events`

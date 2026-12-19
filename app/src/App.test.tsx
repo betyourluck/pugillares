@@ -2273,12 +2273,44 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
       focused.mockRestore();
     }
   });
-  it('往復の上限で断ったら、状態欄に赤で出す (spec 07 D20)', async () => {
+  it('往復の上限で断ったら、状態欄に札を出したまま。3 秒の文は出さず、AI がタブを足しても流されない。押すと AI の接続 (spec 07 D21)', async () => {
     start();
     await screen.findByRole('tab', { name: /見出し/ });
     await waitFor(() => expect(rateLimited).not.toBeNull());
     act(() => rateLimited!({ from: 'muse', retry_after_ms: 25 * 60_000 }));
-    const msg = await screen.findByText('muse の送る数が上限に達しました（1 時間に 30 枚）。あと 25 分で送れます');
-    expect(msg.classList.contains('error')).toBe(true);
+    const badge = await screen.findByRole('button', { name: 'muse 上限・あと 25 分' });
+    expect(badge.classList.contains('rate-badge')).toBe(true);
+    expect(badge.getAttribute('title')).toBe('muse は直近 1 時間に宛先付きタブを 30 枚作りました。あと 25 分で送れます（押すと AI の接続）');
+    expect(screen.queryByText(/送る数が上限に達しました/)).toBeNull();
+    // 状態欄の文 (AI がタブを足しました) が出ても札は残る
+    act(() => noteAdded!({ ...note, id: '6a7e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'AI のメモ', content: 'AI のメモ', order: 9 }));
+    await screen.findByText(/AI のメモ/, { selector: '.message' });
+    expect(screen.getByRole('button', { name: 'muse 上限・あと 25 分' })).toBeTruthy();
+    fireEvent.click(badge);
+    expect(await screen.findByRole('dialog', { name: 'AI の接続' })).toBeTruthy();
+  });
+
+  it('上限の札は、送れるようになる時刻に自分で消える (spec 07 D21)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(rateLimited).not.toBeNull());
+    act(() => rateLimited!({ from: 'cc', retry_after_ms: 80 }));
+    await screen.findByRole('button', { name: 'cc 上限・あと 1 分' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /cc 上限/ })).toBeNull());
+  });
+
+  it('ID を消したら、その ID の上限の札も消す (spec 07 D21)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'dots', description: 'ドッツ', created_at_ms: 0, enabled: true }], confirm_before_delivery: true, unnamed_key: false });
+    api.retireAgent.mockResolvedValue([note]);
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(rateLimited).not.toBeNull());
+    act(() => rateLimited!({ from: 'dots', retry_after_ms: 25 * 60_000 }));
+    await screen.findByRole('button', { name: 'dots 上限・あと 25 分' });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'dots を消す' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ID を消す' }));
+    await waitFor(() => expect(api.retireAgent).toHaveBeenCalledWith('dots'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /dots 上限/ })).toBeNull());
   });
 });

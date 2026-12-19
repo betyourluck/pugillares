@@ -59,8 +59,8 @@ interface Props {
   onClose(): void;
   /** 固定で期限なし (spec 01 D38) を変えたあと、Rust が揃えたメモの一覧 */
   onNotes(listed: Note[]): void;
-  /** 宛先の ID を消した後の期限内の全部。無いタブは消す (spec 07 D7) */
-  onAgentRetired(listed: Note[]): void;
+  /** 宛先の ID を消した後の期限内の全部。無いタブは消す (spec 07 D7)。消した ID の上限の札も消す (D21) */
+  onAgentRetired(listed: Note[], id: string): void;
   /** その ID が関わるタブの数 (spec 07 D7) */
   agentTabs(id: string): AgentTabs;
 }

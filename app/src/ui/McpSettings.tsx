@@ -9,8 +9,8 @@ import { t } from '../i18n';
 interface Props {
   status: McpStatus;
   onStatus(s: McpStatus): void;
-  /** 宛先の ID を消した後の期限内の全部 (spec 07 D7) */
-  onAgentRetired(listed: Note[]): void;
+  /** 宛先の ID を消した後の期限内の全部 (spec 07 D7) と、消した ID (D21) */
+  onAgentRetired(listed: Note[], id: string): void;
   agentTabs(id: string): AgentTabs;
 }
 

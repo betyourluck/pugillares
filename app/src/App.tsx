@@ -35,6 +35,7 @@ import type { SettingsSection } from './ui/SettingsPage';
 import type { RunView } from './ui/RunPane';
 import { collectMarks, mark } from './lib/bench';
 import { burningIds, formatRemaining, nextIgnition } from './lib/time';
+import { ADDRESSED_PER_HOUR, addRateBadge, liveRateBadges, minutesLeft, nextRateTick, type RateBadge } from './lib/rateBadge';
 import { readDroppedText } from './lib/dropped';
 
 const Preview = lazy(() => import('./preview/Preview'));
@@ -125,6 +126,23 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   /** AI の接続の窓 (spec 07 D14) */
   const [showAgents, setShowAgents] = useState(false);
+  // 往復の上限の札 (spec 07 D21)。送れるようになる時刻まで状態欄に出したまま。rateTick は描き直しの合図 (中では使わず Date.now() を読む)
+  const [rateBadges, setRateBadges] = useState<RateBadge[]>([]);
+  const [rateTick, setRateTick] = useState(0);
+  useEffect(() => {
+    if (rateBadges.length === 0) return;
+    const now = Date.now();
+    const live = liveRateBadges(rateBadges, now);
+    if (live.length !== rateBadges.length) {
+      setRateBadges(live);
+      return;
+    }
+    // 札がある間だけ、どれかの分が減るか消える時刻にタイマーを 1 つ
+    const wait = nextRateTick(live, now);
+    if (wait === null) return;
+    const timer = setTimeout(() => setRateTick((x) => x + 1), wait);
+    return () => clearTimeout(timer);
+  }, [rateBadges, rateTick]);
   /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   /** タブの火 (spec 01 D37) を決め直す合図。火がつく時刻にタイマーが進める */
@@ -756,8 +774,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       .catch(() => {});
     api
       .onAddressedRateLimited(({ from, retry_after_ms }) =>
-        // 往復の上限 (spec 07 D20)。断ったことなので失敗と同じ赤
-        fail(t('addressed.rateLimited', { from, n: 30, min: Math.max(1, Math.ceil(retry_after_ms / 60_000)) })),
+        // 往復の上限 (spec 07 D20)。3 秒の文ではなく、送れるようになる時刻まで札を出したまま (D21)
+        setRateBadges((l) => addRateBadge(l, from, Date.now() + retry_after_ms)),
       )
       .then(keep)
       .catch(() => {});
@@ -1251,7 +1269,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             focus={settingsFocus}
             onClose={() => setShowSettings(false)}
             onNotes={takeListed}
-            onAgentRetired={(listed) => {
+            onAgentRetired={(listed, id) => {
+              setRateBadges((l) => l.filter((b) => b.from !== id));
               const kept = new Set(listed.map((n) => n.id));
               const gone = notesRef.current.filter((n) => !kept.has(n.id)).map((n) => n.id);
               if (gone.length > 0) removeLocal(gone);
@@ -1342,6 +1361,20 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
             </>
           )}
         </span>
+        {/* 往復の上限の札 (spec 07 D21)。押すと AI の接続 — 暴走ならそこで ID を OFF にできる (D14) */}
+        {rateBadges.map((b) => {
+          const min = minutesLeft(b, Date.now());
+          return (
+            <button
+              key={b.from}
+              className="rate-badge"
+              onClick={() => setShowAgents(true)}
+              title={t('addressed.rateBadgeTitle', { from: b.from, n: ADDRESSED_PER_HOUR, min })}
+            >
+              {t('addressed.rateBadge', { from: b.from, min })}
+            </button>
+          );
+        })}
         {mcp && (
           <button className={`mcp-badge ${mcp.state}`} onClick={() => openSettings('mcp')} title={mcpTitle(mcp)}>
             ● MCP

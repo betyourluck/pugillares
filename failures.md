@@ -212,3 +212,9 @@
 - **真因**: テストは CSS を `readFileSync` で読み、改行を `\n` と決めてセレクタを探す。D38 で足したテストだけが 2 行にまたがるセレクタ（`…> .field,\n…> .countdown`）を探していた。GitHub の Windows のランナーは `core.autocrlf` で取り出すので、CSS の改行が CRLF になり見つからない。手元の作業コピーは LF なので通る。
 - **処方**: テストが読んだ所で `\r\n` を `\n` にそろえる。CSS を CRLF にして手元で赤を再現 → 緑。
 - **一般化**: ファイルの字を読んで確かめるテストは、改行を読んだ所でそろえる。手元で通っても、取り出し方の違う機械では改行が変わる。CI の結果は push のたびに見る — 配布の workflow が別に流れると、落ちていても版は出てしまう。
+
+## #19 実機の確かめのために起動した版で、AI の鍵が 401 になり、メモも ID も空だった（2026-12-20, spec 07 D21）
+- **症状**: D21 を実機で確かめるとき、Neo が「`app\src-tauri\target\release\pugillares.exe` を起動して」と案内した。起動するとタブは空で、cc の `create_note` は `rejected the Authorization header`（401）。Claude Code の pugillares は needs_auth になり、セッションをつなぎ直すまで呼べなかった。
+- **真因**: その実行ファイルは、直前に起動時間を測るため `bench/app-startup/build.ps1` で作ったもの。計測の版は利用者のメモに触らないよう `conf/*.json` で別の identifier にしてあり、置き場所（app_data_dir）が違う — メモも `mcp_agents.json` も無いので、ID の鍵はどれも知らない鍵になる。`target\release` は `npx tauri build --no-bundle` の置き場所でもあり、最後にどちらで作ったかは名前から分からない。
+- **処方**: 利用者が `npx tauri dev`（本物の identifier）で起動し直した。実機の確かめには、本物の identifier の版（`npx tauri dev`、または `npx tauri build --no-bundle` を作り直した後の `target\release`）を使う。
+- **一般化**: 計測のビルドの後の `target\release\pugillares.exe` は計測の版（#16 も同じ置き場所の取り違え）。実機の確かめに案内する前に、何で作った実行ファイルかを確かめる。AI の鍵が 401・タブが空なら、まず identifier の違う版を疑う — 利用者のメモが消えたのではない。

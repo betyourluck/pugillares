@@ -362,7 +362,8 @@
     "sent": "送りました: {title}",
     "denied": "断りました: {title}",
     "sentTo": "{to} に送りました: {title}",
-    "rateLimited": "{from} の送る数が上限に達しました（1 時間に {n} 枚）。あと {min} 分で送れます"
+    "rateBadge": "{from} 上限・あと {min} 分",
+    "rateBadgeTitle": "{from} は直近 1 時間に宛先付きタブを {n} 枚作りました。あと {min} 分で送れます（押すと AI の接続）"
   },
   "agents": {
     "title": "AI ごとの ID と鍵",

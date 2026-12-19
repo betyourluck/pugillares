@@ -362,7 +362,8 @@
     "sent": "Sent: {title}",
     "denied": "Declined: {title}",
     "sentTo": "Sent to {to}: {title}",
-    "rateLimited": "{from} hit the sending limit ({n} tabs an hour). It can send again in {min} min"
+    "rateBadge": "{from} at limit · {min} min",
+    "rateBadgeTitle": "{from} created {n} addressed tabs in the last hour. It can send again in {min} min (click for AI connections)"
   },
   "agents": {
     "title": "An ID and key for each AI",
