@@ -361,7 +361,8 @@
     "denyHint": "断ると取り消せません（タブは却下の札で残ります）",
     "sent": "送りました: {title}",
     "denied": "断りました: {title}",
-    "sentTo": "{to} に送りました: {title}"
+    "sentTo": "{to} に送りました: {title}",
+    "rateLimited": "{from} の送る数が上限に達しました（1 時間に {n} 枚）。あと {min} 分で送れます"
   },
   "agents": {
     "title": "AI ごとの ID と鍵",

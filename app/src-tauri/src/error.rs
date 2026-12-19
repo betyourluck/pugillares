@@ -15,6 +15,8 @@ pub enum ErrorCode {
     Unavailable,
     /// この鍵では使えない道具 (宛先の ID の鍵 — spec 07 D6)
     PermissionDenied,
+    /// 送り手の ID が直近 1 時間に宛先付きタブを上限まで作った (spec 07 D20)
+    RateLimited,
 }
 
 impl ErrorCode {
@@ -27,6 +29,7 @@ impl ErrorCode {
             ErrorCode::Io => "io",
             ErrorCode::Unavailable => "unavailable",
             ErrorCode::PermissionDenied => "permission_denied",
+            ErrorCode::RateLimited => "rate_limited",
         }
     }
 }

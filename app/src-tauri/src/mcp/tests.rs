@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use super::server::McpServer;
 use super::token::Token;
 use super::agents::Agents;
-use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
+use super::{Asks, McpHost, McpStatus, OnStatus, RateLimited, RateNotices, ReplaceRequest, RunRequested, RunRequests, Screen};
 use crate::run::{RunResult, Stream};
 use crate::note::{DeliveryState, Language, Note};
 use crate::notes::Notes;
@@ -44,6 +44,8 @@ struct Harness {
     approvals: Arc<Mutex<Vec<String>>>,
     /// 画面に知らせた宛先の状態の変化 (spec 07 — 札をそろえる)
     changed: Arc<Mutex<Vec<(String, DeliveryState)>>>,
+    /// 画面に知らせた往復の上限 (spec 07 D20)
+    limited: Arc<Mutex<Vec<RateLimited>>>,
 }
 
 fn harness() -> Harness {
@@ -65,6 +67,7 @@ fn harness() -> Harness {
         agents,
         approvals: Arc::new(Mutex::new(Vec::new())),
         changed: Arc::new(Mutex::new(Vec::new())),
+        limited: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
@@ -101,6 +104,11 @@ impl Harness {
                 let seen = self.changed.clone();
                 Arc::new(move |n: &Note| seen.lock().unwrap().push((n.id.clone(), n.addressed.as_ref().unwrap().state)))
             },
+            on_rate_limited: {
+                let seen = self.limited.clone();
+                Arc::new(move |r: &RateLimited| seen.lock().unwrap().push(r.clone()))
+            },
+            rate_notices: Arc::new(RateNotices::default()),
         }
     }
 
@@ -1254,4 +1262,38 @@ async fn turning_mcp_off_closes_the_event_streams() {
     settings(dir.path(), r#"{"enabled":false,"port":0}"#);
     host.apply().await;
     sse.closed().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_id_that_made_30_addressed_tabs_in_the_last_hour_is_refused_and_the_screen_hears_it_once() {
+    let h = harness();
+    let cc_key = agent(&h, "cc");
+    agent(&h, "muse");
+    let now = system_now_ms();
+    let mut ids = Vec::new();
+    for _ in 0..crate::store::ADDRESSED_PER_HOUR {
+        let a = NewAddressed { to: "muse".into(), from: "cc".into(), state: DeliveryState::Deliverable, in_reply_to: None };
+        ids.push(h.notes.store().create_addressed(now, Language::Markdown, 3_600_000, "# 指令\nx".into(), a).unwrap().id);
+    }
+    let (server, _) = h.server().await;
+    let cc = client(server.port(), &cc_key).await;
+
+    let e = err(&call(&cc, "create_note", json!({ "content": "# 31 枚目", "to": "muse" })).await);
+    assert!(e.starts_with("rate_limited: "), "spec 07 D20: {e}");
+    let e = err(&call(&cc, "create_note", json!({ "content": "# 32 枚目", "to": "muse" })).await);
+    assert!(e.starts_with("rate_limited: "));
+    ok(&call(&cc, "create_note", json!({ "content": "宛先の無いメモは数えない" })).await);
+    {
+        let limited = h.limited.lock().unwrap();
+        assert_eq!(limited.len(), 1, "同じ ID には 1 回だけ知らせる");
+        assert_eq!(limited[0].from, "cc");
+        assert!(limited[0].retry_after_ms > 0 && limited[0].retry_after_ms <= 3_600_000);
+    }
+    assert!(h.approvals.lock().unwrap().is_empty(), "断ったタブは確認の窓に出さない");
+
+    h.notes.store().delete(&ids[0]).unwrap();
+    ok(&call(&cc, "create_note", json!({ "content": "# 閉じた分だけ送れる", "to": "muse" })).await);
+    let e = err(&call(&cc, "create_note", json!({ "content": "# また上限", "to": "muse" })).await);
+    assert!(e.starts_with("rate_limited: "));
+    assert_eq!(h.limited.lock().unwrap().len(), 2, "送れた後にまた上限に当たったら、もう一度知らせる");
 }

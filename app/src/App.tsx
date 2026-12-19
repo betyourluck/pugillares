@@ -755,6 +755,13 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
       .then(keep)
       .catch(() => {});
     api
+      .onAddressedRateLimited(({ from, retry_after_ms }) =>
+        // 往復の上限 (spec 07 D20)。断ったことなので失敗と同じ赤
+        fail(t('addressed.rateLimited', { from, n: 30, min: Math.max(1, Math.ceil(retry_after_ms / 60_000)) })),
+      )
+      .then(keep)
+      .catch(() => {});
+    api
       .onRunRequested((r) => setRunAsks((q) => [...q, r]))
       .then(keep)
       .catch(() => {});

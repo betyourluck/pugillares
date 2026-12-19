@@ -12,7 +12,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -77,6 +77,35 @@ pub struct Screen {
     pub on_approval: OnApproval,
     /// AI の操作で宛先付きタブの状態が変わった (data_contract events.addressed_changed)。画面は札をそろえる
     pub on_changed: OnApproval,
+    /// 往復の上限で断った (data_contract events.addressed_rate_limited — spec 07 D20)。画面は状態欄に出す
+    pub on_rate_limited: OnRateLimited,
+    /// 上限を知らせた ID の控え。同じ ID には、送れるようになるまで 1 回だけ知らせる
+    pub rate_notices: Arc<RateNotices>,
+}
+
+pub type OnRateLimited = Arc<dyn Fn(&RateLimited) + Send + Sync>;
+
+/// data_contract events.addressed_rate_limited (spec 07 D20)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RateLimited {
+    pub from: String,
+    pub retry_after_ms: i64,
+}
+
+/// 往復の上限を画面に知らせた ID (spec 07 D20)。メモリの中だけ — 再起動で忘れても、知らせがもう 1 回出るだけ
+#[derive(Debug, Default)]
+pub struct RateNotices(Mutex<HashSet<String>>);
+
+impl RateNotices {
+    /// from を上限で断った。まだ知らせていなければ true (知らせる)
+    pub fn refused(&self, from: &str) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(from.to_owned())
+    }
+
+    /// from が宛先付きタブを作れた。次に上限に当たったらまた知らせる
+    pub fn sent(&self, from: &str) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(from);
+    }
 }
 
 pub type OnRunRequest = Arc<dyn Fn(&RunRequested) + Send + Sync>;

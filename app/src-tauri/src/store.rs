@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::archive::{self, ArchiveResult};
-use crate::error::CommandError;
+use crate::error::{CommandError, ErrorCode};
 use crate::i18n::tr;
 use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note, USER};
 
@@ -33,6 +33,10 @@ pub struct NewAddressed {
     /// 返信の元のタブ (D12)。元が from 宛てで、to が元の送り手でなければ断る
     pub in_reply_to: Option<String>,
 }
+
+/// 往復の上限 (spec 07 D20)。送り手の ID ごとに、直近 1 時間に作れる宛先付きタブの数
+pub const ADDRESSED_PER_HOUR: usize = 30;
+const ADDRESSED_RATE_WINDOW_MS: i64 = 3_600_000;
 
 pub struct NoteStore {
     dir: PathBuf,
@@ -443,9 +447,38 @@ impl NoteStore {
 
     // --- 宛先付きタブ (spec 07) ---
 
+    /// 往復の上限 (D20)。送り手の ID が直近 1 時間に作った宛先付きタブ (今あるタブ — 返信・承認待ち・断られたものも) が上限に達していれば、
+    /// あと何 ms で 1 枚送れるか。利用者 (画面から送る写し) は数えない
+    pub fn addressed_retry_after_ms(&self, now_ms: i64, from: &str) -> Option<i64> {
+        if from == USER {
+            return None;
+        }
+        let since = now_ms - ADDRESSED_RATE_WINDOW_MS;
+        let mut made: Vec<i64> = self
+            .list(now_ms)
+            .into_iter()
+            .filter(|n| n.addressed.as_ref().is_some_and(|a| a.from == from) && n.created_at_ms > since)
+            .map(|n| n.created_at_ms)
+            .collect();
+        if made.len() < ADDRESSED_PER_HOUR {
+            return None;
+        }
+        made.sort_unstable();
+        // この 1 枚が窓を出れば、上限を 1 つ下回る
+        Some(made[made.len() - ADDRESSED_PER_HOUR] + ADDRESSED_RATE_WINDOW_MS - now_ms)
+    }
+
     /// 宛先付きタブを末尾に足す (MCP の create_note に to が付いたとき)。本文の検査は create_with_content と同じ。
     /// 返信 (in_reply_to) なら、作れてから元のタブを 返信あり にする (D12)
     pub fn create_addressed(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String, a: NewAddressed) -> Result<Note, CommandError> {
+        if let Some(wait) = self.addressed_retry_after_ms(now_ms, &a.from) {
+            let min = (wait + 59_999) / 60_000;
+            let (from, n) = (&a.from, ADDRESSED_PER_HOUR);
+            return Err(CommandError::new(ErrorCode::RateLimited, tr(
+                format!("{from} は直近 1 時間に宛先付きタブを {n} 枚作りました (上限)。あと {min} 分で送れます"),
+                format!("{from} created {n} addressed tabs in the last hour (the limit); try again in {min} min"),
+            )));
+        }
         if a.to == a.from {
             return Err(CommandError::invalid(tr("自分宛てには送れません", "can't send a note to yourself")));
         }

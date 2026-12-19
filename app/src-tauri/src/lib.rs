@@ -56,6 +56,8 @@ pub const EVENT_RUN_REQUESTED: &str = "run_requested";
 pub const EVENT_ADDRESSED_APPROVAL_REQUESTED: &str = "addressed_approval_requested";
 /// data_contract events.addressed_changed (spec 07 — 既読を画面の札に)
 pub const EVENT_ADDRESSED_CHANGED: &str = "addressed_changed";
+/// data_contract events.addressed_rate_limited (spec 07 D20 — 往復の上限で断った)
+pub const EVENT_ADDRESSED_RATE_LIMITED: &str = "addressed_rate_limited";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
@@ -577,6 +579,7 @@ pub fn run() {
             let asks = Arc::new(Asks::default());
             let approval_to = app.handle().clone();
             let changed_to = app.handle().clone();
+            let limited_to = app.handle().clone();
             let agents = Arc::new(Agents::load(app.path().app_data_dir()?));
             let screen = Screen {
                 on_added: Arc::new(move |n: &Note| {
@@ -612,6 +615,12 @@ pub fn run() {
                         eprintln!("pugillares: addressed_changed を送れません: {e}");
                     }
                 }),
+                on_rate_limited: Arc::new(move |r: &mcp::RateLimited| {
+                    if let Err(e) = limited_to.emit(EVENT_ADDRESSED_RATE_LIMITED, r.clone()) {
+                        eprintln!("pugillares: addressed_rate_limited を送れません: {e}");
+                    }
+                }),
+                rate_notices: Arc::new(mcp::RateNotices::default()),
             };
             let host = McpHost::new(
                 app.path().app_data_dir()?,

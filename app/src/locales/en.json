@@ -361,7 +361,8 @@
     "denyHint": "Declining can't be undone (the tab stays, marked declined)",
     "sent": "Sent: {title}",
     "denied": "Declined: {title}",
-    "sentTo": "Sent to {to}: {title}"
+    "sentTo": "Sent to {to}: {title}",
+    "rateLimited": "{from} hit the sending limit ({n} tabs an hour). It can send again in {min} min"
   },
   "agents": {
     "title": "An ID and key for each AI",

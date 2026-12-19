@@ -221,3 +221,66 @@ fn 承認の印の無い古いファイルは付いていないと読む() {
     let a: crate::note::Addressed = serde_json::from_str(json).unwrap();
     assert!(!a.approved, "欄の無いファイルは false (安全な側 — D17)");
 }
+
+// --- 往復の上限 (D20) ---
+
+fn send_at(s: &mut NoteStore, now: i64, from: &str, to: &str, state: DeliveryState) -> Result<Note, CommandError> {
+    s.create_addressed(now, Language::Markdown, HOUR, format!("# {from}→{to}\n{now}"), NewAddressed {
+        to: to.into(),
+        from: from.into(),
+        state,
+        in_reply_to: None,
+    })
+}
+
+#[test]
+fn 送り手のidごとに直近1時間に30枚まで_31枚目は断りタブは増えない() {
+    let (_t, mut s) = fresh();
+    for i in 0..ADDRESSED_PER_HOUR as i64 {
+        send_at(&mut s, T0 + i, "cc", "muse", DeliveryState::Deliverable).unwrap();
+    }
+    let before = s.list(T0 + 100).len();
+    let e = send_at(&mut s, T0 + 100, "cc", "muse", DeliveryState::Deliverable).unwrap_err();
+    assert_eq!(e.code, ErrorCode::RateLimited);
+    assert!(e.message.en.contains("60 min"), "あと何分で送れるか: {}", e.message.en);
+    assert_eq!(s.list(T0 + 100).len(), before, "断ったらタブは作らない");
+    assert_eq!(s.addressed_retry_after_ms(T0 + 100, "cc"), Some(HOUR - 100), "窓の中でいちばん古いタブが 1 時間を過ぎるまで");
+    send_at(&mut s, T0 + 100, "muse", "cc", DeliveryState::Deliverable).expect("ほかの ID は別に数える");
+    send_at(&mut s, T0 + HOUR, "cc", "muse", DeliveryState::Deliverable).expect("いちばん古いタブが 1 時間を過ぎたら送れる");
+    assert_eq!(s.addressed_retry_after_ms(T0 + HOUR, "muse"), None);
+}
+
+#[test]
+fn 承認待ち_断られた_返信も数え_利用者は数えない() {
+    let (_t, mut s) = fresh();
+    let to_cc = send_at(&mut s, T0, "muse", "cc", DeliveryState::Deliverable).unwrap();
+    s.create_addressed(T0, Language::Markdown, HOUR, "返信".into(), NewAddressed {
+        to: "muse".into(),
+        from: "cc".into(),
+        state: DeliveryState::Deliverable,
+        in_reply_to: Some(to_cc.id.clone()),
+    })
+    .unwrap();
+    let pending = send_at(&mut s, T0, "cc", "muse", DeliveryState::PendingApproval).unwrap();
+    s.reject_addressed(T0, &pending.id).unwrap();
+    for i in 2..ADDRESSED_PER_HOUR as i64 {
+        send_at(&mut s, T0 + i, "cc", "muse", DeliveryState::PendingApproval).unwrap();
+    }
+    assert_eq!(send_at(&mut s, T0 + 50, "cc", "muse", DeliveryState::PendingApproval).unwrap_err().code, ErrorCode::RateLimited);
+    let mine = s.create_with_content(T0, Language::Markdown, HOUR, "写し".into()).unwrap();
+    for _ in 0..ADDRESSED_PER_HOUR + 5 {
+        s.send_copy(T0 + 60, &mine.id, "cc").expect("利用者が画面から送るタブは数えない");
+    }
+}
+
+#[test]
+fn 利用者がタブを閉じればその分は数から外れる() {
+    let (_t, mut s) = fresh();
+    let mut ids = Vec::new();
+    for i in 0..ADDRESSED_PER_HOUR as i64 {
+        ids.push(send_at(&mut s, T0 + i, "cc", "muse", DeliveryState::Deliverable).unwrap().id);
+    }
+    assert!(send_at(&mut s, T0 + 100, "cc", "muse", DeliveryState::Deliverable).is_err());
+    s.delete(&ids[5]).unwrap();
+    send_at(&mut s, T0 + 100, "cc", "muse", DeliveryState::Deliverable).expect("今あるタブから数える");
+}

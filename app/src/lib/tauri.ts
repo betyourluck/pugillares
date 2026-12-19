@@ -79,6 +79,9 @@ export const api = {
   markAddressedRead: (id: string) => invoke<Note>('mark_addressed_read', { id }),
   /** AI の操作で宛先付きタブの状態が変わった (data_contract events.addressed_changed) */
   onAddressedChanged: (cb: (n: Note) => void): Promise<UnlistenFn> => listen<Note>('addressed_changed', (e) => cb(e.payload)),
+  /** 往復の上限で AI の宛先付きタブを断った (data_contract events.addressed_rate_limited — spec 07 D20) */
+  onAddressedRateLimited: (cb: (r: { from: string; retry_after_ms: number }) => void): Promise<UnlistenFn> =>
+    listen<{ from: string; retry_after_ms: number }>('addressed_rate_limited', (e) => cb(e.payload)),
   benchReady: (marks: Record<string, number>) => invoke<void>('bench_ready', { marks }),
   /** 画面ができた。窓を出す (隠したまま起動する形のとき)。サインインで起動したときは出さずトレイで待つ (spec 01 D25) */
   windowReady: () => invoke<void>('window_ready'),

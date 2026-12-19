@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::agents::Agents;
-use super::{Caller, ReplaceRequest, RunRequested, Screen};
+use super::{Caller, RateLimited, ReplaceRequest, RunRequested, Screen};
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
 use crate::i18n::tr;
@@ -493,6 +493,7 @@ impl PugiTools {
         let caller = caller!(parts);
         let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
         let language = args.language.unwrap_or_default();
+        let addressed = args.to.is_some();
         let made = match (args.to, caller.id()) {
             (None, _) if args.in_reply_to.is_some() => {
                 Err(CommandError::invalid(tr("返信 (in_reply_to) には宛先 (to) が要ります", "in_reply_to needs to")))
@@ -508,6 +509,21 @@ impl PugiTools {
                 self.notes.store().create_addressed(system_now_ms(), language, duration_ms, args.content, a)
             }),
         };
+        // 往復の上限 (spec 07 D20): 断ったら画面に 1 回知らせ、送れたら控えを外す
+        if let (true, Some(from)) = (addressed, caller.id()) {
+            match &made {
+                Ok(_) => self.screen.rate_notices.sent(from),
+                Err(e) if e.code == ErrorCode::RateLimited => {
+                    let wait = self.notes.store().addressed_retry_after_ms(system_now_ms(), from);
+                    if let Some(retry_after_ms) = wait
+                        && self.screen.rate_notices.refused(from)
+                    {
+                        (self.screen.on_rate_limited)(&RateLimited { from: from.to_owned(), retry_after_ms });
+                    }
+                }
+                Err(_) => {}
+            }
+        }
         match made {
             Ok(n) => {
                 self.notes.wake.notify_one();

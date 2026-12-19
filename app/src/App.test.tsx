@@ -99,6 +99,7 @@ const { api } = vi.hoisted(() => ({
     sendNoteToAgent: vi.fn(),
     markAddressedRead: vi.fn(),
     onAddressedChanged: vi.fn(),
+    onAddressedRateLimited: vi.fn(),
   },
 }));
 
@@ -112,6 +113,7 @@ let runFinished: ((r: RunResult) => void) | null = null;
 let runRequested: ((r: RunRequested) => void) | null = null;
 /** Rust が出す addressed_changed の代わり (spec 07 — 既読を札に) */
 let addressedChanged: ((n: Note) => void) | null = null;
+let rateLimited: ((r: { from: string; retry_after_ms: number }) => void) | null = null;
 const py: Note = { ...note, id: '5f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', title: 'print(1)', content: 'print(1)', language: 'python', order: 2 };
 const SETTINGS = { python: 'python', lean: 'lean', lake: 'lake', lean_project: '' };
 /** 窓の ✕・トレイのメニューの代わり。画面が登録した受け手を持っておく (spec 01 D25) */
@@ -175,6 +177,13 @@ beforeEach(() => {
   api.runSettings.mockResolvedValue(SETTINGS);
   api.setRunSettings.mockImplementation(async (s: typeof SETTINGS) => s);
   api.mcpStatus.mockResolvedValue(LISTENING);
+  rateLimited = null;
+  api.onAddressedRateLimited.mockImplementation(async (cb: typeof rateLimited) => {
+    rateLimited = cb;
+    return () => {
+      if (rateLimited === cb) rateLimited = null;
+    };
+  });
   addressedChanged = null;
   api.onAddressedChanged.mockImplementation(async (cb: (n: Note) => void) => {
     addressedChanged = cb;
@@ -2263,5 +2272,13 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     } finally {
       focused.mockRestore();
     }
+  });
+  it('往復の上限で断ったら、状態欄に赤で出す (spec 07 D20)', async () => {
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(rateLimited).not.toBeNull());
+    act(() => rateLimited!({ from: 'muse', retry_after_ms: 25 * 60_000 }));
+    const msg = await screen.findByText('muse の送る数が上限に達しました（1 時間に 30 枚）。あと 25 分で送れます');
+    expect(msg.classList.contains('error')).toBe(true);
   });
 });
