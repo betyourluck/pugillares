@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 42
+  version: 43
   updated: 2026-12-19
   changes:
+    - "v43 (2026-12-19, spec 07 D12・P1 の 1 回目): create_note に in_reply_to (返信 — 元のタブを replied に)、Addressed.chain_id を in_reply_to に。CommandError.code に permission_denied (ID の鍵で呼べない道具)。鍵の形をコードに合わせた (32 バイトの乱数の 16 進 64 字 — 前は base64url 43 字と書いていた)"
     - "v42 (2026-12-19, spec 07 D11): 利用者も送り手・受け手に。Addressed.to に user、from に user (利用者の鍵と画面から)。User の鍵の create_note に to (確認の窓を通す)。コマンド send_note_to_agent (画面から写しを送る — 窓なし)・mark_addressed_read (user 宛てを開いた)。User の鍵は購読しない"
     - "v41 (2026-12-19, spec 07 D10): McpTools に list_agents (今ある ID と description だけ。利用者の鍵・ID の鍵のどちらからも)"
     - "v40 (2026-12-19, spec 07 D8・D9): 宛先付きタブの期限 (Addressed.expiry — 宛先の ID が初めて読んだ時から、未読は作ってから 7 日、最長 14 日。RetentionPolicy の例外)。AgentId の mcp_agents.json に confirm_before_delivery (既定 true)、コマンド set_confirm_before_delivery。addressed_approval_requested の draft を外した"
@@ -133,7 +134,7 @@ Addressed:
     state: "DeliveryState"
     state_changed_at_ms: "integer — state が変わった時刻"
     read_at_ms: "integer? — 宛先の ID が初めて read_note した時刻 (D5)。to が user なら利用者がタブを開いた時刻 (mark_addressed_read — D11)。送り手・利用者・他の ID の読みでは付かない"
-    chain_id: "string? — 返信の連なり (spec 07 U8 — draft)"
+    in_reply_to: "string? — 返信の元のタブの id (spec 07 D12、v43)。連なりはこれをたどる (上限は U8 — draft)"
   expiry: "spec 07 D8 (v40)。read_at_ms が無ければ created_at_ms + 7 日 (604800000 — duration_ms に関わらない。pending_approval・deliverable・rejected)。read_at_ms が付いたら counted_from_ms = read_at_ms とし、counted_from_ms + duration_ms (set_note_duration で変えれば計算し直す)。合わせて最長 14 日。no_expiry (spec 01 D38) なら null。判定は Rust の sweep"
   rules:
     - "作った時から本文・言語を変えない (spec 07 D4): update_note_content・set_note_language・replace_in_note (利用者の鍵でも) は invalid_argument"
@@ -144,7 +145,7 @@ Addressed:
 DeliveryState:
   status: accepted   # spec 07 D5
   values: [pending_approval, deliverable, rejected, read, replied]
-  doc: "宛先付きタブの配送の状態。1 本の遷移: 作る → pending_approval (D3 の確認がオン) か deliverable (オフ)。pending_approval → deliverable (利用者が送る) か rejected (断る)。deliverable → read (宛先の ID が初めて read_note)。read → replied (宛先がその from 宛てに返信のタブを作る)。どの状態からも期限で消える (消えたメモは not_found / expired — 期限切れという値は持たない)。送り手は自分のタブの state を list_notes・read_note で読める"
+  doc: "宛先付きタブの配送の状態。1 本の遷移: 作る → pending_approval (D3 の確認がオン) か deliverable (オフ)。pending_approval → deliverable (利用者が送る) か rejected (断る)。deliverable → read (宛先の ID が初めて read_note)。read → replied (宛先が create_note の in_reply_to でこのタブを指し、from 宛てに返信を作る — spec 07 D12。deliverable から直に返したら read_at_ms を付けて replied)。どの状態からも期限で消える (消えたメモは not_found / expired — 期限切れという値は持たない)。送り手は自分のタブの state を list_notes・read_note で読める"
 
 AgentId:
   status: accepted   # spec 07 D7 (鍵の置き方は P1 で確かめる)
@@ -152,7 +153,7 @@ AgentId:
   file: "{app_data_dir}/mcp_agents.json — { agents: [{ id, description, created_at_ms }], retired: [id], confirm_before_delivery: boolean (既定 true — 無ければ true として読む。v40) }。読めない・形が違うときは ID の鍵を全部断り (利用者の鍵は通す)、上書きしない (McpSettings.broken と同じ)"
   id: "[a-z][a-z0-9-]{0,31} — 小文字の英数字とハイフン、頭は英字。正規化しない (形が違えば invalid_argument)。予約: user (spec 07 D11 — 作れない)"
   description: "string — 利用者が書く (1〜200 字)。自己申告で、確かめない"
-  token: "{app_data_dir}/mcp_agent_tokens/<id> — McpServer.token と同じ形 (32 バイトの乱数を base64url)。McpServer.token.never と同じく、ログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)"
+  token: "{app_data_dir}/mcp_agent_tokens/<id> — McpServer.token と同じ形 (32 バイトの乱数を 16 進 64 字)。McpServer.token.never と同じく、ログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)"
   retire: "消すと鍵のファイルを消し、id を retired に足す (墓標)。retired の id は再び作れない。その id 宛てで state が pending_approval・deliverable のタブはその場で消す (期限切れと同じ — v39)。read 以降のタブと、その id が作ったタブ (from は残る) はふつうの期限で消える"
   subscription: "同じ id の購読 (McpEvents) は 1 本だけ。新しくつないだら古い接続を切る"
 
@@ -272,10 +273,10 @@ commands:
   set_mcp_port: { args: { port: integer }, returns: McpStatus, doc: "1024〜65535。書いてから待ち受け直す (前の待ち受けが閉じるのを待つ)" }
   regenerate_mcp_token: { args: {}, returns: McpStatus, doc: "鍵を作り直して待ち受け直す。前の鍵の要求は次から 401" }
   mcp_connect_line: { args: {}, returns: "string — McpServer.connect_line (鍵が入る)", doc: "画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
-  list_agents: { args: {}, returns: "{ agents: [{ id, description, created_at_ms }], retired: [string] }", doc: "spec 07 D7 (v38)。設定画面の MCP の所が読む。鍵は返さない" }
+  list_agents: { args: {}, returns: "{ agents: [{ id, description, created_at_ms }], retired: [string], confirm_before_delivery: boolean (v43) }", doc: "spec 07 D7 (v38)。設定画面の MCP の所が読む。鍵は返さない。mcp_agents.json が読めなければ io (文に直し方を書く)" }
   create_agent: { args: { id: string, description: string }, returns: "{ id, description, created_at_ms }", doc: "spec 07 D7。AgentId.id の形・予約・retired・既にある id は invalid_argument。鍵を作ってから mcp_agents.json に書く" }
   retire_agent: { args: { id: string }, returns: "Note[] — 期限内の全部 (list_notes と同じ。消したタブが減っている — v39)", doc: "spec 07 D7。AgentId.retire。つないでいる購読は切る" }
-  agent_connect_line: { args: { id: string }, returns: "string — McpServer.connect_line と同じ形で、その id の鍵が入る", doc: "spec 07 D7。画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
+  agent_connect_line: { args: { id: string }, returns: "string — McpServer.connect_line と同じ形で、その id の鍵が入る。登録の名前は pugillares-{id} (同じ機械に利用者の鍵の pugillares と並べられるように — v43)", doc: "spec 07 D7。画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   set_confirm_before_delivery: { args: { enabled: boolean }, returns: null, doc: "spec 07 D3・D9 (v40)。mcp_agents.json の confirm_before_delivery に書く。オフにしても pending_approval のタブは pending_approval のまま (自動で送らない)。mcp_agents.json が読めなければ書かずに io / invalid_argument" }
   send_note_to_agent: { args: { id: string, to: string }, returns: "Note — 末尾に足した写し", doc: "spec 07 D11 (v42)。タブのメニューの「宛先を付けて送る…」。id のメモの写しを宛先付きタブとして作る (元のメモはそのまま)。from は user、state は確認なしで deliverable (人が選んだ)。to が無い・retired・user なら invalid_argument。フォームのタブ・本文が空白だけなら invalid_argument" }
   mark_addressed_read: { args: { id: string }, returns: Note, doc: "spec 07 D11 (v42)。to が user の宛先付きタブを利用者が開いたとき、画面が呼ぶ。初めての時だけ read_at_ms を付け deliverable → read (期限はそこから — Addressed.expiry)。to が user でなければ invalid_argument" }
@@ -293,7 +294,7 @@ commands:
 CommandError:
   status: accepted
   fields:
-    code: "not_found | expired | invalid_argument | io | unavailable (v22 — 画面が答えない: spec 03 D9)"
+    code: "not_found | expired | invalid_argument | io | unavailable (v22 — 画面が答えない: spec 03 D9) | permission_denied (v43 — ID の鍵で呼べない道具: spec 07 D6)"
     message: "string — 利用者に見せてよい文。表示の言語 (set_ui_language) で書く。OS が返す理由は訳さない (spec 06 D4)"
 
 # Rust → 画面のイベント
@@ -321,7 +322,7 @@ McpServer:
   guard: "パス 404 → 鍵 401 → Host 403 (rmcp の既定の loopback 3 つ + McpSettings.allowedHosts — spec 03 D6) → Origin 403 (付いていれば断る — CLI のクライアントは付けない) → 本文の大きさ 413 (4 MiB)"
   caller: "spec 07 D7 (v38)。鍵で呼び手を決める: McpServer.token なら User、AgentId.token のどれかなら Agent(id)。比べるのは定数時間。どれでもなければ 401。道具の範囲は McpTools.scope"
   token:
-    file: "{app_data_dir}/mcp_token — 32 バイトの乱数を base64url (43 字)。無い・形が違えば作り直す (前の鍵は効かなくなる)"
+    file: "{app_data_dir}/mcp_token — 32 バイトの乱数を 16 進 (64 字、小文字)。無い・形が違えば作り直す (前の鍵は効かなくなる)。v43 で形の書き方をコードに合わせた"
     never: "ログ・エラーの文・イベント・McpStatus に載せない。画面にも出さない (mcp_connect_line でコピーするだけ)"
   connect_line: 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:{port}/mcp --header "Authorization: Bearer {token}"'
   stop: "待ち受けを止めるときは合図を出し、受付のタスクが終わる (ポートが空く) のを待つ。開いたままの接続は合図で切る"
@@ -353,11 +354,11 @@ McpTools:
   hidden_from_ai: "spec 03 D10。Note.hidden_from_ai のメモは、どの道具からも無いのと同じに見せる: list_notes・grep_notes (ids に入れても) は除き、read_note・replace_in_note・run_note は無い id と同じ not_found (文も同じ)。判定は Rust (replace_in_note は画面に頼む前に断る)。道具の説明とサーバの案内には書かない"
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code、message は英語 — spec 06 D5)"
   language: "サーバの案内・道具の説明・引数の説明・エラー文は英語 (spec 06 D5。表示の言語に関係しない)"
-  scope: "spec 07 D6 (v38)。McpServer.caller が Agent(id) のとき: list_notes・read_note・grep_notes (メモ) は Addressed.to が id で state が deliverable・read・replied のタブと、Addressed.from が id のタブだけ (ほかは一覧に出さず、id を指せば not_found)。grep_notes の archives・list_archives・read_archive・replace_in_note・ask_form・get_form_result・run_note・get_run_result は呼べない (permission_denied)。list_agents は呼べる (spec 07 D10、v41)。create_note は to が要る (無ければ invalid_argument)。User のときは今までどおり全部 (宛先付きタブの replace_in_note は Addressed.rules で断る)。hidden_from_ai はどの呼び手からも今までどおり"
-  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status? }] } — 期限内だけ、タブの順。本文は載せない", annotations: read_only }
-  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある" }
+  scope: "spec 07 D6 (v38)。McpServer.caller が Agent(id) のとき: list_notes・read_note・grep_notes (メモ) は Addressed.to が id で state が deliverable・read・replied のタブと、Addressed.from が id のタブだけ (ほかは一覧に出さず、id を指せば not_found)。grep_notes は scope が all (既定) ならメモだけを探す (v43)。grep_notes の scope: archives・list_archives・read_archive・replace_in_note・ask_form・get_form_result・run_note・get_run_result は呼べない (permission_denied)。list_agents は呼べる (spec 07 D10、v41)。create_note は to が要る (無ければ invalid_argument)。User のときは今までどおり全部 (宛先付きタブの replace_in_note は Addressed.rules で断る)。hidden_from_ai はどの呼び手からも今までどおり"
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status?, addressed? ({ to, from, state, in_reply_to? } — 宛先付きタブのとき。spec 07、v43) }] } — 期限内だけ、タブの順。本文は載せない。Agent(id) の鍵では McpTools.scope のタブだけ", annotations: read_only }
+  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState), addressed? ({ to, from, state, in_reply_to? } — v43) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある。宛先の ID が deliverable のタブを読むと read になり read_at_ms が付く (spec 07 D5・D8 — 返す addressed.state は読んだ後。既読の印は利用者の本文を変えないので annotations は read_only のまま — 外すとクライアントが読むたびに確認を出しうる)" }
   list_agents: { args: {}, returns: "{ agents: [{ id, description }] } — AgentId の今ある id だけ (retired・鍵・created_at_ms は出さない)", annotations: read_only, doc: "spec 07 D10 (v41)。宛先を選ぶため。利用者の鍵・ID の鍵のどちらからも呼べる。mcp_agents.json が読めなければ io" }
-  create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)", to: "string? — 宛先の AgentId.id (spec 07 D7、v38)。Agent の鍵では要る。User の鍵でも付けられ、from は user、state は D9 の設定に従う (呼ぶのは AI なので確認の窓を通す — spec 07 D11、v42)。to が user なら確認なしで deliverable" }, returns: "{ id, title, expires_at_ms, state? (DeliveryState — to を付けたとき) }", doc: "末尾にメモを足し note_added を出す。to が無い・retired の id なら not_found。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
+  create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)", to: "string? — 宛先の AgentId.id (spec 07 D7、v38)。Agent の鍵では要る。User の鍵でも付けられ、from は user、state は D9 の設定に従う (呼ぶのは AI なので確認の窓を通す — spec 07 D11、v42)。to が user なら確認なしで deliverable", in_reply_to: "string? — 返信の元のタブの id (spec 07 D12、v43)。元のタブが呼び手宛て (Agent(id) なら to が id、User なら to が user) でなければ not_found、新しい to が元の from でなければ invalid_argument。受けたら元のタブを replied に (deliverable なら read_at_ms を付けてから)" }, returns: "{ id, title, expires_at_ms, state? (DeliveryState — to を付けたとき) }", doc: "末尾にメモを足し note_added を出す。to が無い・retired の id なら not_found。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }
   read_archive: { args: { name: string }, returns: "{ name, title, language, content }", annotations: read_only, doc: "Archive.restore と同じ検査 (フォルダの直下・知らない拡張子・UTF-8・5 MB)。ファイルは消さない" }
   ask_form: { args: { title: string, schema: object, duration: "'1h' | … | '7d' (既定 24h)" }, returns: "{ form_id, expires_at_ms }", doc: "spec 04 D1・D5。末尾にフォームのタブを足し note_added を出す (切り替えない)。schema がオブジェクトでない・一番上が type: object でない・256 KB 超、title が空・100 字超は invalid_argument。form_id はメモの id" }

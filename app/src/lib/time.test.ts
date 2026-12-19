@@ -59,6 +59,14 @@ describe('固定で期限なし (spec 01 D38 の 2 回目)', () => {
     expect(expiresAt({ created_at_ms: now, duration_ms: H, no_expiry: true })).toBeNull();
     expect(expiresAt({ created_at_ms: now, duration_ms: H, counted_from_ms: now + 5 * H })).toBe(now + 6 * H);
   });
+
+  it('expiresAt: 宛先付きタブは読まれるまで作ってから 7 日、読まれたら読んだ時から (spec 07 D8)', () => {
+    const unread = { to: 'cc', from: 'muse', state: 'deliverable' as const, state_changed_at_ms: now };
+    expect(expiresAt({ created_at_ms: now, duration_ms: H, addressed: unread })).toBe(now + 7 * 24 * H);
+    const read = { ...unread, state: 'read' as const, read_at_ms: now + 2 * H };
+    expect(expiresAt({ created_at_ms: now, duration_ms: H, counted_from_ms: now + 2 * H, addressed: read })).toBe(now + 3 * H);
+    expect(expiresAt({ created_at_ms: now, duration_ms: H, no_expiry: true, addressed: unread })).toBeNull();
+  });
   it('期限なしのタブは火がつかず、火の時刻にもならない', () => {
     const forever = { id: 'p', created_at_ms: now - 2 * H, duration_ms: H, no_expiry: true };
     expect([...burningIds([forever], now)]).toEqual([]);

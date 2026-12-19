@@ -26,8 +26,8 @@ use tokio::sync::Notify;
 use crate::archive::{ArchiveEntry, ArchiveResult};
 use crate::error::CommandError;
 use crate::i18n::{UiLanguage, tr};
-use crate::mcp::{ANSWER_TIMEOUT, Asks, McpHost, McpStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
-use crate::note::{Language, Note};
+use crate::mcp::{ANSWER_TIMEOUT, AgentEntry, AgentList, Agents, Asks, McpHost, McpStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
+use crate::note::{Language, Note, USER};
 use crate::notes::Notes;
 use crate::store::{NoteStore, system_now_ms};
 
@@ -52,6 +52,8 @@ pub const EVENT_RUN_OUTPUT: &str = "run_output";
 pub const EVENT_RUN_FINISHED: &str = "run_finished";
 /// MCP の run_note (spec 05 D7)。画面は確認の窓を出す
 pub const EVENT_RUN_REQUESTED: &str = "run_requested";
+/// 宛先付きタブが承認待ちで作られた (spec 07 D3)。画面は確認の窓を出す
+pub const EVENT_ADDRESSED_APPROVAL_REQUESTED: &str = "addressed_approval_requested";
 
 struct AppState {
     /// 画面のコマンドと MCP の道具が分け合う置き場 (spec 03 D2)
@@ -63,6 +65,13 @@ struct AppState {
     runner: run::Runner,
     /// AI が頼んだ実行 (spec 05 D7)。MCP の道具と分け合う
     runs: Arc<RunRequests>,
+    /// 宛先の ID と鍵 (spec 07 D7)。MCP の口と分け合う
+    agents: Arc<Agents>,
+}
+
+#[derive(Clone, Serialize)]
+struct ApprovalRequested {
+    id: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -158,6 +167,71 @@ fn set_note_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Resu
     // 期限なし (spec 01 D38) が付いた・外れたら、見張りの眠る長さが変わる
     state.notes.wake.notify_one();
     Ok(listed)
+}
+
+// --- 宛先付きタブ (spec 07) ---
+
+/// 設定画面の MCP の所: ID の一覧と、送る前に確かめるか (D7・D9)。鍵は返さない
+#[tauri::command]
+fn list_agents(state: State<'_, AppState>) -> Result<AgentList, CommandError> {
+    state.agents.list()
+}
+
+#[tauri::command]
+fn create_agent(state: State<'_, AppState>, id: String, description: String) -> Result<AgentEntry, CommandError> {
+    state.agents.create(system_now_ms(), &id, &description)
+}
+
+/// ID を消す (D7)。その ID 宛てでまだ読まれていないタブはその場で消える。期限内の全部を返す
+#[tauri::command]
+fn retire_agent(state: State<'_, AppState>, id: String) -> Result<Vec<Note>, CommandError> {
+    state.agents.retire(&id)?;
+    let mut store = state.notes.store();
+    store.remove_unread_addressed_to(&id);
+    state.notes.wake.notify_one();
+    Ok(store.list(system_now_ms()))
+}
+
+#[tauri::command]
+async fn agent_connect_line(state: State<'_, AppState>, id: String) -> Result<String, CommandError> {
+    state.mcp.lock().await.agent_connect_line(&id)
+}
+
+/// オフにしても承認待ちのタブはそのまま (D9)
+#[tauri::command]
+fn set_confirm_before_delivery(state: State<'_, AppState>, enabled: bool) -> Result<(), CommandError> {
+    state.agents.set_confirm_before_delivery(enabled)
+}
+
+/// タブのメニューの「宛先を付けて送る…」(D11 の 1)。写しを宛先付きにして末尾に足す
+#[tauri::command]
+fn send_note_to_agent(state: State<'_, AppState>, id: String, to: String) -> Result<Note, CommandError> {
+    if to == USER || !note::is_valid_agent_id(&to) || !state.agents.exists(&to)? {
+        return Err(CommandError::invalid(tr(format!("宛先 {to} はありません"), format!("there is no recipient {to}"))));
+    }
+    let n = state.notes.store().send_copy(system_now_ms(), &id, &to)?;
+    state.notes.wake.notify_one();
+    Ok(n)
+}
+
+/// 利用者宛てのタブを開いた (D11 の 3)
+#[tauri::command]
+fn mark_addressed_read(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
+    let n = state.notes.store().mark_user_read(system_now_ms(), &id)?;
+    state.notes.wake.notify_one();
+    Ok(n)
+}
+
+/// 確認の窓の「送る」(D3)
+#[tauri::command]
+fn approve_addressed_note(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
+    state.notes.store().approve_addressed(system_now_ms(), &id)
+}
+
+/// 確認の窓の「断る」(D9)。タブは残る
+#[tauri::command]
+fn reject_addressed_note(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
+    state.notes.store().reject_addressed(system_now_ms(), &id)
 }
 
 /// 期限についての設定 (spec 01 D38)。設定画面が開いたときに読む
@@ -490,6 +564,8 @@ pub fn run() {
             let runs = Arc::new(RunRequests::default());
             let status_to = app.handle().clone();
             let asks = Arc::new(Asks::default());
+            let approval_to = app.handle().clone();
+            let agents = Arc::new(Agents::load(app.path().app_data_dir()?));
             let screen = Screen {
                 on_added: Arc::new(move |n: &Note| {
                     if let Err(e) = added_to.emit(EVENT_NOTE_ADDED, NoteAdded { note: n.clone() }) {
@@ -512,16 +588,24 @@ pub fn run() {
                     // 確認の窓を見てもらうため、窓を前に出す (タブは切り替えない — spec 05 D7・D10)
                     tray::show_main(&run_to);
                 }),
+                on_approval: Arc::new(move |n: &Note| {
+                    if let Err(e) = approval_to.emit(EVENT_ADDRESSED_APPROVAL_REQUESTED, ApprovalRequested { id: n.id.clone() }) {
+                        eprintln!("pugillares: addressed_approval_requested を送れません: {e}");
+                    }
+                    // 確認の窓だけは前に出す (spec 07 D1 の例外 — D3)
+                    tray::show_main(&approval_to);
+                }),
             };
             let host = McpHost::new(
                 app.path().app_data_dir()?,
                 notes.clone(),
+                agents.clone(),
                 screen,
                 Arc::new(move |st: &McpStatus| {
                     let _ = status_to.emit(EVENT_MCP_STATUS, st.clone());
                 }),
             );
-            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks, runner: run::Runner::default(), runs });
+            app.manage(AppState { notes: notes.clone(), mcp: tokio::sync::Mutex::new(host), asks, runner: run::Runner::default(), runs, agents });
             tauri::async_runtime::spawn(watch_expiry(app.handle().clone(), notes.wake.clone()));
             // MCP の待ち受けは窓を出す道筋を待たせない (spec 03 D5)。開けなくても起動は続ける (D3)
             let handle = app.handle().clone();
@@ -573,6 +657,15 @@ pub fn run() {
             set_mcp_port,
             regenerate_mcp_token,
             mcp_connect_line,
+            list_agents,
+            create_agent,
+            retire_agent,
+            agent_connect_line,
+            set_confirm_before_delivery,
+            send_note_to_agent,
+            mark_addressed_read,
+            approve_addressed_note,
+            reject_addressed_note,
             set_ui_language,
             tray::window_ready,
             tray::quit_app,

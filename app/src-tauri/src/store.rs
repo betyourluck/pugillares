@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::archive::{self, ArchiveResult};
 use crate::error::CommandError;
 use crate::i18n::tr;
-use crate::note::{self, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note};
+use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note, USER};
 
 const BROKEN_SUFFIX: &str = ".json.broken";
 
@@ -22,6 +22,16 @@ pub struct OpenReport {
     pub broken: Vec<PathBuf>,
     /// 前回の書き込みの途中で残った一時ファイルを消した数
     pub removed_tmp: usize,
+}
+
+/// 宛先付きタブを作るときの宛先 (spec 07)。to・from が実在の ID かは呼ぶ側 (Agents) が確かめる
+#[derive(Debug, Clone)]
+pub struct NewAddressed {
+    pub to: String,
+    pub from: String,
+    pub state: DeliveryState,
+    /// 返信の元のタブ (D12)。元が from 宛てで、to が元の送り手でなければ断る
+    pub in_reply_to: Option<String>,
 }
 
 pub struct NoteStore {
@@ -233,6 +243,7 @@ impl NoteStore {
         if n.form.is_some() {
             return Err(CommandError::invalid(tr("フォームのタブの本文は変えられません", "the content of a form tab can't be changed")));
         }
+        check_not_addressed(&n)?;
         n.title = note::title_from_content(&content);
         n.content = content;
         self.put(n.clone())?;
@@ -320,6 +331,7 @@ impl NoteStore {
         if n.form.is_some() {
             return Err(CommandError::invalid(tr("フォームのタブの言語は変えられません", "the language of a form tab can't be changed")));
         }
+        check_not_addressed(&n)?;
         n.language = language;
         self.put(n.clone())?;
         Ok(n)
@@ -429,6 +441,141 @@ impl NoteStore {
         self.get(now_ms, id)
     }
 
+    // --- 宛先付きタブ (spec 07) ---
+
+    /// 宛先付きタブを末尾に足す (MCP の create_note に to が付いたとき)。本文の検査は create_with_content と同じ。
+    /// 返信 (in_reply_to) なら、作れてから元のタブを 返信あり にする (D12)
+    pub fn create_addressed(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String, a: NewAddressed) -> Result<Note, CommandError> {
+        if a.to == a.from {
+            return Err(CommandError::invalid(tr("自分宛てには送れません", "can't send a note to yourself")));
+        }
+        if let Some(orig) = &a.in_reply_to {
+            let back_to = self.reply_target(now_ms, orig, &a.from)?;
+            if back_to != a.to {
+                return Err(CommandError::invalid(tr(
+                    format!("返信の宛先は元のタブの送り手 ({back_to}) です"),
+                    format!("a reply must be addressed to the original sender ({back_to})"),
+                )));
+            }
+        }
+        let mut n = self.create_with_content(now_ms, language, duration_ms, content)?;
+        n.addressed = Some(Addressed { to: a.to, from: a.from, state: a.state, state_changed_at_ms: now_ms, read_at_ms: None, in_reply_to: a.in_reply_to.clone() });
+        self.put(n.clone())?;
+        if let Some(orig) = &a.in_reply_to {
+            self.change_addressed(now_ms, orig, |a, now| {
+                if a.state != DeliveryState::Replied {
+                    if a.read_at_ms.is_none() {
+                        a.read_at_ms = Some(now);
+                    }
+                    a.state = DeliveryState::Replied;
+                    a.state_changed_at_ms = now;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(n)
+    }
+
+    /// ID の鍵から見える期限内のメモを order 順に (spec 07 D6)
+    pub fn list_for_agent(&self, now_ms: i64, agent: &str) -> Vec<Note> {
+        self.list(now_ms).into_iter().filter(|n| n.visible_to_agent(agent)).collect()
+    }
+
+    /// ID の鍵から見えるメモを 1 枚。見えないものは無い id と同じ答え
+    pub fn get_for_agent(&self, now_ms: i64, agent: &str, id: &str) -> Result<Note, CommandError> {
+        check_id(id)?;
+        if !self.notes.get(id).is_some_and(|n| n.visible_to_agent(agent)) {
+            return Err(CommandError::not_found(id));
+        }
+        self.get(now_ms, id)
+    }
+
+    /// 読んだ印 (D5・D8)。reader が宛先で、届けてよい のときだけ 既読 にして読んだ時刻から数える。ほかは何も変えずに返す
+    pub fn mark_read_by(&mut self, now_ms: i64, id: &str, reader: &str) -> Result<Note, CommandError> {
+        let n = self.live(now_ms, id)?;
+        if !n.addressed.as_ref().is_some_and(|a| a.to == reader && a.state == DeliveryState::Deliverable) {
+            return Ok(n.clone());
+        }
+        self.change_addressed(now_ms, id, |a, now| {
+            a.state = DeliveryState::Read;
+            a.read_at_ms = Some(now);
+            a.state_changed_at_ms = now;
+            Ok(())
+        })
+    }
+
+    /// 利用者宛てのタブを利用者が開いた (D11 の 3 — mark_addressed_read)
+    pub fn mark_user_read(&mut self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        if self.live(now_ms, id)?.addressed.as_ref().is_none_or(|a| a.to != USER) {
+            return Err(CommandError::invalid(tr("利用者宛てのタブではありません", "not a tab addressed to the user")));
+        }
+        self.mark_read_by(now_ms, id, USER)
+    }
+
+    /// 確認の窓の「送る」(D3)。承認待ちのときだけ
+    pub fn approve_addressed(&mut self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        self.decide(now_ms, id, DeliveryState::Deliverable)
+    }
+
+    /// 確認の窓の「断る」(D9)。承認待ちのときだけ。タブは残る
+    pub fn reject_addressed(&mut self, now_ms: i64, id: &str) -> Result<Note, CommandError> {
+        self.decide(now_ms, id, DeliveryState::Rejected)
+    }
+
+    /// 消した ID 宛てでまだ読まれていないタブ (承認待ち・届けてよい) を消し、その id を返す (D7)
+    pub fn remove_unread_addressed_to(&mut self, agent: &str) -> Vec<String> {
+        let ids: Vec<String> = self
+            .notes
+            .values()
+            .filter(|n| n.addressed.as_ref().is_some_and(|a| a.to == agent && matches!(a.state, DeliveryState::PendingApproval | DeliveryState::Deliverable)))
+            .map(|n| n.id.clone())
+            .collect();
+        ids.into_iter().filter(|id| self.delete(id).is_ok()).collect()
+    }
+
+    /// タブの写しを宛先付きにして末尾に足す (D11 の 1 — 画面の「宛先を付けて送る…」)。人が選んだので確認なしで 届けてよい。
+    /// to が実在の ID かは呼ぶ側が確かめる
+    pub fn send_copy(&mut self, now_ms: i64, id: &str, to: &str) -> Result<Note, CommandError> {
+        let n = self.live(now_ms, id)?.clone();
+        if n.form.is_some() {
+            return Err(CommandError::invalid(tr("フォームのタブは送れません", "form tabs can't be sent")));
+        }
+        let a = NewAddressed { to: to.to_owned(), from: USER.to_owned(), state: DeliveryState::Deliverable, in_reply_to: None };
+        self.create_addressed(now_ms, n.language, n.duration_ms, n.content, a)
+    }
+
+    /// 返信の元のタブを確かめ、返信の宛先 (元の送り手) を返す (D12)。元が replier 宛てで replier から見えなければ無い id と同じ
+    fn reply_target(&self, now_ms: i64, orig: &str, replier: &str) -> Result<String, CommandError> {
+        let n = if replier == USER { self.get_for_ai(now_ms, orig)? } else { self.get_for_agent(now_ms, replier, orig)? };
+        match n.addressed {
+            Some(a) if a.to == replier && a.state.delivered() => Ok(a.from),
+            _ => Err(CommandError::not_found(orig)),
+        }
+    }
+
+    fn decide(&mut self, now_ms: i64, id: &str, to: DeliveryState) -> Result<Note, CommandError> {
+        self.change_addressed(now_ms, id, |a, now| {
+            if a.state != DeliveryState::PendingApproval {
+                return Err(CommandError::invalid(tr("承認待ちのタブではありません", "this tab isn't waiting for approval")));
+            }
+            a.state = to;
+            a.state_changed_at_ms = now;
+            Ok(())
+        })
+    }
+
+    /// 宛先付きタブの状態を変えて書く。読んだ時刻が付いたら期限はそこから (D8)
+    fn change_addressed(&mut self, now_ms: i64, id: &str, f: impl FnOnce(&mut Addressed, i64) -> Result<(), CommandError>) -> Result<Note, CommandError> {
+        let mut n = self.live(now_ms, id)?.clone();
+        let a = n.addressed.as_mut().ok_or_else(|| CommandError::invalid(tr("宛先付きのタブではありません", "not an addressed tab")))?;
+        f(a, now_ms)?;
+        if let Some(read) = a.read_at_ms {
+            n.counted_from_ms = Some(n.counted_from_ms.map_or(read, |c| c.max(read)));
+        }
+        self.put(n.clone())?;
+        Ok(n)
+    }
+
     // --- 内側 ---
 
     /// 末尾に新しいメモを足す (create と restore_archive)
@@ -449,6 +596,7 @@ impl NoteStore {
             no_expiry: false,
             counted_from_ms: None,
             form: None,
+            addressed: None,
         };
         self.put(n.clone())?;
         Ok(n)
@@ -524,6 +672,14 @@ fn settle_expiry(n: &mut Note, pinned_no_expiry: bool, now_ms: i64) {
     n.no_expiry = want;
 }
 
+/// 宛先付きタブは作った時から本文・言語を変えない (spec 07 D4)
+fn check_not_addressed(n: &Note) -> Result<(), CommandError> {
+    if n.addressed.is_some() {
+        return Err(CommandError::invalid(tr("宛先付きのタブは書き換えられません", "addressed tabs can't be modified")));
+    }
+    Ok(())
+}
+
 fn check_id(id: &str) -> Result<(), CommandError> {
     if note::is_valid_id(id) { Ok(()) } else { Err(CommandError::invalid(tr("メモの id の形が違います", "invalid note id"))) }
 }
@@ -588,6 +744,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn system_now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_millis() as i64
 }
+
+#[cfg(test)]
+#[path = "store_addressed_tests.rs"]
+mod addressed_tests;
 
 #[cfg(test)]
 mod tests {

@@ -36,7 +36,29 @@ export interface Note {
   hidden_from_ai: boolean;
   /** フォームのタブのときだけ (spec 04 D4)。エディタ側は読むだけ、右がフォームになる */
   form?: FormState | null;
+  /** 宛先付きタブのときだけ (spec 07)。本文と言語は作った時から変えられない (D4) */
+  addressed?: Addressed | null;
 }
+
+/** data_contract DeliveryState (spec 07 D5) */
+export type DeliveryState = 'pending_approval' | 'deliverable' | 'rejected' | 'read' | 'replied';
+
+/** data_contract Addressed (spec 07) */
+export interface Addressed {
+  /** 宛先の ID か user */
+  to: string;
+  /** 作った ID か user */
+  from: string;
+  state: DeliveryState;
+  state_changed_at_ms: number;
+  /** 宛先が初めて読んだ時刻。期限はここから (D8) */
+  read_at_ms?: number | null;
+  /** 返信の元のタブの id (D12) */
+  in_reply_to?: string | null;
+}
+
+/** 宛先付きタブが読まれるまでの期限 (data_contract Addressed.expiry — spec 07 D8) */
+export const ADDRESSED_UNREAD_LIMIT_MS = 604_800_000;
 
 /** data_contract FormState (spec 04) */
 export interface FormState {
@@ -100,8 +122,10 @@ export const DURATIONS: readonly { ms: number; readonly label: string }[] = [
 export const DEFAULT_DURATION_MS = 86_400_000;
 
 /** 期限 (data_contract Note.expires_at_ms)。期限なしなら null。消すかは決めない (決めるのは Rust — spec 01 D13) */
-export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms'>): number | null {
+export function expiresAt(n: Pick<Note, 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms' | 'addressed'>): number | null {
   if (n.no_expiry) return null;
+  // 宛先付きタブは読まれるまで作ってから 7 日 (spec 07 D8)。読まれたら counted_from_ms (読んだ時刻) から
+  if (n.addressed && n.addressed.read_at_ms == null) return n.created_at_ms + ADDRESSED_UNREAD_LIMIT_MS;
   return (n.counted_from_ms ?? n.created_at_ms) + n.duration_ms;
 }
 
@@ -162,7 +186,7 @@ export type McpStatus =
   | { state: 'failed'; port: number; message: string };
 
 export interface CommandError {
-  code: 'not_found' | 'expired' | 'invalid_argument' | 'io';
+  code: 'not_found' | 'expired' | 'invalid_argument' | 'io' | 'unavailable' | 'permission_denied';
   message: string;
 }
 

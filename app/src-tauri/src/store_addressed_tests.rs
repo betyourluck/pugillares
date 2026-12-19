@@ -1,0 +1,172 @@
+//! 宛先付きタブ (spec 07 D4・D5・D8・D11・D12、data_contract Addressed) の置き場の決まり。
+
+use super::*;
+use crate::error::ErrorCode;
+use crate::note::{ADDRESSED_UNREAD_LIMIT_MS, DeliveryState, USER};
+
+const HOUR: i64 = 3_600_000;
+const T0: i64 = 1_800_000_000_000;
+
+fn fresh() -> (tempfile::TempDir, NoteStore) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, _) = NoteStore::open(tmp.path().join("notes")).unwrap();
+    (tmp, store)
+}
+
+fn send(s: &mut NoteStore, from: &str, to: &str, state: DeliveryState) -> Note {
+    s.create_addressed(T0, Language::Markdown, HOUR, format!("# {from}→{to}\n指令"), NewAddressed {
+        to: to.into(),
+        from: from.into(),
+        state,
+        in_reply_to: None,
+    })
+    .unwrap()
+}
+
+fn state(s: &NoteStore, id: &str) -> DeliveryState {
+    s.get(T0, id).unwrap().addressed.unwrap().state
+}
+
+#[test]
+fn 宛先付きタブは送り手と宛先と状態を持ち_本文と言語は作った時から変えられない() {
+    let (_t, mut s) = fresh();
+    let n = send(&mut s, "muse", "claude-code", DeliveryState::PendingApproval);
+    let a = n.addressed.clone().unwrap();
+    assert_eq!((a.from.as_str(), a.to.as_str(), a.state), ("muse", "claude-code", DeliveryState::PendingApproval));
+    assert_eq!(a.state_changed_at_ms, T0);
+    assert_eq!(n.title, "muse→claude-code");
+    assert_eq!(s.update_content(T0, &n.id, "書き換え".into()).unwrap_err().code, ErrorCode::InvalidArgument, "D4");
+    assert_eq!(s.set_language(T0, &n.id, Language::Python).unwrap_err().code, ErrorCode::InvalidArgument, "D4");
+    // ファイルから読み直しても同じ
+    let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+    assert_eq!(again.get(T0, &n.id).unwrap().addressed, Some(a));
+}
+
+#[test]
+fn 宛先から見えるのは承認された後だけで_送り手はいつも見え_ほかのidと利用者のタブは見えない() {
+    let (_t, mut s) = fresh();
+    let mine = s.create_with_content(T0, Language::Markdown, HOUR, "利用者のタブ".into()).unwrap();
+    let pending = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    let open = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    let ids = |v: Vec<Note>| v.into_iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(s.list_for_agent(T0, "cc")), vec![open.id.clone()], "承認待ちは宛先から無いのと同じ (D3)");
+    assert_eq!(ids(s.list_for_agent(T0, "muse")), vec![pending.id.clone(), open.id.clone()], "送り手は状態を読める (D5)");
+    assert!(s.list_for_agent(T0, "dots").is_empty(), "ほかの ID どうしは見えない (D6)");
+    for (agent, id) in [("cc", &pending.id), ("cc", &mine.id), ("dots", &open.id)] {
+        assert_eq!(s.get_for_agent(T0, agent, id).unwrap_err().code, ErrorCode::NotFound, "{agent} {id}");
+    }
+    s.reject_addressed(T0 + 1, &pending.id).unwrap();
+    assert_eq!(state(&s, &pending.id), DeliveryState::Rejected);
+    assert!(s.get_for_agent(T0, "cc", &pending.id).is_err(), "却下も宛先から無いのと同じ");
+    s.set_hidden_from_ai(T0, &open.id, true).unwrap();
+    assert!(s.list_for_agent(T0, "muse").iter().all(|n| n.id != open.id), "AI に読ませない印はどの鍵からも (spec 03 D10)");
+    assert_eq!(s.get_for_agent(T0, "cc", &open.id).unwrap_err().code, ErrorCode::NotFound);
+}
+
+#[test]
+fn 送るか断るかは承認待ちのときだけ選べる() {
+    let (_t, mut s) = fresh();
+    let n = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    let sent = s.approve_addressed(T0 + 5, &n.id).unwrap().addressed.unwrap();
+    assert_eq!((sent.state, sent.state_changed_at_ms), (DeliveryState::Deliverable, T0 + 5));
+    assert_eq!(s.approve_addressed(T0, &n.id).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(s.reject_addressed(T0, &n.id).unwrap_err().code, ErrorCode::InvalidArgument);
+    let plain = s.create_with_content(T0, Language::Markdown, HOUR, "宛先なし".into()).unwrap();
+    assert_eq!(s.approve_addressed(T0, &plain.id).unwrap_err().code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn 宛先が初めて読んだら既読になり_送り手やほかの読みでは動かない() {
+    let (_t, mut s) = fresh();
+    let n = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    s.mark_read_by(T0 + 10, &n.id, "muse").unwrap();
+    s.mark_read_by(T0 + 10, &n.id, USER).unwrap();
+    assert_eq!(state(&s, &n.id), DeliveryState::Deliverable, "送り手・利用者の読みでは動かない (D8)");
+    let read = s.mark_read_by(T0 + 20, &n.id, "cc").unwrap().addressed.unwrap();
+    assert_eq!((read.state, read.read_at_ms, read.state_changed_at_ms), (DeliveryState::Read, Some(T0 + 20), T0 + 20));
+    let again = s.mark_read_by(T0 + 99, &n.id, "cc").unwrap().addressed.unwrap();
+    assert_eq!(again.read_at_ms, Some(T0 + 20), "初めての時だけ");
+}
+
+#[test]
+fn 期限は読まれるまで作ってから7日_読まれたら読んだ時から送り手の期限() {
+    let (_t, mut s) = fresh();
+    let unread = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    let pending = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    assert_eq!(unread.expires_at_ms(), Some(T0 + ADDRESSED_UNREAD_LIMIT_MS), "送り手の 1h に関わらない (D8)");
+    assert!(s.get(T0 + 2 * HOUR, &unread.id).is_ok(), "1h を過ぎても読まれるまでは残る");
+    let read_at = T0 + 6 * 24 * HOUR;
+    let n = s.mark_read_by(read_at, &unread.id, "cc").unwrap();
+    assert_eq!(n.expires_at_ms(), Some(read_at + HOUR));
+    assert_eq!(s.set_duration(read_at, &n.id, 6 * HOUR).unwrap().expires_at_ms(), Some(read_at + 6 * HOUR), "期限を変えれば読んだ時刻から");
+    assert_eq!(s.sweep(read_at + 6 * HOUR), vec![n.id.clone()]);
+    assert_eq!(s.sweep(T0 + ADDRESSED_UNREAD_LIMIT_MS), vec![pending.id.clone()], "承認待ちは 7 日で消える");
+}
+
+#[test]
+fn 返信は自分宛てのタブにだけ_元の送り手へ_元は返信ありになる() {
+    let (_t, mut s) = fresh();
+    let order = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    let reply = |s: &mut NoteStore, from: &str, to: &str, orig: &str| {
+        s.create_addressed(T0 + 30, Language::Markdown, HOUR, "結果".into(), NewAddressed {
+            to: to.into(),
+            from: from.into(),
+            state: DeliveryState::Deliverable,
+            in_reply_to: Some(orig.into()),
+        })
+    };
+    assert_eq!(reply(&mut s, "dots", "muse", &order.id).unwrap_err().code, ErrorCode::NotFound, "宛先でない ID は元を見られない");
+    assert_eq!(reply(&mut s, "muse", "cc", &order.id).unwrap_err().code, ErrorCode::NotFound, "送り手は自分宛てでないので返信にならない");
+    assert_eq!(reply(&mut s, "cc", "dots", &order.id).unwrap_err().code, ErrorCode::InvalidArgument, "返信の宛先は元の送り手");
+    assert_eq!(s.list(T0).len(), 1, "断ったときはタブを作らない");
+    let r = reply(&mut s, "cc", "muse", &order.id).unwrap();
+    assert_eq!(r.addressed.unwrap().in_reply_to, Some(order.id.clone()));
+    let a = s.get(T0, &order.id).unwrap().addressed.unwrap();
+    assert_eq!((a.state, a.read_at_ms), (DeliveryState::Replied, Some(T0 + 30)), "読まずに返したら既読の時刻も付ける (D12)");
+    reply(&mut s, "cc", "muse", &order.id).unwrap();
+    assert_eq!(s.get(T0, &order.id).unwrap().addressed.unwrap().state_changed_at_ms, T0 + 30, "2 本目からは変わらない");
+}
+
+#[test]
+fn 消したid宛ての未読はその場で消え_既読とそのidが作ったタブは残る() {
+    let (_t, mut s) = fresh();
+    let pending = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    let unread = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    let read = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    s.mark_read_by(T0, &read.id, "cc").unwrap();
+    let made = send(&mut s, "cc", "muse", DeliveryState::Deliverable);
+    let mut gone = s.remove_unread_addressed_to("cc");
+    gone.sort();
+    let mut want = vec![pending.id, unread.id];
+    want.sort();
+    assert_eq!(gone, want);
+    let left: Vec<String> = s.list(T0).into_iter().map(|n| n.id).collect();
+    assert_eq!(left, vec![read.id, made.id]);
+}
+
+#[test]
+fn 画面から送る写しは利用者からで確認なしに届き_元のタブはそのまま() {
+    let (_t, mut s) = fresh();
+    let mine = s.create_with_content(T0, Language::Python, 6 * HOUR, "print(1)".into()).unwrap();
+    let copy = s.send_copy(T0 + 1, &mine.id, "muse").unwrap();
+    assert_ne!(copy.id, mine.id);
+    assert_eq!((copy.content.as_str(), copy.language, copy.duration_ms), ("print(1)", Language::Python, 6 * HOUR));
+    let a = copy.addressed.unwrap();
+    assert_eq!((a.from.as_str(), a.to.as_str(), a.state), (USER, "muse", DeliveryState::Deliverable));
+    assert!(s.get(T0, &mine.id).unwrap().addressed.is_none(), "元は宛先なしのまま書ける");
+    s.update_content(T0, &mine.id, "print(2)".into()).unwrap();
+    let blank = s.create(T0, None, None).unwrap();
+    assert_eq!(s.send_copy(T0, &blank.id, "muse").unwrap_err().code, ErrorCode::InvalidArgument, "空は送らない");
+    assert_eq!(s.send_copy(T0, &mine.id, USER).unwrap_err().code, ErrorCode::InvalidArgument, "自分には送らない");
+}
+
+#[test]
+fn 利用者宛ては開いた時に既読になる() {
+    let (_t, mut s) = fresh();
+    let to_user = send(&mut s, "muse", USER, DeliveryState::Deliverable);
+    let read = s.mark_user_read(T0 + 7, &to_user.id).unwrap().addressed.unwrap();
+    assert_eq!((read.state, read.read_at_ms), (DeliveryState::Read, Some(T0 + 7)));
+    assert_eq!(s.mark_user_read(T0 + 9, &to_user.id).unwrap().addressed.unwrap().read_at_ms, Some(T0 + 7));
+    let to_cc = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    assert_eq!(s.mark_user_read(T0, &to_cc.id).unwrap_err().code, ErrorCode::InvalidArgument);
+}

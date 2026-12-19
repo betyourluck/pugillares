@@ -66,8 +66,13 @@ impl Token {
 
     /// Claude Code に登録する 1 行 (data_contract McpServer.connect_line)
     pub fn connect_line(&self, port: u16) -> String {
+        self.connect_line_named(port, "pugillares")
+    }
+
+    /// 登録の名前を選んだ 1 行 (宛先の ID の鍵は pugillares-{id} — data_contract commands.agent_connect_line)
+    pub fn connect_line_named(&self, port: u16, name: &str) -> String {
         format!(
-            "claude mcp add --scope user --transport http pugillares http://127.0.0.1:{port}{} --header \"Authorization: Bearer {}\"",
+            "claude mcp add --scope user --transport http {name} http://127.0.0.1:{port}{} --header \"Authorization: Bearer {}\"",
             super::ENDPOINT,
             self.0
         )

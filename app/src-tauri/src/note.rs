@@ -14,6 +14,10 @@ pub const CONTENT_LIMIT_BYTES: usize = 1_048_576;
 pub const FORM_SCHEMA_LIMIT_BYTES: usize = 262_144;
 pub const FORM_ANSWER_LIMIT_BYTES: usize = 1_048_576;
 pub const FORM_TITLE_MAX_CHARS: usize = 100;
+/// 宛先付きタブが読まれるまでの期限 (data_contract Addressed.expiry — spec 07 D8)。送り手の選んだ期限に関わらない
+pub const ADDRESSED_UNREAD_LIMIT_MS: i64 = 604_800_000;
+/// 利用者の名前 (spec 07 D11)。利用者の鍵と画面から作った宛先付きタブの from、利用者宛ての to。ID には作れない
+pub const USER: &str = "user";
 /// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
 pub const MAX_DURATION_MS: i64 = 604_800_000;
 
@@ -79,6 +83,44 @@ pub struct Note {
     /// フォームのタブのときだけ (spec 04 D4)。無いファイル (spec 04 より前) は None として読む
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<FormState>,
+    /// 宛先付きタブのときだけ (spec 07)。無いファイル (v38 より前) は None として読む
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressed: Option<Addressed>,
+}
+
+/// data_contract Addressed (spec 07)。本文と言語は作った時から変えない (D4)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Addressed {
+    /// 宛先の ID か user
+    pub to: String,
+    /// 作った ID か user。鍵から決める (D7)
+    pub from: String,
+    pub state: DeliveryState,
+    pub state_changed_at_ms: i64,
+    /// 宛先が初めて読んだ時刻 (D5・D8)。期限はここから
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at_ms: Option<i64>,
+    /// 返信の元のタブの id (D12)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
+}
+
+/// data_contract DeliveryState (spec 07 D5)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryState {
+    PendingApproval,
+    Deliverable,
+    Rejected,
+    Read,
+    Replied,
+}
+
+impl DeliveryState {
+    /// 宛先から見える (届けてよい・既読・返信あり)
+    pub fn delivered(self) -> bool {
+        matches!(self, DeliveryState::Deliverable | DeliveryState::Read | DeliveryState::Replied)
+    }
 }
 
 /// data_contract FormState (spec 04)
@@ -107,12 +149,28 @@ impl Note {
         if self.no_expiry {
             return None;
         }
+        // 宛先付きタブは読まれるまで作ってから 7 日。読まれたら counted_from_ms (読んだ時刻) から (spec 07 D8)
+        if self.addressed.as_ref().is_some_and(|a| a.read_at_ms.is_none()) {
+            return Some(self.created_at_ms.saturating_add(ADDRESSED_UNREAD_LIMIT_MS));
+        }
         Some(self.counted_from_ms.unwrap_or(self.created_at_ms).saturating_add(self.duration_ms))
     }
 
     pub fn is_expired(&self, now_ms: i64) -> bool {
         self.expires_at_ms().is_some_and(|t| t <= now_ms)
     }
+
+    /// ID の鍵から見えるか (spec 07 D6 — data_contract McpTools.scope)。自分宛てで届いたものと、自分が作ったもの。AI に読ませない印はどれも見えない
+    pub fn visible_to_agent(&self, agent: &str) -> bool {
+        !self.hidden_from_ai
+            && self.addressed.as_ref().is_some_and(|a| a.from == agent || (a.to == agent && a.state.delivered()))
+    }
+}
+
+/// ID の形 (data_contract AgentId.id — spec 07 D7)。小文字の英数字とハイフン、1〜32 字、頭は英字。正規化しない
+pub fn is_valid_agent_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    (1..=32).contains(&b.len()) && b[0].is_ascii_lowercase() && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
 pub fn is_valid_duration(ms: i64) -> bool {
@@ -207,10 +265,27 @@ mod tests {
             no_expiry: false,
             counted_from_ms: None,
             form: None,
+            addressed: None,
         };
         assert_eq!(n.expires_at_ms(), Some(3_601_000));
         assert!(!n.is_expired(3_600_999));
         assert!(n.is_expired(3_601_000));
+    }
+
+    #[test]
+    fn agent_ids_are_lowercase_ascii_and_start_with_a_letter() {
+        for ok in ["muse", "claude-code", "a", "d0ts", &"a".repeat(32)] {
+            assert!(is_valid_agent_id(ok), "{ok}");
+        }
+        for bad in ["", "Muse", "1muse", "-muse", "mu se", "mu_se", "ミューズ", &"a".repeat(33)] {
+            assert!(!is_valid_agent_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn delivery_state_serializes_as_contract_values() {
+        assert_eq!(serde_json::to_string(&DeliveryState::PendingApproval).unwrap(), "\"pending_approval\"");
+        assert!(DeliveryState::Replied.delivered() && !DeliveryState::Rejected.delivered() && !DeliveryState::PendingApproval.delivered());
     }
 
     #[test]

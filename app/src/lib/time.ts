@@ -28,7 +28,7 @@ export function urgencyOf(ms: number): Urgency {
   return 'normal';
 }
 
-type Timed = Pick<Note, 'id' | 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms'>;
+type Timed = Pick<Note, 'id' | 'created_at_ms' | 'duration_ms' | 'no_expiry' | 'counted_from_ms' | 'addressed'>;
 
 /** 火のついているタブ (期限まで FIRE_MS 以内)。期限なしには火がつかない (spec 01 D38)。消すかは決めない (決めるのは Rust — spec 01 D13) */
 export function burningIds(notes: readonly Timed[], now: number): Set<string> {

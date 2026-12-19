@@ -1,4 +1,4 @@
-//! 道具 11 (data_contract McpTools — spec 03 D1・D8・D9・spec 04 D5・spec 05 D7)。読むこと・探すこと・新しいタブ (メモ・フォーム) に書くこと・
+//! 道具 12 (data_contract McpTools — spec 03 D1・D8・D9・spec 04 D5・spec 05 D7)。読むこと・探すこと・新しいタブ (メモ・フォーム) に書くこと・
 //! メモ 1 枚の中の置き換え (画面のエディタを通す — 取り消しで戻る)・実行の頼み (利用者が確認の窓で承認したときだけ動く)。閉じない。
 //!
 //! - 道具の失敗は `isError` の結果に `"<code>: <message>"` を載せる (JSON-RPC のエラーにしない — AI が読んで次を決める)。
@@ -7,6 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyper::http::request::Parts;
+use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities};
@@ -14,14 +16,15 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ReplaceRequest, RunRequested, Screen};
+use super::agents::Agents;
+use super::{Caller, ReplaceRequest, RunRequested, Screen};
 use crate::archive;
 use crate::error::{CommandError, ErrorCode};
 use crate::i18n::tr;
 use regex::RegexBuilder;
-use crate::note::{self, FormState, FormStatus, Language};
+use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, Note, USER};
 use crate::notes::Notes;
-use crate::store::{self, system_now_ms};
+use crate::store::{self, NewAddressed, system_now_ms};
 
 /// AI への使い方 (serverInfo の instructions)。AI に渡る文は英語 (spec 06 D5)
 pub(crate) const INSTRUCTIONS: &str ="pugillares (a scratch editor whose notes vanish when their time is up): read notes and create new ones. \
@@ -38,7 +41,11 @@ waits up to 50 seconds for Done; if status is still pending, call it again). Tel
 form (depending on their settings the tab may not switch). run_note asks to run a Python or Lean note. A \
 confirmation dialog appears in the user's app, and it runs only if the user presses Run (exactly the \
 content shown in the dialog runs). The output and exit code come back; if it is still pending (waiting \
-for approval) or running, wait for the rest with get_run_result.";
+for approval) or running, wait for the rest with get_run_result. Addressed tabs carry notes between AIs: create_note with to (an ID \
+from list_agents) addresses a tab to another AI. Depending on the user's settings the user approves it \
+before it is delivered; the addressee finds it with list_notes and reads it with read_note. To answer, call \
+create_note with to set to the original sender and in_reply_to set to the tab's id. Addressed tabs can't be \
+modified. A key issued for an ID sees only the addressed tabs it sent or received.";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;
@@ -95,9 +102,15 @@ struct CreateArgs {
     /// Language (for syntax highlighting and the archive file extension). Defaults to markdown
     #[serde(default)]
     language: Option<Language>,
-    /// Keep time. Defaults to 24h
+    /// Keep time. Defaults to 24h. For an addressed tab it counts from when the addressee first reads it (unread tabs disappear after 7 days)
     #[serde(default)]
     duration: Option<DurationArg>,
+    /// Address the tab to this ID (from list_agents), or to user. Required with a key issued for an ID
+    #[serde(default)]
+    to: Option<String>,
+    /// Reply to this addressed tab (its id). to must be the original sender
+    #[serde(default)]
+    in_reply_to: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -249,6 +262,35 @@ struct NoteItem {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     form_status: Option<FormStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addressed: Option<AddressedView>,
+}
+
+/// 宛先付きタブの見え方 (data_contract McpTools.list_notes の addressed)。時刻は出さない
+#[derive(Serialize)]
+struct AddressedView {
+    to: String,
+    from: String,
+    state: DeliveryState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    in_reply_to: Option<String>,
+}
+
+fn addressed_view(a: Option<Addressed>) -> Option<AddressedView> {
+    a.map(|a| AddressedView { to: a.to, from: a.from, state: a.state, in_reply_to: a.in_reply_to })
+}
+
+/// 要求に付いた呼び手 (口が付ける — server.rs)。無ければ何も見えない呼び手として扱う (閉じる側に倒す)
+fn caller_of(parts: &Parts) -> Caller {
+    parts.extensions.get::<Caller>().cloned().unwrap_or_else(|| Caller::Agent(String::new()))
+}
+
+/// ID の鍵では使えない道具 (spec 07 D6)
+fn denied() -> Result<CallToolResult, ErrorData> {
+    failure(&CommandError::new(
+        ErrorCode::PermissionDenied,
+        tr("この鍵ではこの道具を使えません", "this tool isn't available to keys issued for an ID"),
+    ))
 }
 
 #[derive(Serialize)]
@@ -281,6 +323,8 @@ struct NoteBody {
     content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     form: Option<FormState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addressed: Option<AddressedView>,
 }
 
 #[derive(Serialize)]
@@ -289,6 +333,9 @@ struct Created {
     title: String,
     /// 作ったばかりのメモは固定していないので、いつも期限がある
     expires_at_ms: Option<i64>,
+    /// 宛先付きのとき (spec 07 D5)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<DeliveryState>,
 }
 
 #[derive(Serialize)]
@@ -324,13 +371,23 @@ fn failure(e: &CommandError) -> Result<CallToolResult, ErrorData> {
 #[derive(Clone)]
 pub struct PugiTools {
     notes: Arc<Notes>,
+    agents: Arc<Agents>,
     screen: Screen,
     tool_router: ToolRouter<Self>,
 }
 
 impl PugiTools {
-    pub fn new(notes: Arc<Notes>, screen: Screen) -> Self {
-        Self { notes, screen, tool_router: Self::tool_router() }
+    pub fn new(notes: Arc<Notes>, agents: Arc<Agents>, screen: Screen) -> Self {
+        Self { notes, agents, screen, tool_router: Self::tool_router() }
+    }
+
+    /// 呼び手から見える期限内のメモ (利用者の鍵は AI に読ませない印の無いもの全部、ID の鍵は spec 07 D6 の範囲)
+    fn visible_notes(&self, caller: &Caller) -> Vec<Note> {
+        let store = self.notes.store();
+        match caller {
+            Caller::User => store.list_for_ai(system_now_ms()),
+            Caller::Agent(id) => store.list_for_agent(system_now_ms(), id),
+        }
     }
 }
 
@@ -339,14 +396,14 @@ impl PugiTools {
     #[tool(
         description = "List the notes (tabs) that haven't expired, in tab order. Returns id, title, language, created_at_ms, \
                        expires_at_ms (both UNIX ms; expires_at_ms is null when the user keeps a pinned tab with no expiry), \
-                       pinned (the user pinned the tab; pinned tabs come first) and chars. Read the content with read_note.",
+                       pinned (the user pinned the tab; pinned tabs come first) and chars. Addressed tabs also have addressed \
+                       (to, from, state: pending_approval / deliverable / rejected / read / replied, in_reply_to). Read the \
+                       content with read_note.",
         annotations(read_only_hint = true)
     )]
-    async fn list_notes(&self) -> Result<CallToolResult, ErrorData> {
+    async fn list_notes(&self, Extension(parts): Extension<Parts>) -> Result<CallToolResult, ErrorData> {
         let notes: Vec<NoteItem> = self
-            .notes
-            .store()
-            .list_for_ai(system_now_ms())
+            .visible_notes(&caller_of(&parts))
             .into_iter()
             .map(|n| NoteItem {
                 expires_at_ms: n.expires_at_ms(),
@@ -354,6 +411,7 @@ impl PugiTools {
                 chars: n.content.chars().count(),
                 kind: if n.form.is_some() { "form" } else { "note" },
                 form_status: n.form.as_ref().map(|f| f.status),
+                addressed: addressed_view(n.addressed),
                 id: n.id,
                 title: n.title,
                 language: n.language,
@@ -363,9 +421,25 @@ impl PugiTools {
         ok_json(&serde_json::json!({ "notes": notes }))
     }
 
-    #[tool(description = "Read the content of one note. id comes from list_notes. Expired notes are gone and can't be read.", annotations(read_only_hint = true))]
-    async fn read_note(&self, Parameters(args): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
-        let got = self.notes.store().get_for_ai(system_now_ms(), &args.id);
+    #[tool(
+        description = "Read the content of one note. id comes from list_notes. Expired notes are gone and can't be read. \
+                       When the addressee reads an addressed tab for the first time, its state becomes read.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<IdArgs>) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts);
+        let now = system_now_ms();
+        let got = {
+            let mut store = self.notes.store();
+            match &caller {
+                Caller::User => store.get_for_ai(now, &args.id),
+                // 宛先が読んだら既読 (spec 07 D5)。見えるかを確かめてから
+                Caller::Agent(id) => store.get_for_agent(now, id, &args.id).and_then(|_| store.mark_read_by(now, &args.id, id)),
+            }
+        };
+        if got.is_ok() {
+            self.notes.wake.notify_one();
+        }
         match got {
             Ok(n) => ok_json(&NoteBody {
                 expires_at_ms: n.expires_at_ms(),
@@ -375,6 +449,7 @@ impl PugiTools {
                 created_at_ms: n.created_at_ms,
                 content: n.content,
                 form: n.form,
+                addressed: addressed_view(n.addressed),
             }),
             Err(e) => failure(&e),
         }
@@ -383,17 +458,55 @@ impl PugiTools {
     #[tool(
         description = "Create a new note as the last tab. Whether the app switches to it depends on the user's settings. To \
                        replace text inside an existing note, use replace_in_note. The note disappears after duration (default \
-                       24h). Returns the new note's id, title and expires_at_ms.",
+                       24h). With to, the tab is addressed to another AI (an ID from list_agents) or to user: it may wait for \
+                       the user's approval (state pending_approval) before the addressee can see it, and its content can't be \
+                       changed afterwards. To reply to an addressed tab, set to to its sender and in_reply_to to its id. \
+                       Returns the new note's id, title, expires_at_ms and, for addressed tabs, state.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
-    async fn create_note(&self, Parameters(args): Parameters<CreateArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn create_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<CreateArgs>) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts);
         let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
-        let made = self.notes.store().create_with_content(system_now_ms(), args.language.unwrap_or_default(), duration_ms, args.content);
+        let language = args.language.unwrap_or_default();
+        let made = match (args.to, &caller) {
+            (None, Caller::Agent(_)) => Err(CommandError::invalid(tr(
+                "この鍵では宛先 (to) を付けたタブだけ作れます",
+                "keys issued for an ID can only create addressed tabs (pass to)",
+            ))),
+            (None, Caller::User) if args.in_reply_to.is_some() => {
+                Err(CommandError::invalid(tr("返信 (in_reply_to) には宛先 (to) が要ります", "in_reply_to needs to")))
+            }
+            (None, Caller::User) => self.notes.store().create_with_content(system_now_ms(), language, duration_ms, args.content),
+            (Some(to), _) => self.addressed_state(&to).and_then(|state| {
+                let a = NewAddressed { to, from: caller.name().to_owned(), state, in_reply_to: args.in_reply_to };
+                self.notes.store().create_addressed(system_now_ms(), language, duration_ms, args.content, a)
+            }),
+        };
         match made {
             Ok(n) => {
                 self.notes.wake.notify_one();
                 (self.screen.on_added)(&n);
-                ok_json(&Created { expires_at_ms: n.expires_at_ms(), id: n.id, title: n.title })
+                let state = n.addressed.as_ref().map(|a| a.state);
+                if state == Some(DeliveryState::PendingApproval) {
+                    (self.screen.on_approval)(&n);
+                }
+                ok_json(&Created { expires_at_ms: n.expires_at_ms(), id: n.id, title: n.title, state })
+            }
+            Err(e) => failure(&e),
+        }
+    }
+
+    #[tool(
+        description = "List the IDs you can address tabs to (create_note's to), with the description the user wrote for each. \
+                       user (the person using this app) can also be addressed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_agents(&self) -> Result<CallToolResult, ErrorData> {
+        match self.agents.list() {
+            Ok(l) => {
+                let agents: Vec<serde_json::Value> =
+                    l.agents.into_iter().map(|a| serde_json::json!({ "id": a.id, "description": a.description })).collect();
+                ok_json(&serde_json::json!({ "agents": agents }))
             }
             Err(e) => failure(&e),
         }
@@ -405,7 +518,10 @@ impl PugiTools {
                        Done, get the answer with get_form_result(form_id). Returns form_id and expires_at_ms.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
-    async fn ask_form(&self, Parameters(args): Parameters<AskFormArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn ask_form(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<AskFormArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
         let made = self.notes.store().create_form(system_now_ms(), &args.title, args.schema, duration_ms);
         match made {
@@ -425,7 +541,10 @@ impl PugiTools {
                        comes back, call it again.",
         annotations(read_only_hint = true)
     )]
-    async fn get_form_result(&self, Parameters(args): Parameters<FormResultArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn get_form_result(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<FormResultArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let wait = wait_for(args.wait_seconds);
         let deadline = tokio::time::Instant::now() + wait;
         loop {
@@ -448,7 +567,10 @@ impl PugiTools {
                        read_archive.",
         annotations(read_only_hint = true)
     )]
-    async fn list_archives(&self, Parameters(args): Parameters<ArchiveQuery>) -> Result<CallToolResult, ErrorData> {
+    async fn list_archives(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<ArchiveQuery>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let dir = match self.notes.archive_dir() {
             Ok(d) => d,
             Err(e) => return failure(&e),
@@ -471,7 +593,10 @@ impl PugiTools {
                        restores archives, from the app).",
         annotations(read_only_hint = true)
     )]
-    async fn read_archive(&self, Parameters(args): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn read_archive(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let dir = match self.notes.archive_dir() {
             Ok(d) => d,
             Err(e) => return failure(&e),
@@ -491,18 +616,24 @@ impl PugiTools {
                        truncated is true when more than max_results (default 200) lines match.",
         annotations(read_only_hint = true)
     )]
-    async fn grep_notes(&self, Parameters(args): Parameters<GrepArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn grep_notes(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<GrepArgs>) -> Result<CallToolResult, ErrorData> {
+        let caller = caller_of(&parts);
+        // ID の鍵はアーカイブを探せない。既定 (all) はメモだけ (spec 07 D6)
+        let scope = match (&caller, args.scope.unwrap_or_default()) {
+            (Caller::Agent(_), GrepScope::Archives) => return denied(),
+            (Caller::Agent(_), _) => GrepScope::Notes,
+            (Caller::User, s) => s,
+        };
         let re = match RegexBuilder::new(&args.pattern).case_insensitive(args.ignore_case.unwrap_or(false)).size_limit(1 << 20).build() {
             Ok(r) => r,
             Err(e) => return failure(&CommandError::invalid(tr(format!("正規表現が読めません: {e}"), format!("invalid regular expression: {e}")))),
         };
         let invert = args.invert.unwrap_or(false);
         let limit = args.max_results.unwrap_or(GREP_DEFAULT_RESULTS).clamp(1, GREP_MAX_RESULTS);
-        let scope = args.scope.unwrap_or_default();
         let mut hits = Vec::new();
         let mut truncated = false;
         if scope != GrepScope::Archives {
-            let notes = self.notes.store().list_for_ai(system_now_ms());
+            let notes = self.visible_notes(&caller);
             for n in notes.iter().filter(|n| args.ids.as_ref().is_none_or(|ids| ids.contains(&n.id))) {
                 truncated = grep_into(&mut hits, limit, &re, invert, &n.content, |line, text| GrepHit {
                     source: "note",
@@ -552,7 +683,10 @@ impl PugiTools {
                        modified.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false)
     )]
-    async fn replace_in_note(&self, Parameters(args): Parameters<ReplaceArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn replace_in_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<ReplaceArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let flags = args.flags.unwrap_or_else(|| "g".to_owned());
         if !valid_flags(&flags) {
             return failure(&CommandError::invalid(tr(format!("flags は g・i・m の組です ({flags})"), format!("flags must be a combination of g, i, and m ({flags})"))));
@@ -566,6 +700,10 @@ impl PugiTools {
         };
         if note.form.is_some() {
             return failure(&CommandError::invalid(tr("フォームのタブは書き換えられません", "form tabs cannot be modified")));
+        }
+        // 確かめた本文と宛先が読む本文を同じにする (spec 07 D4)。利用者の鍵でも
+        if note.addressed.is_some() {
+            return failure(&CommandError::invalid(tr("宛先付きのタブは書き換えられません", "addressed tabs cannot be modified")));
         }
         let (request_id, rx) = self.screen.asks.open();
         (self.screen.on_replace)(&ReplaceRequest {
@@ -604,7 +742,10 @@ impl PugiTools {
                        back, wait for the rest with get_run_result(request_id).",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn run_note(&self, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn run_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         let note = match self.notes.store().get_for_ai(system_now_ms(), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
@@ -623,12 +764,33 @@ impl PugiTools {
                        returns the stdout and stderr so far. An unknown request_id is gone.",
         annotations(read_only_hint = true)
     )]
-    async fn get_run_result(&self, Parameters(args): Parameters<RunResultArgs>) -> Result<CallToolResult, ErrorData> {
+    async fn get_run_result(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<RunResultArgs>) -> Result<CallToolResult, ErrorData> {
+        if caller_of(&parts) != Caller::User {
+            return denied();
+        }
         self.wait_run(&args.request_id, args.wait_seconds).await
     }
 }
 
 impl PugiTools {
+    /// 宛先付きタブを作るときの状態 (spec 07 D3・D9・D11)。宛先が利用者なら確認なし、ほかは設定に従う。
+    /// 宛先は今ある ID か user (形が違えば invalid_argument、無い・消した ID は not_found)
+    fn addressed_state(&self, to: &str) -> Result<DeliveryState, CommandError> {
+        if to == USER {
+            return Ok(DeliveryState::Deliverable);
+        }
+        if !note::is_valid_agent_id(to) {
+            return Err(CommandError::invalid(tr(format!("宛先の形が違います ({to})"), format!("invalid recipient ({to}); see list_agents"))));
+        }
+        if !self.agents.exists(to)? {
+            return Err(CommandError::new(
+                ErrorCode::NotFound,
+                tr(format!("宛先 {to} はありません"), format!("no such recipient ({to}); see list_agents")),
+            ));
+        }
+        Ok(if self.agents.confirm_before_delivery()? { DeliveryState::PendingApproval } else { DeliveryState::Deliverable })
+    }
+
     /// 頼みが終わるか wait_seconds が過ぎるまで待って、状態を返す
     async fn wait_run(&self, request_id: &str, wait_seconds: Option<u64>) -> Result<CallToolResult, ErrorData> {
         let deadline = tokio::time::Instant::now() + wait_for(wait_seconds);

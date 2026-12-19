@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::agents::Agents;
 use super::server::McpServer;
 use super::token::Token;
 use super::{DEFAULT_PORT, McpStatus, OnStatus, Screen};
@@ -73,6 +74,7 @@ fn is_host_name(value: &str) -> bool {
 pub struct McpHost {
     dir: PathBuf,
     notes: Arc<Notes>,
+    agents: Arc<Agents>,
     screen: Screen,
     on_status: OnStatus,
     server: Option<McpServer>,
@@ -81,8 +83,8 @@ pub struct McpHost {
 
 impl McpHost {
     /// `dir` は設定と鍵を置くフォルダ (app_data_dir)。まだ待ち受けない ([`McpHost::apply`] で開く)
-    pub fn new(dir: PathBuf, notes: Arc<Notes>, screen: Screen, on_status: OnStatus) -> Self {
-        Self { dir, notes, screen, on_status, server: None, status: McpStatus::Off }
+    pub fn new(dir: PathBuf, notes: Arc<Notes>, agents: Arc<Agents>, screen: Screen, on_status: OnStatus) -> Self {
+        Self { dir, notes, agents, screen, on_status, server: None, status: McpStatus::Off }
     }
 
     pub fn status(&self) -> McpStatus {
@@ -107,7 +109,7 @@ impl McpHost {
             Ok(s) if !s.enabled => McpStatus::Off,
             Ok(s) => match Token::load_or_create(&self.token_path()) {
                 Err(e) => McpStatus::Failed { port: s.port, message: e.message },
-                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.screen.clone()).await {
+                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.agents.clone(), self.screen.clone()).await {
                     Ok(server) => {
                         let port = server.port();
                         self.server = Some(server);
@@ -154,5 +156,11 @@ impl McpHost {
     pub fn connect_line(&self) -> Result<String, CommandError> {
         let s = load_settings(&self.settings_path()).map_err(|m| CommandError::new(crate::error::ErrorCode::Io, m))?;
         Ok(Token::load_or_create(&self.token_path())?.connect_line(s.port))
+    }
+
+    /// 宛先の ID の鍵で登録する 1 行 (spec 07 D7 — agent_connect_line)。設定のポートで作る
+    pub fn agent_connect_line(&self, id: &str) -> Result<String, CommandError> {
+        let s = load_settings(&self.settings_path()).map_err(|m| CommandError::new(crate::error::ErrorCode::Io, m))?;
+        self.agents.connect_line(id, s.port)
     }
 }

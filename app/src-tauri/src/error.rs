@@ -13,6 +13,8 @@ pub enum ErrorCode {
     Io,
     /// 画面が答えない (窓が無い・応答が無い — spec 03 D9)
     Unavailable,
+    /// この鍵では使えない道具 (宛先の ID の鍵 — spec 07 D6)
+    PermissionDenied,
 }
 
 impl ErrorCode {
@@ -24,6 +26,7 @@ impl ErrorCode {
             ErrorCode::InvalidArgument => "invalid_argument",
             ErrorCode::Io => "io",
             ErrorCode::Unavailable => "unavailable",
+            ErrorCode::PermissionDenied => "permission_denied",
         }
     }
 }

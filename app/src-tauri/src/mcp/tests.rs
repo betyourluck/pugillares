@@ -14,6 +14,7 @@ use tokio::time::timeout;
 
 use super::server::McpServer;
 use super::token::Token;
+use super::agents::Agents;
 use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, RunRequested, RunRequests, Screen};
 use crate::run::{RunResult, Stream};
 use crate::note::{Language, Note};
@@ -35,6 +36,10 @@ struct Harness {
     /// AI が頼んだ実行 (spec 05 D7)。画面の代わりにテストが承認・出力・終わりを入れる
     runs: Arc<RunRequests>,
     run_requested: Arc<Mutex<Vec<RunRequested>>>,
+    /// 宛先の ID と鍵 (spec 07 D7)
+    agents: Arc<Agents>,
+    /// 確認の窓を頼まれた宛先付きタブ (spec 07 D3)
+    approvals: Arc<Mutex<Vec<String>>>,
 }
 
 fn harness() -> Harness {
@@ -42,6 +47,7 @@ fn harness() -> Harness {
     let (store, _) = NoteStore::open(tmp.path().join("notes")).unwrap();
     let archive_dir = tmp.path().join("archive");
     let notes = Arc::new(Notes::new(store, Some(archive_dir.clone())));
+    let agents = Arc::new(Agents::load(tmp_app_dir(&tmp)));
     Harness {
         _tmp: tmp,
         notes,
@@ -52,7 +58,13 @@ fn harness() -> Harness {
         asks: Arc::new(Asks::default()),
         runs: Arc::new(RunRequests::default()),
         run_requested: Arc::new(Mutex::new(Vec::new())),
+        agents,
+        approvals: Arc::new(Mutex::new(Vec::new())),
     }
+}
+
+fn tmp_app_dir(tmp: &tempfile::TempDir) -> std::path::PathBuf {
+    tmp.path().join("app")
 }
 
 impl Harness {
@@ -76,12 +88,16 @@ impl Harness {
                 let seen = self.run_requested.clone();
                 Arc::new(move |r: &RunRequested| seen.lock().unwrap().push(r.clone()))
             },
+            on_approval: {
+                let seen = self.approvals.clone();
+                Arc::new(move |n: &Note| seen.lock().unwrap().push(n.id.clone()))
+            },
         }
     }
 
     async fn server(&self) -> (McpServer, Token) {
         let token = Token::generate().unwrap();
-        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.screen()).await.expect("口が開く");
+        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.agents.clone(), self.screen()).await.expect("口が開く");
         (server, token)
     }
 }
@@ -165,7 +181,7 @@ fn has_ledger_ref(s: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
+async fn twelve_tools_and_only_the_creators_replace_and_run_write() {
     let h = harness();
     let (server, token) = h.server().await;
     let c = client(server.port(), &token).await;
@@ -180,6 +196,7 @@ async fn eleven_tools_and_only_the_creators_replace_and_run_write() {
             "get_form_result",
             "get_run_result",
             "grep_notes",
+            "list_agents",
             "list_archives",
             "list_notes",
             "read_archive",
@@ -330,7 +347,7 @@ fn host(h: &Harness, dir: &Path) -> (McpHost, Arc<Mutex<Vec<McpStatus>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = seen.clone();
     let on_status: OnStatus = Arc::new(move |st: &McpStatus| s.lock().unwrap().push(st.clone()));
-    (McpHost::new(dir.to_path_buf(), h.notes.clone(), h.screen(), on_status), seen)
+    (McpHost::new(dir.to_path_buf(), h.notes.clone(), h.agents.clone(), h.screen(), on_status), seen)
 }
 
 fn settings(dir: &Path, body: &str) {
@@ -849,4 +866,152 @@ fn run_requests_cap_output_fail_and_forget_old_ones() {
         runs.open("note");
     }
     assert_eq!(serde_json::to_value(runs.status(&b)).unwrap()["status"], "gone", "最近の 32 件だけ覚える");
+}
+
+// --- 宛先付きタブ (spec 07 P1) ---
+
+/// ID を作って、その鍵を返す (画面の「作る」と同じ道 — spec 07 D7)
+fn agent(h: &Harness, id: &str) -> Token {
+    h.agents.create(system_now_ms(), id, &format!("{id} の説明")).unwrap();
+    h.agents.token_of(id)
+}
+
+fn listed(v: &Value) -> Vec<Value> {
+    v["notes"].as_array().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_keys_are_accepted_until_the_id_is_retired() {
+    let h = harness();
+    let muse = agent(&h, "muse");
+    let (server, token) = h.server().await;
+    let send = |t: &Token| post(&url(server.port())).header("Authorization", format!("Bearer {}", t.expose())).body(INIT).send();
+    assert_eq!(send(&muse).await.unwrap().status(), 200, "ID の鍵で入れる");
+    h.agents.retire("muse").unwrap();
+    assert_eq!(send(&muse).await.unwrap().status(), 401, "消した ID の鍵は次から断る");
+    assert_eq!(send(&token).await.unwrap().status(), 200, "利用者の鍵はそのまま");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_key_sees_only_its_own_addressed_tabs_and_none_of_the_users_tools() {
+    let h = harness();
+    let mine = h.notes.store().create_with_content(system_now_ms(), Language::Plaintext, 3_600_000, "利用者のメモ".into()).unwrap();
+    put(&h.archive_dir, "2026-12-01_0900_議事録.md", "議事録");
+    let muse = agent(&h, "muse");
+    agent(&h, "cc");
+    let (server, _) = h.server().await;
+    let c = client(server.port(), &muse).await;
+
+    assert!(listed(&ok(&call(&c, "list_notes", json!({})).await)).is_empty(), "利用者のタブは一覧に出ない (spec 07 D6)");
+    assert!(err(&call(&c, "read_note", json!({ "id": mine.id })).await).starts_with("not_found: "));
+    let r = ok(&call(&c, "grep_notes", json!({ "pattern": "." })).await);
+    assert!(r["matches"].as_array().unwrap().is_empty(), "既定 (all) はメモだけを探し、見えるメモが無い: {r}");
+    for (tool, args) in [
+        ("grep_notes", json!({ "pattern": ".", "scope": "archives" })),
+        ("list_archives", json!({})),
+        ("read_archive", json!({ "name": "2026-12-01_0900_議事録.md" })),
+        ("replace_in_note", json!({ "id": mine.id, "pattern": "メモ", "replacement": "x" })),
+        ("ask_form", json!({ "title": "t", "schema": trip_schema() })),
+        ("get_form_result", json!({ "form_id": mine.id, "wait_seconds": 0 })),
+        ("run_note", json!({ "id": mine.id, "wait_seconds": 0 })),
+        ("get_run_result", json!({ "request_id": "x", "wait_seconds": 0 })),
+    ] {
+        let e = err(&call(&c, tool, args).await);
+        assert!(e.starts_with("permission_denied: "), "{tool}: {e}");
+    }
+    for (args, code) in [
+        (json!({ "content": "宛先なし" }), "invalid_argument: "),
+        (json!({ "content": "x", "to": "nobody" }), "not_found: "),
+        (json!({ "content": "x", "to": "muse" }), "invalid_argument: "),
+        (json!({ "content": "x", "to": "Muse" }), "invalid_argument: "),
+    ] {
+        let e = err(&call(&c, "create_note", args.clone()).await);
+        assert!(e.starts_with(code), "{args}: {e}");
+    }
+    assert!(h.added.lock().unwrap().is_empty() && h.replaces.lock().unwrap().is_empty() && h.run_requested.lock().unwrap().is_empty());
+
+    let agents = ok(&call(&c, "list_agents", json!({})).await);
+    assert_eq!(
+        agents,
+        json!({ "agents": [{ "id": "cc", "description": "cc の説明" }, { "id": "muse", "description": "muse の説明" }] }),
+        "ID と description だけ (spec 07 D10)"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and_comes_back_as_a_reply() {
+    let h = harness();
+    let muse_key = agent(&h, "muse");
+    let cc_key = agent(&h, "cc");
+    let dots_key = agent(&h, "dots");
+    *h.reply.lock().unwrap() = Some(json!({ "replaced": 1 }));
+    let (server, user_key) = h.server().await;
+    let port = server.port();
+    let (muse, cc, dots, user) = (client(port, &muse_key).await, client(port, &cc_key).await, client(port, &dots_key).await, client(port, &user_key).await);
+
+    let made = ok(&call(&muse, "create_note", json!({ "content": "# 指令\nテストを流して", "to": "cc", "duration": "1h" })).await);
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["state"], "pending_approval", "確認の既定はオン (spec 07 D9)");
+    assert_eq!(*h.approvals.lock().unwrap(), vec![id.clone()], "確認の窓を頼む (D3)");
+    let added = h.added.lock().unwrap().clone();
+    let a = added[0].addressed.clone().expect("宛先付き");
+    assert_eq!((a.from.as_str(), a.to.as_str()), ("muse", "cc"), "from は鍵から (D7)");
+
+    assert!(listed(&ok(&call(&cc, "list_notes", json!({})).await)).is_empty(), "承認待ちは宛先から見えない");
+    assert!(err(&call(&cc, "read_note", json!({ "id": id })).await).starts_with("not_found: "));
+    let seen = listed(&ok(&call(&muse, "list_notes", json!({})).await));
+    assert_eq!(seen[0]["addressed"], json!({ "to": "cc", "from": "muse", "state": "pending_approval" }), "送り手は状態を読める");
+    assert_eq!(listed(&ok(&call(&user, "list_notes", json!({})).await))[0]["addressed"]["state"], "pending_approval", "利用者の鍵は全部");
+    let e = err(&call(&user, "replace_in_note", json!({ "id": id, "pattern": "テスト", "replacement": "本番" })).await);
+    assert!(e.starts_with("invalid_argument: "), "本文は凍結 (D4): {e}");
+    assert!(h.replaces.lock().unwrap().is_empty(), "画面に頼まない");
+
+    h.notes.store().approve_addressed(system_now_ms(), &id).unwrap();
+    let inbox = listed(&ok(&call(&cc, "list_notes", json!({})).await));
+    assert_eq!((inbox.len(), inbox[0]["addressed"]["state"].as_str()), (1, Some("deliverable")));
+    assert!(listed(&ok(&call(&dots, "list_notes", json!({})).await)).is_empty(), "宛先にだけ (D2)");
+    let read = ok(&call(&cc, "read_note", json!({ "id": id })).await);
+    assert_eq!(read["content"], "# 指令\nテストを流して");
+    assert_eq!(read["addressed"]["state"], "read", "宛先が読んだら既読 (D5)");
+    assert_eq!(ok(&call(&muse, "read_note", json!({ "id": id })).await)["addressed"]["state"], "read");
+    let hit = ok(&call(&cc, "grep_notes", json!({ "pattern": "テスト" })).await);
+    assert_eq!(hit["matches"][0]["id"], id.as_str(), "自分宛てのタブは探せる");
+
+    let e = err(&call(&cc, "create_note", json!({ "content": "x", "to": "dots", "in_reply_to": id })).await);
+    assert!(e.starts_with("invalid_argument: "), "返信の宛先は元の送り手 (D12): {e}");
+    let reply = ok(&call(&cc, "create_note", json!({ "content": "# 結果\n緑", "to": "muse", "in_reply_to": id })).await);
+    assert_eq!(reply["state"], "pending_approval");
+    let back = ok(&call(&muse, "read_note", json!({ "id": id })).await);
+    assert_eq!(back["addressed"]["state"], "replied");
+    assert!(err(&call(&muse, "read_note", json!({ "id": reply["id"] })).await).starts_with("not_found: "), "返信も承認されるまで宛先から見えない");
+    let r = ok(&call(&cc, "read_note", json!({ "id": reply["id"] })).await);
+    assert_eq!(r["addressed"], json!({ "to": "muse", "from": "cc", "state": "pending_approval", "in_reply_to": id }), "送り手として見える");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_users_key_sends_as_user_and_tabs_for_the_user_skip_the_confirmation() {
+    let h = harness();
+    let cc_key = agent(&h, "cc");
+    let (server, user_key) = h.server().await;
+    let (cc, user) = (client(server.port(), &cc_key).await, client(server.port(), &user_key).await);
+
+    h.agents.set_confirm_before_delivery(false).unwrap();
+    let auto = ok(&call(&user, "create_note", json!({ "content": "自動で", "to": "cc" })).await);
+    assert_eq!(auto["state"], "deliverable", "確認がオフなら確認なし (spec 07 D3)");
+    let a = h.notes.store().get(system_now_ms(), auto["id"].as_str().unwrap()).unwrap().addressed.unwrap();
+    assert_eq!(a.from, "user", "利用者の鍵の from は user (D11)");
+    h.agents.set_confirm_before_delivery(true).unwrap();
+    let held = ok(&call(&user, "create_note", json!({ "content": "確かめて", "to": "cc" })).await);
+    assert_eq!(held["state"], "pending_approval", "呼ぶのは AI なので窓を通す (D11 の 2)");
+    let to_user = ok(&call(&cc, "create_note", json!({ "content": "利用者へ", "to": "user" })).await);
+    assert_eq!(to_user["state"], "deliverable", "利用者宛ては窓を出さない (D11 の 3)");
+    assert_eq!(*h.approvals.lock().unwrap(), vec![held["id"].as_str().unwrap().to_owned()]);
+    let e = err(&call(&user, "create_note", json!({ "content": "x", "to": "user" })).await);
+    assert!(e.starts_with("invalid_argument: "), "自分には送らない: {e}");
+    let plain = ok(&call(&user, "create_note", json!({ "content": "宛先なし" })).await);
+    assert!(plain.get("state").is_none(), "宛先なしは今までどおり");
+
+    let r = ok(&call(&user, "create_note", json!({ "content": "返事", "to": "cc", "in_reply_to": to_user["id"] })).await);
+    assert_eq!(r["state"], "pending_approval");
+    assert_eq!(ok(&call(&cc, "read_note", json!({ "id": to_user["id"] })).await)["addressed"]["state"], "replied");
 }

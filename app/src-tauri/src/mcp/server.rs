@@ -22,9 +22,10 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tower_service::Service as _;
 
+use super::agents::Agents;
 use super::tools::PugiTools;
 use super::token::Token;
-use super::{ENDPOINT, Screen};
+use super::{Caller, ENDPOINT, Screen};
 use crate::i18n::{Text, tr};
 use crate::notes::Notes;
 
@@ -50,6 +51,7 @@ impl McpServer {
         token: Token,
         extra_hosts: &[String],
         notes: Arc<Notes>,
+        agents: Arc<Agents>,
         screen: Screen,
     ) -> Result<McpServer, Text> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| bind_error(port, &e))?;
@@ -64,11 +66,14 @@ impl McpServer {
             .with_max_request_body_bytes(MAX_BODY)
             .with_cancellation_token(cancel.child_token());
         let service = StreamableHttpService::new(
-            move || Ok(PugiTools::new(notes.clone(), screen.clone())),
+            {
+                let agents = agents.clone();
+                move || Ok(PugiTools::new(notes.clone(), agents.clone(), screen.clone()))
+            },
             LocalSessionManager::default().into(),
             config,
         );
-        let accept = tokio::spawn(accept_loop(listener, service, Arc::new(token), cancel.clone()));
+        let accept = tokio::spawn(accept_loop(listener, service, Arc::new(token), agents, cancel.clone()));
         Ok(McpServer { port, cancel, accept: Some(accept) })
     }
 
@@ -106,7 +111,7 @@ fn bind_error(port: u16, e: &std::io::Error) -> Text {
     }
 }
 
-async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, cancel: CancellationToken) {
+async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, agents: Arc<Agents>, cancel: CancellationToken) {
     loop {
         let stream = tokio::select! {
             () = cancel.cancelled() => break,
@@ -120,9 +125,10 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, ca
         };
         let service = service.clone();
         let token = token.clone();
+        let agents = agents.clone();
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), token.clone()));
+            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), token.clone(), agents.clone()));
             let connection = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -132,14 +138,23 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, ca
     }
 }
 
-/// パスと鍵を見てから rmcp に渡す。鍵は見出しにだけあり、どこにも残さない
-async fn handle(req: Request<Incoming>, mut service: Rmcp, token: Arc<Token>) -> Result<Response<Body>, Infallible> {
+/// パスと鍵を見てから rmcp に渡す。鍵は見出しにだけあり、どこにも残さない。
+/// 鍵で呼び手 (利用者か、どの ID か — spec 07 D7) を決めて要求に付ける。rmcp は要求の見出しを道具まで渡す
+async fn handle(mut req: Request<Incoming>, mut service: Rmcp, token: Arc<Token>, agents: Arc<Agents>) -> Result<Response<Body>, Infallible> {
     if req.uri().path() != ENDPOINT {
         return Ok(plain(StatusCode::NOT_FOUND, "not found"));
     }
-    match req.headers().get(hyper::header::AUTHORIZATION) {
-        Some(v) if token.matches_authorization(v.as_bytes()) => service.call(req).await,
-        _ => Ok(plain(StatusCode::UNAUTHORIZED, "unauthorized")),
+    let caller = match req.headers().get(hyper::header::AUTHORIZATION) {
+        Some(v) if token.matches_authorization(v.as_bytes()) => Some(Caller::User),
+        Some(v) => agents.authenticate(v.as_bytes()).map(Caller::Agent),
+        None => None,
+    };
+    match caller {
+        Some(c) => {
+            req.extensions_mut().insert(c);
+            service.call(req).await
+        }
+        None => Ok(plain(StatusCode::UNAUTHORIZED, "unauthorized")),
     }
 }
 

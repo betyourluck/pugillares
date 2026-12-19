@@ -1,0 +1,304 @@
+//! 宛先の ID と鍵 (data_contract AgentId — spec 07 D7・D9・D10)。
+//!
+//! `{app_data_dir}/mcp_agents.json` に ID の一覧・消した ID (墓標)・送る前に確かめるか、`{app_data_dir}/mcp_agent_tokens/<id>` に鍵。
+//! 読めない・形が違うときは ID の鍵を全部断り (利用者の鍵は通す)、上書きしない (McpSettings と同じ — Fuseforks #70)。
+//! 鍵はログ・エラー・イベント・画面に出さない (agent_connect_line でコピーするだけ)。
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use super::token::Token;
+use crate::error::{CommandError, ErrorCode};
+use crate::i18n::{Text, tr};
+use crate::note::{self, USER};
+use crate::store::write_atomic;
+
+const FILE: &str = "mcp_agents.json";
+const TOKEN_DIR: &str = "mcp_agent_tokens";
+const DESCRIPTION_MAX_CHARS: usize = 200;
+
+/// data_contract AgentId の 1 つ
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentEntry {
+    pub id: String,
+    pub description: String,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentsFile {
+    #[serde(default)]
+    agents: Vec<AgentEntry>,
+    #[serde(default)]
+    retired: Vec<String>,
+    /// 送る前に確かめる (spec 07 D9 — 既定オン)
+    #[serde(default = "yes")]
+    confirm_before_delivery: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for AgentsFile {
+    fn default() -> Self {
+        Self { agents: Vec::new(), retired: Vec::new(), confirm_before_delivery: true }
+    }
+}
+
+/// 設定画面へ返す一覧 (data_contract commands.list_agents)。鍵は載せない
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentList {
+    pub agents: Vec<AgentEntry>,
+    pub retired: Vec<String>,
+    pub confirm_before_delivery: bool,
+}
+
+struct Inner {
+    /// 読めなかったときは利用者に見せる文
+    file: Result<AgentsFile, Text>,
+    tokens: Vec<(String, Token)>,
+}
+
+pub struct Agents {
+    dir: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+impl Agents {
+    /// `dir` (app_data_dir) から読む。ファイルが無ければ ID は無い (書かない)
+    pub fn load(dir: PathBuf) -> Agents {
+        let file = read_file(&dir.join(FILE));
+        let tokens = match &file {
+            Ok(f) => f.agents.iter().filter_map(|a| Token::load_or_create(&token_path(&dir, &a.id)).ok().map(|t| (a.id.clone(), t))).collect(),
+            Err(_) => Vec::new(),
+        };
+        Agents { dir, inner: Mutex::new(Inner { file, tokens }) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `Authorization` の値がどの ID の鍵か。どの鍵とも時間を変えずに比べる (data_contract McpServer.caller)
+    pub fn authenticate(&self, authorization: &[u8]) -> Option<String> {
+        let inner = self.lock();
+        let mut found = None;
+        for (id, token) in &inner.tokens {
+            if token.matches_authorization(authorization) && found.is_none() {
+                found = Some(id.clone());
+            }
+        }
+        found
+    }
+
+    fn file(&self) -> Result<AgentsFile, CommandError> {
+        self.lock().file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))
+    }
+
+    pub fn list(&self) -> Result<AgentList, CommandError> {
+        let mut f = self.file()?;
+        f.agents.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(AgentList { agents: f.agents, retired: f.retired, confirm_before_delivery: f.confirm_before_delivery })
+    }
+
+    /// 今ある ID か (消した ID は無い)
+    pub fn exists(&self, id: &str) -> Result<bool, CommandError> {
+        Ok(self.file()?.agents.iter().any(|a| a.id == id))
+    }
+
+    pub fn confirm_before_delivery(&self) -> Result<bool, CommandError> {
+        Ok(self.file()?.confirm_before_delivery)
+    }
+
+    /// ID を作り、鍵を発行する (spec 07 D7)。鍵を書いてから一覧に書く
+    pub fn create(&self, now_ms: i64, id: &str, description: &str) -> Result<AgentEntry, CommandError> {
+        if !note::is_valid_agent_id(id) {
+            return Err(CommandError::invalid(tr(
+                format!("ID は小文字の英数字とハイフンで、英字から始まる 1〜32 字にしてください ({id})"),
+                format!("an ID must be 1 to 32 lowercase letters, digits or hyphens, starting with a letter ({id})"),
+            )));
+        }
+        let description = description.trim();
+        if description.is_empty() || description.chars().count() > DESCRIPTION_MAX_CHARS {
+            return Err(CommandError::invalid(tr(
+                format!("説明は 1〜{DESCRIPTION_MAX_CHARS} 字にしてください"),
+                format!("the description must be 1 to {DESCRIPTION_MAX_CHARS} characters"),
+            )));
+        }
+        let mut inner = self.lock();
+        let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
+        if id == USER || f.retired.iter().any(|r| r == id) || f.agents.iter().any(|a| a.id == id) {
+            return Err(CommandError::invalid(tr(
+                format!("ID {id} は使えません (予約・使用中・消した ID は作れません)"),
+                format!("the ID {id} can't be used (reserved, in use, or retired)"),
+            )));
+        }
+        let token = Token::reset(&token_path(&self.dir, id))?;
+        let entry = AgentEntry { id: id.to_owned(), description: description.to_owned(), created_at_ms: now_ms };
+        f.agents.push(entry.clone());
+        write_file(&self.dir, &f)?;
+        inner.file = Ok(f);
+        inner.tokens.push((id.to_owned(), token));
+        Ok(entry)
+    }
+
+    /// ID を消す (spec 07 D7)。鍵を効かなくし、墓標を残す。宛先付きタブの片付けは呼ぶ側 (NoteStore::remove_unread_addressed_to)
+    pub fn retire(&self, id: &str) -> Result<(), CommandError> {
+        let mut inner = self.lock();
+        let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
+        let Some(at) = f.agents.iter().position(|a| a.id == id) else {
+            return Err(CommandError::invalid(tr(format!("ID {id} はありません"), format!("there is no ID {id}"))));
+        };
+        f.agents.remove(at);
+        f.retired.push(id.to_owned());
+        write_file(&self.dir, &f)?;
+        inner.file = Ok(f);
+        inner.tokens.retain(|(t, _)| t != id);
+        // 一覧から外れたので、鍵のファイルが残っても使われない
+        let _ = std::fs::remove_file(token_path(&self.dir, id));
+        Ok(())
+    }
+
+    /// 送る前に確かめるか (spec 07 D9)。オフにしても承認待ちのタブはそのまま (呼ぶ側も何もしない)
+    pub fn set_confirm_before_delivery(&self, on: bool) -> Result<(), CommandError> {
+        let mut inner = self.lock();
+        let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
+        f.confirm_before_delivery = on;
+        write_file(&self.dir, &f)?;
+        inner.file = Ok(f);
+        Ok(())
+    }
+
+    /// その ID の鍵で登録する 1 行。登録の名前は pugillares-{id} (利用者の鍵の pugillares と同じ機械に並べられる)
+    pub fn connect_line(&self, id: &str, port: u16) -> Result<String, CommandError> {
+        let inner = self.lock();
+        let (_, token) = inner
+            .tokens
+            .iter()
+            .find(|(t, _)| t == id)
+            .ok_or_else(|| CommandError::invalid(tr(format!("ID {id} はありません"), format!("there is no ID {id}"))))?;
+        Ok(token.connect_line_named(port, &format!("pugillares-{id}")))
+    }
+
+    #[cfg(test)]
+    pub fn token_of(&self, id: &str) -> Token {
+        self.lock().tokens.iter().find(|(t, _)| t == id).map(|(_, t)| t.clone()).expect("ID の鍵がある")
+    }
+}
+
+fn token_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(TOKEN_DIR).join(id)
+}
+
+fn read_file(path: &Path) -> Result<AgentsFile, Text> {
+    let malformed = || {
+        tr(
+            format!("宛先の ID の設定 ({}) の形が違うので、ID の鍵を断っています。直すか消してください", path.display()),
+            format!("the agent ID settings ({}) are malformed, so agent keys are refused. Fix or delete the file", path.display()),
+        )
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let f: AgentsFile = serde_json::from_slice(&bytes).map_err(|_| malformed())?;
+            let ok = f.agents.iter().all(|a| note::is_valid_agent_id(&a.id) && a.id != USER);
+            if ok { Ok(f) } else { Err(malformed()) }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AgentsFile::default()),
+        Err(e) => Err(tr(
+            format!("宛先の ID の設定 ({}) を読めないので、ID の鍵を断っています: {e}", path.display()),
+            format!("couldn't read the agent ID settings ({}), so agent keys are refused: {e}", path.display()),
+        )),
+    }
+}
+
+fn write_file(dir: &Path, f: &AgentsFile) -> Result<(), CommandError> {
+    std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("宛先の ID のフォルダを作れません", "couldn't create the agent ID folder"), &e))?;
+    let bytes = serde_json::to_vec_pretty(f).expect("ID の一覧は JSON にできる");
+    write_atomic(&dir.join(FILE), &bytes).map_err(|e| CommandError::io(tr("宛先の ID の設定を書けません", "couldn't write the agent ID settings"), &e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T0: i64 = 1_800_000_000_000;
+
+    fn bearer(t: &Token) -> Vec<u8> {
+        format!("Bearer {}", t.expose()).into_bytes()
+    }
+
+    #[test]
+    fn 作ったidは鍵で見分けられ_消すと鍵が効かず_同じidは二度と作れない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = Agents::load(tmp.path().to_path_buf());
+        assert!(a.list().unwrap().confirm_before_delivery, "確認の既定はオン (spec 07 D9)");
+        assert!(!tmp.path().join(FILE).exists(), "読むだけでは書かない");
+        let muse = a.create(T0, "muse", "  ミュゼ — 設計の相談役  ").unwrap();
+        assert_eq!(muse.description, "ミュゼ — 設計の相談役");
+        a.create(T0, "cc", "Claude Code").unwrap();
+        let (tm, tc) = (a.token_of("muse"), a.token_of("cc"));
+        assert_ne!(tm, tc);
+        assert_eq!(a.authenticate(&bearer(&tm)).as_deref(), Some("muse"));
+        assert_eq!(a.authenticate(&bearer(&tc)).as_deref(), Some("cc"));
+        assert_eq!(a.authenticate(b"Bearer nope"), None);
+
+        // 読み直しても同じ鍵
+        let again = Agents::load(tmp.path().to_path_buf());
+        assert_eq!(again.authenticate(&bearer(&tm)).as_deref(), Some("muse"));
+        assert_eq!(again.list().unwrap().agents.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["cc", "muse"]);
+
+        a.retire("muse").unwrap();
+        assert_eq!(a.authenticate(&bearer(&tm)), None);
+        assert!(!token_path(tmp.path(), "muse").exists(), "鍵のファイルも消す");
+        assert_eq!(a.list().unwrap().retired, ["muse"]);
+        assert!(!a.exists("muse").unwrap() && a.exists("cc").unwrap());
+        for id in ["muse", "cc", "user"] {
+            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 消した・ある・予約");
+        }
+        for id in ["Muse", "1a", ""] {
+            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 形が違う");
+        }
+        assert_eq!(a.create(T0, "dots", " ").unwrap_err().code, ErrorCode::InvalidArgument, "説明が空");
+        assert_eq!(a.retire("nobody").unwrap_err().code, ErrorCode::InvalidArgument);
+    }
+
+    #[test]
+    fn 確かめる設定は書いて残る() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = Agents::load(tmp.path().to_path_buf());
+        a.set_confirm_before_delivery(false).unwrap();
+        assert!(!Agents::load(tmp.path().to_path_buf()).confirm_before_delivery().unwrap());
+    }
+
+    #[test]
+    fn 形の違うファイルではidの鍵を全部断り_上書きしない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = Agents::load(tmp.path().to_path_buf());
+        a.create(T0, "cc", "Claude Code").unwrap();
+        let tc = a.token_of("cc");
+        let broken = r#"{ "agents": [{ "id": "cc", "description": "x", "created_at_ms": 0 }], "extra": 1 }"#;
+        std::fs::write(tmp.path().join(FILE), broken).unwrap();
+        let b = Agents::load(tmp.path().to_path_buf());
+        assert_eq!(b.authenticate(&bearer(&tc)), None);
+        assert_eq!(b.list().unwrap_err().code, ErrorCode::Io);
+        assert_eq!(b.create(T0, "dots", "x").unwrap_err().code, ErrorCode::Io);
+        assert_eq!(b.set_confirm_before_delivery(false).unwrap_err().code, ErrorCode::Io);
+        assert_eq!(std::fs::read_to_string(tmp.path().join(FILE)).unwrap(), broken, "手で直す値を消さない");
+    }
+
+    #[test]
+    fn 登録の1行はidごとの名前と鍵() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = Agents::load(tmp.path().to_path_buf());
+        a.create(T0, "muse", "x").unwrap();
+        let line = a.connect_line("muse", 39643).unwrap();
+        assert!(line.contains(" pugillares-muse http://127.0.0.1:39643/mcp "), "{line}");
+        assert!(line.contains(a.token_of("muse").expose()));
+        assert!(a.connect_line("nobody", 39643).is_err());
+    }
+}
