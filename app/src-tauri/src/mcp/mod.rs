@@ -43,21 +43,16 @@ pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Caller {
     /// 名前の無い鍵 (今までの利用者の鍵 mcp_token)。ID に移すか止めるまで道具を全部使えるが、宛先付きタブの送り手にはなれない (spec 07 D13)
     Unnamed,
-    /// ID の鍵。full_access は範囲のチェック「利用者の道具も使える」(spec 07 D13)
-    Agent { id: String, full_access: bool },
+    /// ON の ID の鍵 (OFF の鍵は口で断る — spec 07 D14)。道具は全部使うが、自分宛ての承認待ち・却下は見えない (D5)
+    Agent { id: String },
 }
 
 impl Caller {
-    /// 利用者の道具 (アーカイブ・置き換え・フォーム・実行・宛先の無いタブ) を使えるか (spec 07 D6・D13)
-    pub fn full_tools(&self) -> bool {
-        matches!(self, Caller::Unnamed | Caller::Agent { full_access: true, .. })
-    }
-
     /// 宛先付きタブの from・to に入る名前。名前の無い鍵には無い
     pub fn id(&self) -> Option<&str> {
         match self {
             Caller::Unnamed => None,
-            Caller::Agent { id, .. } => Some(id),
+            Caller::Agent { id } => Some(id),
         }
     }
 }

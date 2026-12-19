@@ -180,14 +180,14 @@ fn list_agents(state: State<'_, AppState>) -> Result<AgentList, CommandError> {
 }
 
 #[tauri::command]
-fn create_agent(state: State<'_, AppState>, id: String, description: String, full_access: bool) -> Result<AgentEntry, CommandError> {
-    state.agents.create(system_now_ms(), &id, &description, full_access)
+fn create_agent(state: State<'_, AppState>, id: String, description: String) -> Result<AgentEntry, CommandError> {
+    state.agents.create(system_now_ms(), &id, &description)
 }
 
-/// 範囲のチェック「利用者の道具も使える」(spec 07 D13)。次の要求から効く
+/// ID の ON・OFF (spec 07 D14)。タイトルバーのアイコンのダイアログが呼ぶ。次の要求から効く
 #[tauri::command]
-fn set_agent_full_access(state: State<'_, AppState>, id: String, enabled: bool) -> Result<AgentEntry, CommandError> {
-    state.agents.set_full_access(&id, enabled)
+fn set_agent_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> Result<AgentEntry, CommandError> {
+    state.agents.set_enabled(&id, enabled)
 }
 
 /// 名前の無い鍵を ID に移す (D13)。画面が「この鍵を使っている AI は 1 つだけか」を聞いてから呼ぶ
@@ -674,7 +674,7 @@ pub fn run() {
             set_mcp_port,
             list_agents,
             create_agent,
-            set_agent_full_access,
+            set_agent_enabled,
             adopt_unnamed_key,
             stop_unnamed_key,
             retire_agent,

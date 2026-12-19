@@ -58,9 +58,9 @@ export const api = {
   setMcpPort: (port: number) => invoke<McpStatus>('set_mcp_port', { port }),
   /** 宛先の ID の一覧と、送る前に確かめるか (spec 07 D7・D9)。設定画面を開いたときだけ読む */
   listAgents: () => invoke<AgentList>('list_agents'),
-  createAgent: (id: string, description: string, fullAccess: boolean) => invoke<AgentEntry>('create_agent', { id, description, fullAccess }),
-  /** 範囲のチェック「利用者の道具も使える」(spec 07 D13) */
-  setAgentFullAccess: (id: string, enabled: boolean) => invoke<AgentEntry>('set_agent_full_access', { id, enabled }),
+  createAgent: (id: string, description: string) => invoke<AgentEntry>('create_agent', { id, description }),
+  /** ID ごとの ON・OFF (spec 07 D14)。タイトルバーの AI の接続の窓から */
+  setAgentEnabled: (id: string, enabled: boolean) => invoke<AgentEntry>('set_agent_enabled', { id, enabled }),
   /** 名前の無い鍵を ID に移す。先に「この鍵を使っている AI は 1 つだけか」を利用者に聞く (spec 07 D13) */
   adoptUnnamedKey: (id: string, description: string) => invoke<AgentEntry>('adopt_unnamed_key', { id, description }),
   /** 名前の無い鍵を止める (spec 07 D13) */

@@ -5,7 +5,7 @@
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BotOff, ChevronLeft, Flame, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { Bot, BotOff, ChevronLeft, Flame, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { CtrlSAction, Theme } from '../lib/prefs';
 import { platform } from '../lib/platform';
@@ -34,6 +34,8 @@ interface Props {
   previewOn: boolean;
   onTogglePreview(): void;
   onSearch(): void;
+  /** AI の接続の窓を開く (spec 07 D14) */
+  onAgents(): void;
   /** 今のテーマ。⚙ の左のトグルは今のテーマの絵を出す (ダークは月 — spec 01 D27) */
   theme: Theme;
   onToggleTheme(): void;
@@ -89,6 +91,7 @@ export function TabBar({
   previewOn,
   onTogglePreview,
   onSearch,
+  onAgents,
   theme,
   onToggleTheme,
   settingsOn,
@@ -295,6 +298,9 @@ export function TabBar({
       </button>
       <div className="tabbar-drag" data-tauri-drag-region />
       <div className="titlebar-actions">
+        <button className="tb-btn" onClick={onAgents} title={t('tabBar.agentsTitle')} aria-label={t('tabBar.agents')}>
+          <Bot size={16} aria-hidden="true" />
+        </button>
         <button className="tb-btn" onClick={onSearch} title={t('tabBar.searchTitle')} aria-label={t('tabBar.search')}>
           <Search size={16} aria-hidden="true" />
         </button>

@@ -25,6 +25,7 @@ import { RunApproval } from './ui/RunApproval';
 import { AddressedApproval } from './ui/AddressedApproval';
 import { agentTabs, approvalQueue, USER } from './lib/addressed';
 import { SendToAgent } from './ui/SendToAgent';
+import { AgentSwitch } from './ui/AgentSwitch';
 import { Countdown } from './ui/Countdown';
 import { Splitter } from './ui/Splitter';
 import { TabBar } from './ui/TabBar';
@@ -122,6 +123,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState<{ section: SettingsSection; nonce: number } | null>(null);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
+  /** AI の接続の窓 (spec 07 D14) */
+  const [showAgents, setShowAgents] = useState(false);
   /** AI (MCP) が足して、まだ開いていないタブ (spec 03 D1)。保存しない */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   /** タブの火 (spec 01 D37) を決め直す合図。火がつく時刻にタイマーが進める */
@@ -1104,6 +1107,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onToggleTheme={() => setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
         settingsOn={showSettings}
         onToggleSettings={() => (showSettings ? setShowSettings(false) : openSettings(null))}
+        onAgents={() => setShowAgents(true)}
         onTabAction={onTabAction}
         canReopen={canReopen}
         ctrlS={prefs.ctrlS}
@@ -1349,6 +1353,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
           language={LANGUAGES.find((l) => l.value === addressedAsk.language)?.label ?? addressedAsk.language}
           onSend={() => void answerAddressed(addressedAsk, true)}
           onDeny={() => void answerAddressed(addressedAsk, false)}
+        />
+      )}
+      {showAgents && (
+        <AgentSwitch
+          mcpOff={mcp?.state === 'off'}
+          onOpenSettings={() => {
+            setShowAgents(false);
+            openSettings('mcp');
+          }}
+          onClose={() => {
+            setShowAgents(false);
+            hostRef.current?.focus();
+          }}
         />
       )}
       {sendFrom && (

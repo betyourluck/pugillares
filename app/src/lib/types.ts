@@ -62,8 +62,8 @@ export interface AgentEntry {
   id: string;
   description: string;
   created_at_ms: number;
-  /** 範囲のチェック「利用者の道具も使える」(spec 07 D13) */
-  full_access: boolean;
+  /** ID ごとの ON・OFF (spec 07 D14)。OFF の鍵は MCP に一切つながらない */
+  enabled: boolean;
 }
 
 /** data_contract commands.list_agents */

@@ -160,16 +160,15 @@ impl Note {
         self.expires_at_ms().is_some_and(|t| t <= now_ms)
     }
 
-    /// ID の鍵から見えるか (spec 07 D6・D13 — data_contract McpTools.scope)。範囲オフは自分宛てで届いたものと、自分が作ったもの。
-    /// 範囲オン (full_access) は名前の無い鍵と同じく全部だが、自分宛ての承認待ち・却下は見えない (D5)。AI に読ませない印はどれも見えない
-    pub fn visible_to_agent(&self, agent: &str, full_access: bool) -> bool {
+    /// ID の鍵から見えるか (spec 07 D14 — data_contract McpTools.scope)。名前の無い鍵と同じく全部だが、
+    /// 自分宛ての承認待ち・却下は見えない (D5 — 確認の窓を迂回させない)。AI に読ませない印はどれも見えない
+    pub fn visible_to_agent(&self, agent: &str) -> bool {
         if self.hidden_from_ai {
             return false;
         }
         match &self.addressed {
             Some(a) if a.to == agent => a.state.delivered(),
-            Some(a) => full_access || a.from == agent,
-            None => full_access,
+            _ => true,
         }
     }
 }

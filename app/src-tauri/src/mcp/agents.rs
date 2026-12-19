@@ -29,9 +29,16 @@ pub struct AgentEntry {
     pub id: String,
     pub description: String,
     pub created_at_ms: i64,
-    /// 範囲のチェック「利用者の道具も使える」(spec 07 D13)。v46 までのファイルには無い (オフ)
-    #[serde(default)]
-    pub full_access: bool,
+    /// ID ごとの ON・OFF (spec 07 D14)。OFF の鍵は口に一切つながらない。v47 までのファイルには無い (ON)
+    #[serde(default = "on")]
+    pub enabled: bool,
+    /// v47 の範囲のチェック。読んで捨てる (書かない — spec 07 D14 でやめた)
+    #[serde(default, rename = "full_access", skip_serializing)]
+    legacy_full_access: Option<bool>,
+}
+
+fn on() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +102,8 @@ impl Agents {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `Authorization` の値が誰の鍵か (data_contract McpServer.caller)。どの鍵とも時間を変えずに比べる。要求ごとに呼ぶので、範囲の変更は次の要求から効く
+    /// `Authorization` の値が誰の鍵か (data_contract McpServer.caller)。どの鍵とも時間を変えずに比べる。要求ごとに呼ぶので、ON・OFF は次の要求から効く。
+    /// OFF の ID の鍵は、知らない鍵と同じ None (口が 401 を返す — spec 07 D14)
     pub fn authenticate(&self, authorization: &[u8]) -> Option<Caller> {
         let inner = self.lock();
         let mut found = None;
@@ -104,13 +112,18 @@ impl Agents {
         {
             found = Some(Caller::Unnamed);
         }
-        let full = |id: &str| inner.file.as_ref().is_ok_and(|f| f.agents.iter().any(|a| a.id == id && a.full_access));
+        let enabled = |id: &str| inner.file.as_ref().is_ok_and(|f| f.agents.iter().any(|a| a.id == id && a.enabled));
+        let mut off = false;
         for (id, token) in &inner.tokens {
             if token.matches_authorization(authorization) && found.is_none() {
-                found = Some(Caller::Agent { id: id.clone(), full_access: full(id) });
+                if enabled(id) {
+                    found = Some(Caller::Agent { id: id.clone() });
+                } else {
+                    off = true;
+                }
             }
         }
-        found
+        if off { None } else { found }
     }
 
     fn file(&self) -> Result<AgentsFile, CommandError> {
@@ -133,17 +146,17 @@ impl Agents {
     }
 
     /// ID を作り、鍵を発行する (spec 07 D7)。鍵を書いてから一覧に書く
-    pub fn create(&self, now_ms: i64, id: &str, description: &str, full_access: bool) -> Result<AgentEntry, CommandError> {
-        self.add(now_ms, id, description, full_access, None)
+    pub fn create(&self, now_ms: i64, id: &str, description: &str) -> Result<AgentEntry, CommandError> {
+        self.add(now_ms, id, description, None)
     }
 
-    /// 名前の無い鍵を ID に移す (spec 07 D13)。鍵の値はそのまま (つないだままの AI は登録し直さずにその ID になる)。範囲はオン (道具を減らさない)。
+    /// 名前の無い鍵を ID に移す (spec 07 D13)。鍵の値はそのまま (つないだままの AI は登録し直さずにその ID になる)。ON で移す。
     /// 「この鍵を使っている AI は 1 つだけか」は画面が利用者に聞いてから呼ぶ
     pub fn adopt_unnamed(&self, now_ms: i64, id: &str, description: &str) -> Result<AgentEntry, CommandError> {
         let Some(token) = self.lock().unnamed.clone() else {
             return Err(CommandError::invalid(tr("名前の無い鍵はありません", "there is no unnamed key")));
         };
-        let entry = self.add(now_ms, id, description, true, Some(token))?;
+        let entry = self.add(now_ms, id, description, Some(token))?;
         self.stop_unnamed()?;
         Ok(entry)
     }
@@ -160,21 +173,21 @@ impl Agents {
         Ok(())
     }
 
-    /// 範囲のチェック「利用者の道具も使える」(spec 07 D13)
-    pub fn set_full_access(&self, id: &str, on: bool) -> Result<AgentEntry, CommandError> {
+    /// ID の ON・OFF (spec 07 D14)。OFF の鍵は次の要求から口に入れない。宛先としては残る
+    pub fn set_enabled(&self, id: &str, on: bool) -> Result<AgentEntry, CommandError> {
         let mut inner = self.lock();
         let mut f = inner.file.clone().map_err(|m| CommandError::new(ErrorCode::Io, m))?;
         let Some(a) = f.agents.iter_mut().find(|a| a.id == id) else {
-            return Err(CommandError::invalid(tr(format!("ID {id} はありません"), format!("there is no ID {id}"))));
+            return Err(CommandError::not_found(id));
         };
-        a.full_access = on;
+        a.enabled = on;
         let entry = a.clone();
         write_file(&self.dir, &f)?;
         inner.file = Ok(f);
         Ok(entry)
     }
 
-    fn add(&self, now_ms: i64, id: &str, description: &str, full_access: bool, token: Option<Token>) -> Result<AgentEntry, CommandError> {
+    fn add(&self, now_ms: i64, id: &str, description: &str, token: Option<Token>) -> Result<AgentEntry, CommandError> {
         if !note::is_valid_agent_id(id) {
             return Err(CommandError::invalid(tr(
                 format!("ID は小文字の英数字とハイフンで、英字から始まる 1〜32 字にしてください ({id})"),
@@ -203,7 +216,7 @@ impl Agents {
             }
             None => Token::reset(&token_path(&self.dir, id))?,
         };
-        let entry = AgentEntry { id: id.to_owned(), description: description.to_owned(), created_at_ms: now_ms, full_access };
+        let entry = AgentEntry { id: id.to_owned(), description: description.to_owned(), created_at_ms: now_ms, enabled: true, legacy_full_access: None };
         f.agents.push(entry.clone());
         write_file(&self.dir, &f)?;
         inner.file = Ok(f);
@@ -308,7 +321,7 @@ mod tests {
     fn who(a: &Agents, t: &Token) -> Option<String> {
         a.authenticate(&bearer(t)).map(|c| match c {
             Caller::Unnamed => "(名前なし)".to_owned(),
-            Caller::Agent { id, .. } => id,
+            Caller::Agent { id } => id,
         })
     }
 
@@ -319,20 +332,30 @@ mod tests {
     }
 
     #[test]
-    fn 範囲のチェックは書いて残り_鍵で決まる呼び手に付く() {
+    fn idのオンオフは書いて残り_オフの鍵は口に入れない() {
         let tmp = tempfile::tempdir().unwrap();
         let a = Agents::load(tmp.path().to_path_buf());
-        assert!(a.create(T0, "cc", "Claude Code", true).unwrap().full_access);
-        assert!(!a.create(T0, "muse", "ミュゼ", false).unwrap().full_access);
-        assert_eq!(a.authenticate(&bearer(&a.token_of("cc"))), Some(Caller::Agent { id: "cc".into(), full_access: true }));
-        assert_eq!(a.authenticate(&bearer(&a.token_of("muse"))), Some(Caller::Agent { id: "muse".into(), full_access: false }));
-        assert!(a.set_full_access("muse", true).unwrap().full_access);
-        assert_eq!(a.authenticate(&bearer(&a.token_of("muse"))), Some(Caller::Agent { id: "muse".into(), full_access: true }), "次の要求から効く");
-        assert!(Agents::load(tmp.path().to_path_buf()).list().unwrap().agents.iter().all(|x| x.full_access), "書いて残る");
-        assert_eq!(a.set_full_access("nobody", true).unwrap_err().code, ErrorCode::InvalidArgument);
-        // v46 までのファイル (full_access 無し) はオフとして読む
-        std::fs::write(tmp.path().join(FILE), r#"{"agents":[{"id":"old","description":"x","created_at_ms":0}],"confirm_before_delivery":true}"#).unwrap();
-        assert!(!Agents::load(tmp.path().to_path_buf()).list().unwrap().agents[0].full_access);
+        assert!(a.create(T0, "cc", "Claude Code").unwrap().enabled, "作ったときは ON (spec 07 D14)");
+        let cc = a.token_of("cc");
+        assert_eq!(a.authenticate(&bearer(&cc)), Some(Caller::Agent { id: "cc".into() }));
+        assert!(!a.set_enabled("cc", false).unwrap().enabled);
+        assert_eq!(a.authenticate(&bearer(&cc)), None, "OFF の鍵は次の要求から断る");
+        assert!(a.exists("cc").unwrap(), "宛先としては残る");
+        assert!(!Agents::load(tmp.path().to_path_buf()).list().unwrap().agents[0].enabled, "書いて残る");
+        assert_eq!(who(&Agents::load(tmp.path().to_path_buf()), &cc), None, "読み直しても OFF");
+        assert!(a.set_enabled("cc", true).unwrap().enabled);
+        assert_eq!(who(&a, &cc).as_deref(), Some("cc"));
+        assert_eq!(a.set_enabled("nobody", true).unwrap_err().code, ErrorCode::NotFound);
+        // v46 までのファイル (enabled 無し) は ON、v47 の full_access は読んで捨てる
+        std::fs::write(
+            tmp.path().join(FILE),
+            r#"{"agents":[{"id":"old","description":"x","created_at_ms":0},{"id":"v47","description":"y","created_at_ms":0,"full_access":false}],"confirm_before_delivery":true}"#,
+        )
+        .unwrap();
+        let b = Agents::load(tmp.path().to_path_buf());
+        assert!(b.list().unwrap().agents.iter().all(|x| x.enabled));
+        b.set_enabled("old", true).unwrap();
+        assert!(!std::fs::read_to_string(tmp.path().join(FILE)).unwrap().contains("full_access"), "書き直すと消える");
     }
 
     #[test]
@@ -348,13 +371,13 @@ mod tests {
         let a = Agents::load(dir.to_path_buf());
         assert!(a.list().unwrap().unnamed_key);
         assert_eq!(a.authenticate(&bearer(&old)), Some(Caller::Unnamed));
-        a.create(T0, "cc", "今ある", false).unwrap();
+        a.create(T0, "cc", "今ある").unwrap();
         assert_eq!(a.adopt_unnamed(T0, "cc", "x").unwrap_err().code, ErrorCode::InvalidArgument, "今ある名前には移せない");
         assert_eq!(a.adopt_unnamed(T0, "user", "x").unwrap_err().code, ErrorCode::InvalidArgument, "予約");
         assert_eq!(a.adopt_unnamed(T0, "Neo", "x").unwrap_err().code, ErrorCode::InvalidArgument, "形");
         let e = a.adopt_unnamed(T0, "neo", "この機械の Claude Code").unwrap();
-        assert!(e.full_access, "今まで使えた道具を減らさない");
-        assert_eq!(a.authenticate(&bearer(&old)), Some(Caller::Agent { id: "neo".into(), full_access: true }), "同じ鍵のまま名前が付く (登録し直さない)");
+        assert!(e.enabled);
+        assert_eq!(a.authenticate(&bearer(&old)), Some(Caller::Agent { id: "neo".into() }), "同じ鍵のまま名前が付く (登録し直さない)");
         assert!(!dir.join(UNNAMED_FILE).exists() && !a.list().unwrap().unnamed_key);
         let again = Agents::load(dir.to_path_buf());
         assert_eq!(who(&again, &old).as_deref(), Some("neo"));
@@ -374,9 +397,9 @@ mod tests {
         let a = Agents::load(tmp.path().to_path_buf());
         assert!(a.list().unwrap().confirm_before_delivery, "確認の既定はオン (spec 07 D9)");
         assert!(!tmp.path().join(FILE).exists(), "読むだけでは書かない");
-        let muse = a.create(T0, "muse", "  ミュゼ — 設計の相談役  ", false).unwrap();
+        let muse = a.create(T0, "muse", "  ミュゼ — 設計の相談役  ").unwrap();
         assert_eq!(muse.description, "ミュゼ — 設計の相談役");
-        a.create(T0, "cc", "Claude Code", false).unwrap();
+        a.create(T0, "cc", "Claude Code").unwrap();
         let (tm, tc) = (a.token_of("muse"), a.token_of("cc"));
         assert_ne!(tm, tc);
         assert_eq!(who(&a, &tm).as_deref(), Some("muse"));
@@ -393,10 +416,10 @@ mod tests {
         assert!(!token_path(tmp.path(), "muse").exists(), "鍵のファイルも消す");
         assert!(!a.exists("muse").unwrap() && a.exists("cc").unwrap());
         for id in ["cc", "user"] {
-            assert_eq!(a.create(T0, id, "x", false).unwrap_err().code, ErrorCode::InvalidArgument, "{id}: ある・予約");
+            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: ある・予約");
         }
         // 消した名前はまた作れる。鍵は出し直す (D7 — v46)
-        a.create(T0, "muse", "二代目", false).unwrap();
+        a.create(T0, "muse", "二代目").unwrap();
         let tm2 = a.token_of("muse");
         assert_ne!(tm2, tm);
         assert_eq!(a.authenticate(&bearer(&tm)), None, "前の鍵は効かない");
@@ -405,12 +428,12 @@ mod tests {
         std::fs::write(tmp.path().join("mcp_agents.json"), r#"{"agents":[],"retired":["old"],"confirm_before_delivery":true}"#).unwrap();
         let legacy = Agents::load(tmp.path().to_path_buf());
         assert!(legacy.list().is_ok());
-        legacy.create(T0, "old", "x", false).unwrap();
+        legacy.create(T0, "old", "x").unwrap();
         assert!(!std::fs::read_to_string(tmp.path().join("mcp_agents.json")).unwrap().contains("retired"), "書くときは retired を持たない");
         for id in ["Muse", "1a", ""] {
-            assert_eq!(a.create(T0, id, "x", false).unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 形が違う");
+            assert_eq!(a.create(T0, id, "x").unwrap_err().code, ErrorCode::InvalidArgument, "{id}: 形が違う");
         }
-        assert_eq!(a.create(T0, "dots", " ", false).unwrap_err().code, ErrorCode::InvalidArgument, "説明が空");
+        assert_eq!(a.create(T0, "dots", " ").unwrap_err().code, ErrorCode::InvalidArgument, "説明が空");
         assert_eq!(a.retire("nobody").unwrap_err().code, ErrorCode::InvalidArgument);
     }
 
@@ -426,14 +449,14 @@ mod tests {
     fn 形の違うファイルではidの鍵を全部断り_上書きしない() {
         let tmp = tempfile::tempdir().unwrap();
         let a = Agents::load(tmp.path().to_path_buf());
-        a.create(T0, "cc", "Claude Code", false).unwrap();
+        a.create(T0, "cc", "Claude Code").unwrap();
         let tc = a.token_of("cc");
         let broken = r#"{ "agents": [{ "id": "cc", "description": "x", "created_at_ms": 0 }], "extra": 1 }"#;
         std::fs::write(tmp.path().join(FILE), broken).unwrap();
         let b = Agents::load(tmp.path().to_path_buf());
         assert_eq!(b.authenticate(&bearer(&tc)), None);
         assert_eq!(b.list().unwrap_err().code, ErrorCode::Io);
-        assert_eq!(b.create(T0, "dots", "x", false).unwrap_err().code, ErrorCode::Io);
+        assert_eq!(b.create(T0, "dots", "x").unwrap_err().code, ErrorCode::Io);
         assert_eq!(b.set_confirm_before_delivery(false).unwrap_err().code, ErrorCode::Io);
         assert_eq!(std::fs::read_to_string(tmp.path().join(FILE)).unwrap(), broken, "手で直す値を消さない");
     }
@@ -442,7 +465,7 @@ mod tests {
     fn 登録の1行は名前がpugillaresでidの鍵が入る() {
         let tmp = tempfile::tempdir().unwrap();
         let a = Agents::load(tmp.path().to_path_buf());
-        a.create(T0, "muse", "x", false).unwrap();
+        a.create(T0, "muse", "x").unwrap();
         let line = a.connect_line("muse", 39643).unwrap();
         assert!(line.contains(" pugillares http://127.0.0.1:39643/mcp "), "登録の名前はどれも pugillares (spec 07 D13): {line}");
         assert!(line.contains(a.token_of("muse").expose()));

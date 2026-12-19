@@ -198,7 +198,9 @@
     "theme": "テーマ",
     "toLight": "ライトにする",
     "toDark": "ダークにする",
-    "addressedTitle": "{title} — {badge}"
+    "addressedTitle": "{title} — {badge}",
+    "agents": "AI の接続",
+    "agentsTitle": "AI ごとに MCP の接続を ON・OFF"
   },
   "tabMenu": {
     "label": "タブのメニュー",
@@ -374,18 +376,13 @@
     "retireWarn": "{id} を消すと、この ID の鍵は効かなくなります。",
     "retireConfirm": "ID を消す",
     "newId": "新しい ID",
-    "newIdHint": "小文字の英数字とハイフン、英字から（例: claude-code）。この機械の Claude Code などは「利用者の道具も使える」にチェックを入れます",
+    "newIdHint": "小文字の英数字とハイフン、英字から（例: claude-code）。どの ID の AI も、あなたのタブとアーカイブを読めます — 他人の AI に鍵を渡す前に、見せてよいかを考えてください",
     "description": "説明",
     "create": "ID を作る",
     "created": "ID {id} を作りました。コピーで登録コマンドを取れます",
     "retireTabs": "{id} のタブが {total} 件あります（未読 {unread}・既読と返信あり・却下 {done}・{id} が送ったもの {sent}）。ID を消すと、これらのタブも消えます。残したいタブは、先にアーカイブにしまうか書き出してください。",
     "retireWithTabs": "ID とタブを消す",
     "copyHint": "1 つの AI に 1 本の登録（名前は pugillares）。ターミナルで実行してください（Claude Code の設定ファイルには貼らない）。pugillares を終了していると AI からは使えません（トレイにしまっている間は使えます）。",
-    "fullAccess": "利用者の道具も使える",
-    "fullAccessLabel": "{id} に利用者の道具も使わせる",
-    "fullAccessWarn": "{id} は、あなたのタブとアーカイブを読み、フォームと実行の確認を出せるようになります。外の機械の AI には勧めません。",
-    "fullAccessNewWarn": "この ID の AI は、あなたのタブとアーカイブを読み、フォームと実行の確認を出せます。外の機械の AI には勧めません。",
-    "fullAccessConfirm": "使わせる",
     "unnamedTitle": "名前の無い鍵（今までの登録 pugillares）",
     "unnamedHint": "この鍵でも道具は使えますが、宛先付きタブの送り手・受け手にはなれません。",
     "unnamedAsk": "この鍵を使っている AI は 1 つだけですか？",
@@ -394,13 +391,14 @@
     "unnamedId": "この鍵の ID",
     "unnamedDescription": "この鍵の説明",
     "unnamedAdopt": "ID にする",
-    "unnamedAdoptHint": "鍵はそのまま ID に移るので、その AI は登録し直さずに使えます（利用者の道具も使えるまま）。",
+    "unnamedAdoptHint": "鍵はそのまま ID に移るので、その AI は登録し直さずに使えます。",
     "unnamedAdopted": "名前の無い鍵を {id} に移しました",
     "unnamedManyHint": "AI ごとに ID を作って登録し直してもらい、済んだらこの鍵を止めてください。",
     "unnamedStop": "この鍵を止める",
     "unnamedStopWarn": "この鍵でつないでいる AI は、すべてつながらなくなります。",
     "unnamedStopConfirm": "止める",
-    "unnamedStopped": "名前の無い鍵を止めました"
+    "unnamedStopped": "名前の無い鍵を止めました",
+    "off": "OFF"
   },
   "sendTo": {
     "title": "宛先を付けて送る",
@@ -409,5 +407,15 @@
     "openSettings": "設定を開く",
     "send": "送る",
     "cancel": "やめる"
+  },
+  "agentSwitch": {
+    "title": "AI の接続",
+    "hint": "OFF の AI は pugillares の MCP に一切つながりません。宛先付きタブは届いたまま待ちます。",
+    "empty": "ID がまだありません。設定画面の MCP で AI ごとに ID を作ります。",
+    "switch": "{id} を MCP につなぐ",
+    "unnamed": "名前の無い鍵（今までの登録 pugillares）がまだあります。設定画面の MCP で ID に移すか止めてください。",
+    "mcpOff": "MCP は止まっています（設定画面の MCP で待ち受けをオンに）。",
+    "openSettings": "設定を開く",
+    "close": "閉じる"
   }
 }

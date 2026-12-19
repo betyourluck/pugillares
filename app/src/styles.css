@@ -2010,12 +2010,72 @@ body.resizing {
   width: 200px;
 }
 /* 範囲のチェックと名前の無い鍵 (spec 07 D13) */
-.agent-full {
-  display: inline-flex;
+.agent-off {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+/* AI の接続の窓 (spec 07 D14) */
+.agent-switch {
+  min-width: 360px;
+}
+.agent-switch-list {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-switch-row {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--text-dim);
+  gap: 8px;
+}
+.agent-switch-row code {
+  min-width: 72px;
+  font-family: Consolas, Menlo, monospace;
+}
+.agent-switch-row .agent-desc {
+  flex: 1;
+}
+.agent-switch-row.off code,
+.agent-switch-row.off .agent-desc {
+  opacity: 0.5;
+}
+.agent-switch-toggle {
+  appearance: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--border-color);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.15s;
+  flex: none;
+}
+.agent-switch-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-primary);
+  transition: transform 0.15s;
+}
+.agent-switch-toggle:checked {
+  background: var(--accent-primary);
+}
+.agent-switch-toggle:checked::after {
+  transform: translateX(14px);
+}
+.agent-switch-toggle:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
 }
 .agent-unnamed {
   margin: 4px 0 12px;
