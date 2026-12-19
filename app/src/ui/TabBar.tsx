@@ -298,9 +298,6 @@ export function TabBar({
       </button>
       <div className="tabbar-drag" data-tauri-drag-region />
       <div className="titlebar-actions">
-        <button className="tb-btn" onClick={onAgents} title={t('tabBar.agentsTitle')} aria-label={t('tabBar.agents')}>
-          <Bot size={16} aria-hidden="true" />
-        </button>
         <button className="tb-btn" onClick={onSearch} title={t('tabBar.searchTitle')} aria-label={t('tabBar.search')}>
           <Search size={16} aria-hidden="true" />
         </button>
@@ -324,6 +321,9 @@ export function TabBar({
           aria-pressed={settingsOn}
         >
           <Settings size={16} aria-hidden="true" />
+        </button>
+        <button className="tb-btn" onClick={onAgents} title={t('tabBar.agentsTitle')} aria-label={t('tabBar.agents')}>
+          <Bot size={16} aria-hidden="true" />
         </button>
       </div>
       <WindowControls platform={platform} />

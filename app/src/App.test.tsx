@@ -2019,7 +2019,10 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     await waitFor(() => expect(addressedChanged).not.toBeNull());
     addressedChanged!({ ...sent, addressed: { ...sent.addressed!, state: 'read', read_at_ms: 5 } });
     await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc✓'));
-    noteAdded!(at('7a9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '返事', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 9, in_reply_to: sent.id }, 9));
+    // 返事は利用者宛てなので切り替わって既読になる (D19)
+    const reply = at('7a9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '返事', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 9, in_reply_to: sent.id }, 9);
+    api.markAddressedRead.mockImplementation(async (id: string) => ({ ...reply, id, addressed: { ...reply.addressed!, state: 'read', read_at_ms: 10 } }));
+    noteAdded!(reply);
     await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc↩'));
   });
 
