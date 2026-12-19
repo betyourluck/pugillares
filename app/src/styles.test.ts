@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 // jsdom の下では import.meta.url が file: でないので、テストを回す所 (app/) からの道で読む
 const fsName = 'node:fs';
 const { readFileSync } = (await import(/* @vite-ignore */ fsName)) as { readFileSync(path: string, enc: 'utf8'): string };
-const css = readFileSync('src/styles.css', 'utf8');
+// Windows で取り出すと改行が CRLF になる (CI のランナー)。探し方は \n で書くので LF にそろえる
+const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
 
 /** `selector {` で始まる規則の中身 (最初の 1 つ) */
 function rule(selector: string): string {
