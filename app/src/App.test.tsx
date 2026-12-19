@@ -531,6 +531,21 @@ describe('App', () => {
     await waitFor(() => expect(api.denyRunRequest).toHaveBeenCalledWith('req-6', true));
   });
 
+  it('実行の確認の窓も、外を押しても断らず、焦点は窓から出さない (spec 05 D10)', async () => {
+    api.listNotes.mockResolvedValue([note, py]);
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(runRequested).not.toBeNull());
+    runRequested!({ request_id: 'req-1', id: py.id });
+    const dialog = await screen.findByRole('dialog', { name: 'AI が実行を頼んでいます' });
+    fireEvent.mouseDown(document.querySelector('.modal-backdrop')!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.denyRunRequest).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    act(() => EditorView.findFromDOM(document.querySelector('.cm-content') as HTMLElement)!.focus());
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('断る'));
+  });
+
   it('設定画面の「実行」で Python・Lean・Lake の道と Lean のプロジェクトを書き、確かめる (spec 05 D5)', async () => {
     api.checkRuntime.mockResolvedValue({ version: 'Python 3.13.1' });
     start();
@@ -1992,6 +2007,31 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc✓'));
     noteAdded!(at('7a9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '返事', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 9, in_reply_to: sent.id }, 9));
     await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc↩'));
+  });
+
+  it('確認の窓の外を押しても断らない。焦点は窓から出さない — 外へ出たら「断る」へ戻り、前の窓に答えた後も次の窓に残る (D9 の画面の作り)', async () => {
+    const p1 = pending('7e8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '一つ目の指令', 1);
+    const p2 = pending('7f8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '二つ目の指令', 2);
+    api.listNotes.mockResolvedValue([note, p1, p2]);
+    api.approveAddressedNote.mockImplementation(async (id: string) => ({ ...p1, id, addressed: { ...p1.addressed!, state: 'deliverable' } }));
+    start();
+    const dialog = await screen.findByRole('dialog', { name: 'AI が宛先付きタブを送ろうとしています' });
+    fireEvent.mouseDown(document.querySelector('.modal-backdrop')!);
+    fireEvent.click(document.querySelector('.modal-backdrop')!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.rejectAddressedNote).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    // 後ろのエディタが焦点を取っても、窓の「断る」へ戻る
+    act(() => EditorView.findFromDOM(document.querySelector('.cm-content') as HTMLElement)!.focus());
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('断る'));
+
+    // 答えた後のエディタへの戻しが、次の窓の焦点を奪わない
+    fireEvent.click(within(dialog).getByRole('button', { name: '送る' }));
+    await waitFor(() => expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe('# 二つ目の指令\n本文の全部'));
+    await waitFor(() => expect(api.approveAddressedNote).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement?.textContent).toBe('断る');
   });
 
   it('AI が承認待ちのタブを足したら、そのまま確認の窓に出る (D3)', async () => {

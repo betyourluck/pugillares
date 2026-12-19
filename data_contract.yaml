@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 44
+  version: 45
   updated: 2026-12-19
   changes:
+    - "v45 (2026-12-19, spec 07 の実機の検証): 確認の窓 (宛先付きタブ・実行) は窓の外のクリックでは断らない・焦点を窓から出さない"
     - "v44 (2026-12-19, spec 07 P1 の 2 回目): 確認の窓の列は承認待ちのタブそのもの (events.addressed_approval_requested は合図だけ)。Esc は断る。events.addressed_changed (既読を画面の札に)"
     - "v43 (2026-12-19, spec 07 D12・P1 の 1 回目): create_note に in_reply_to (返信 — 元のタブを replied に)、Addressed.chain_id を in_reply_to に。CommandError.code に permission_denied (ID の鍵で呼べない道具)。鍵の形をコードに合わせた (32 バイトの乱数の 16 進 64 字 — 前は base64url 43 字と書いていた)"
     - "v42 (2026-12-19, spec 07 D11): 利用者も送り手・受け手に。Addressed.to に user、from に user (利用者の鍵と画面から)。User の鍵の create_note に to (確認の窓を通す)。コマンド send_note_to_agent (画面から写しを送る — 窓なし)・mark_addressed_read (user 宛てを開いた)。User の鍵は購読しない"
@@ -308,7 +309,7 @@ events:
   run_finished: { payload: RunResult, doc: "spec 05 D3。止めた・起こせなかったときも出す" }
   run_requested: { payload: "{ request_id: string, id: string }", doc: "spec 05 D7・D10。MCP の run_note。画面は確認の窓を列に足し、窓を前に出す (タブは切り替えない)" }
   addressed_changed: { payload: "Note (addressed あり)", doc: "spec 07 (v44)。AI の操作で宛先付きタブの状態が変わったとき (今は宛先が read_note で初めて読んで既読になったときだけ — 読み直し・送り手の読みでは出さない)。画面はそのタブの addressed を差し替えて札をそろえる。返信で元が 返信あり になるのは、返信の note_added の in_reply_to から画面がそろえる (D12)" }
-  addressed_approval_requested: { payload: "{ id: string }", doc: "spec 07 D3 (v38)。確認がオンで宛先付きタブが pending_approval で作られたとき。Rust は窓を前に出す (タブは切り替えない — spec 07 D1 の例外)。画面はこの合図を受けなくてよい (同じタブの note_added が先に届く) — 確認の窓の列は state が pending_approval のタブそのもの (タブ列の順。起動時にあれば起動時にも出す — v44)。窓は本文の全部・from・to・言語、Esc と窓の外は「断る」(spec 07 D9)。確認するか (AgentId の confirm_before_delivery、既定 true) と列に並べることは spec 07 D9" }
+  addressed_approval_requested: { payload: "{ id: string }", doc: "spec 07 D3 (v38)。確認がオンで宛先付きタブが pending_approval で作られたとき。Rust は窓を前に出す (タブは切り替えない — spec 07 D1 の例外)。画面はこの合図を受けなくてよい (同じタブの note_added が先に届く) — 確認の窓の列は state が pending_approval のタブそのもの (タブ列の順。起動時にあれば起動時にも出す — v44)。窓は本文の全部・from・to・言語、Esc は「断る」・窓の外のクリックは何もしない・焦点は窓から出さない (spec 07 D9、v45)。確認するか (AgentId の confirm_before_delivery、既定 true) と列に並べることは spec 07 D9" }
   replace_requested: { payload: "{ request_id: string, id: string, pattern: string, replacement: string, flags: string }", doc: "spec 03 D9。MCP の replace_in_note。画面はメモの今の本文 (開いていなければ取っておいた状態か Note.content) に当て、1 つの取り消しのまとまりにして保存の道に載せ、answer_replace で答える。タブは切り替えない。開いていないタブなら印を付ける" }
   tray_new_note: { payload: null, doc: "spec 01 D25。トレイのメニューの「新しいメモ」。Rust は窓を出してから送り、画面は新しいメモを作って開く" }
   quit_requested: { payload: null, doc: "spec 01 D25。トレイのメニューの「終了」。画面は書きかけを保存して quit_app を呼ぶ。画面が 3 秒で呼ばなければ Rust が終える" }

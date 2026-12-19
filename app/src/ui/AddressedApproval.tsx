@@ -1,6 +1,7 @@
 // 宛先付きタブの送る前の確認 (spec 07 D3・D9)。本文の全部・送り手・宛先を見せ、「送る」でだけ宛先に届く。
-// 形は実行の確認の窓 (RunApproval — spec 05 D7) と同じ。既定は「断る」、Esc と窓の外も「断る」(取り消せない)
-import { useEffect, useRef } from 'react';
+// 形は実行の確認の窓 (RunApproval — spec 05 D7) と同じ。既定は「断る」、Esc も「断る」(取り消せない)。窓の外を押しても何もしない
+import { useRef } from 'react';
+import { holdOutside, useApprovalFocus } from './approvalFocus';
 import type { Note } from '../lib/types';
 import { USER } from '../lib/addressed';
 import { noteTitle, t } from '../i18n';
@@ -14,14 +15,14 @@ interface Props {
 
 export function AddressedApproval({ note, language, onSend, onDeny }: Props) {
   const denyRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    denyRef.current?.focus();
-  }, [note.id]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useApprovalFocus(dialogRef, denyRef, note.id);
   const a = note.addressed!;
   const who = (x: string) => (x === USER ? t('addressed.you') : x);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onDeny()}>
+    <div className="modal-backdrop" onMouseDown={holdOutside}>
       <div
+        ref={dialogRef}
         className="modal run-approval addressed-approval"
         role="dialog"
         aria-modal="true"

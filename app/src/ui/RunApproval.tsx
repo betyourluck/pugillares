@@ -1,5 +1,6 @@
 // AI の実行の頼み (spec 05 D7・D10): 確認の窓。本文の全部を見せ、「実行」で窓に出した本文を起こす
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
+import { holdOutside, useApprovalFocus } from './approvalFocus';
 import { noteTitle, t } from '../i18n';
 
 interface Props {
@@ -14,13 +15,13 @@ interface Props {
 
 export function RunApproval({ title, language, content, busy, onRun, onDeny }: Props) {
   const denyRef = useRef<HTMLButtonElement>(null);
-  // 既定は「断る」に置く (Enter で思わず実行しないように)
-  useEffect(() => {
-    denyRef.current?.focus();
-  }, []);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // 既定は「断る」に置く (Enter で思わず実行しないように)。焦点は窓から出さない
+  useApprovalFocus(dialogRef, denyRef, null);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onDeny()}>
+    <div className="modal-backdrop" onMouseDown={holdOutside}>
       <div
+        ref={dialogRef}
         className="modal run-approval"
         role="dialog"
         aria-modal="true"
