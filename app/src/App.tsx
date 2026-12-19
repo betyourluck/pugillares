@@ -714,8 +714,8 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         notesRef.current = next;
         setNotes(next);
         const p = prefsRef.current;
-        // 宛先付きタブ (spec 07 D1) には切り替えない。承認待ちなら確認の窓の列に入る (列は承認待ちのタブそのもの — D9)
-        if (p.aiSwitchTab && hostRef.current && !note.addressed) {
+        // 宛先付きタブ (返信・承認待ちも) も同じ設定に従う (spec 07 D19)。承認待ちなら確認の窓の列にも入る (列は承認待ちのタブそのもの — D9)
+        if (p.aiSwitchTab && hostRef.current) {
           // 設定画面は閉じない (AI が書くたびに設定の途中から追い出さない)。戻るとこのタブが開いている
           hostRef.current.open(note);
           setActiveId(note.id);
@@ -1018,14 +1018,24 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
     hostRef.current?.focus();
   };
-  // 利用者宛てのタブは、今のタブになったら既読 (D11 の 3 — 起動して開いた時も)。1 回だけ頼む
+  // 利用者宛てのタブは、今のタブで窓に焦点があるときに既読 (D11 の 3・D19 — 自動で切り替わっても、トレイや後ろにある間は既読にしない)。1 回だけ頼む
   const readAsked = useRef(new Set<string>());
+  const [windowFocused, setWindowFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const on = () => setWindowFocused(document.hasFocus());
+    window.addEventListener('focus', on);
+    window.addEventListener('blur', on);
+    return () => {
+      window.removeEventListener('focus', on);
+      window.removeEventListener('blur', on);
+    };
+  }, []);
   const unreadToMe = active?.addressed?.to === USER && active.addressed.state === 'deliverable' ? active.id : null;
   useEffect(() => {
-    if (!unreadToMe || readAsked.current.has(unreadToMe)) return;
+    if (!unreadToMe || !windowFocused || readAsked.current.has(unreadToMe)) return;
     readAsked.current.add(unreadToMe);
     api.markAddressedRead(unreadToMe).then(replaceNote, (e) => fail(errorText(e)));
-  }, [unreadToMe, replaceNote, fail]);
+  }, [unreadToMe, windowFocused, replaceNote, fail]);
   const answerAddressed = async (n: Note, send: boolean) => {
     setAnswered((s) => new Set(s).add(n.id));
     try {

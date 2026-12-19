@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 51
+  version: 52
   updated: 2026-12-19
   changes:
+    - "v52 (2026-12-19, spec 07 D19): pugi.ai_switch_tab・pugi.ai_raise_window を AI が作った宛先付きタブ (返信・承認待ちも) にも効かせる (D1 の切り替えないを改める)。mark_addressed_read は利用者宛てのタブが今のタブで、窓に焦点があるときに呼ぶ"
     - "v51 (2026-12-19, spec 07 D17): Addressed.approved (bool — 確認の窓で送ったか、利用者が画面から送ったなら true、確認オフで届いたら false。欄の無いファイルは false)。McpEvents.payload・list_notes・read_note の addressed に approved。実装した (store.rs の create_addressed・decide)"
     - "v50 (2026-12-19, spec 07 P2): McpEvents を実装した。GET 以外は 405、名前の無い鍵は 403 (guard_events)。購読 1 本にためられるのは 64 塊、あふれたら切る (backlog)。つないだらすぐ : connected のコメント行"
     - "v49 (2026-12-19, spec 07 D15・D16): McpEvents を accepted に (未実装 — P2)。payload は { tab_id, to, from, state } だけ、/events は McpServer と同じポート・guard、心拍 15 秒、OFF の ID と AI に読ませないタブは流さない"
@@ -292,7 +293,7 @@ commands:
   agent_connect_line: { args: { id: string }, returns: "string — McpServer.connect_line の形で、その id の鍵が入る。登録の名前はどれも pugillares (v47 — v43〜v46 は pugillares-{id})", doc: "spec 07 D7。画面は受け取ってすぐクリップボードへ書き、表示しない・残さない" }
   set_confirm_before_delivery: { args: { enabled: boolean }, returns: null, doc: "spec 07 D3・D9 (v40)。mcp_agents.json の confirm_before_delivery に書く。オフにしても pending_approval のタブは pending_approval のまま (自動で送らない)。mcp_agents.json が読めなければ書かずに io / invalid_argument" }
   send_note_to_agent: { args: { id: string, to: string }, returns: "Note — 末尾に足した写し", doc: "spec 07 D11 (v42)。タブのメニューの「宛先を付けて送る…」。id のメモの写しを宛先付きタブとして作る (元のメモはそのまま)。from は user、state は確認なしで deliverable (人が選んだ)。to が無い・user なら invalid_argument。フォームのタブ・本文が空白だけ・AI に読ませない印の付いたタブなら invalid_argument (v46 — 画面はメニューを灰色にする)。呼ぶ前に画面は書きかけを保存する" }
-  mark_addressed_read: { args: { id: string }, returns: Note, doc: "spec 07 D11 (v42)。to が user の宛先付きタブを利用者が開いたとき、画面が呼ぶ。初めての時だけ read_at_ms を付け deliverable → read (期限はそこから — Addressed.expiry)。to が user でなければ invalid_argument" }
+  mark_addressed_read: { args: { id: string }, returns: Note, doc: "spec 07 D11 (v42)。to が user の宛先付きタブを利用者が開いたとき (今のタブで、窓に焦点があるとき — D19、v52)、画面が呼ぶ。初めての時だけ read_at_ms を付け deliverable → read (期限はそこから — Addressed.expiry)。to が user でなければ invalid_argument" }
   approve_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5 (v38)。確認の窓の「送る」。state が pending_approval のときだけ deliverable に (ほかは invalid_argument)" }
   reject_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5・D9。確認の窓の「断る」。pending_approval のときだけ rejected に。タブは残り、未読の上限 (Addressed.expiry) で消える" }
   open_archive_folder: { args: {}, returns: "string — フォルダの絶対パス", doc: "Archive.dir を作ってから OS のファイルマネージャで開く (Windows は explorer、Mac は open)。入口は一覧の窓の「フォルダ」(spec 02 D12)" }
@@ -443,7 +444,7 @@ UiPrefs:
     pugi.ctrl_s: "archive | export — Ctrl+S でアーカイブにしまうか、ファイルに書き出すか。既定 archive (spec 01 D38)。道具の帯の「アーカイブ」とタブのメニューの「アーカイブにしまう」「ファイルに書き出す」はこの設定に関わらずそのまま。「既定に戻す」では残す"
     pugi.close_archive: "true | false — タブを閉じるとき (✕・Ctrl+W・中クリック・メニューの閉じる・他のタブを閉じる・右側を閉じる・すべて閉じる — 閉じる操作はすべて。利用者が選んだ) にアーカイブにしまうか。既定 false (spec 01 D38)。しまえないタブ (固定・AI に読ませない・空・回答待ちのフォーム) はふつうに閉じ、状態欄に 1 回。期限切れはしまわない。Ctrl+Shift+T はアーカイブから戻す"
     pugi.close_action: "tray | quit — ✕・Alt+F4 で窓を隠してトレイに残すか、終えるか。既定 tray"
-    pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"
+    pugi.ai_switch_tab: "true | false — AI (MCP) が足したタブ (メモ・フォーム・宛先付きタブ — spec 07 D19、v52) へ切り替えるか。既定 true (spec 03 D7)。false なら切り替えず印を付ける (spec 03 D1 の元の形)"
     pugi.ai_raise_window: "true | false — 切り替えるとき、窓も前に出すか (トレイからも出す)。既定 false。pugi.ai_switch_tab が false なら効かない (spec 03 D7)"
     pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
     pugi.line_numbers: "true | false — エディタの行番号を出すか。既定 true (spec 01 D38)"

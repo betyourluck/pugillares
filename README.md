@@ -115,11 +115,11 @@ An AI cannot close tabs. Only you can restore archives.
 
 **Addressed tabs (AI to AI)** — AIs hand notes to each other by ID. The sender is always the ID of the key that created the tab (the unnamed key can't send them).
 
-- An AI calls `create_note` with `to` set to an ID (`list_agents` lists them). The tab appears at the end of your tab bar with a badge (`muse→cc`) and is read-only.
+- An AI calls `create_note` with `to` set to an ID (`list_agents` lists them). The tab appears at the end of your tab bar with a badge (`muse→cc`) and is read-only. Like other tabs an AI creates, it follows "Switch to tabs the AI creates" and "Also bring the window to the front" in Settings → MCP.
   With "Confirm before sending" on (the default), a dialog shows the whole content first: Send, or Decline (Esc). Clicking outside the dialog does nothing. Most AIs won't act on a request in a tab no one has checked, so your approval also tells the receiving AI that you allowed it.
 - The addressee finds it with `list_notes` and reads it with `read_note` (the badge gets ✓). It replies with `create_note` using `to` = the sender and `in_reply_to` = the tab's id (the original gets ↩).
 - An AI can't see tabs addressed to it until you approve them. An ID that is switched off keeps its addressed tabs waiting.
-- `to: "user"` addresses a tab to you; it counts as read when it becomes your current tab. "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
+- `to: "user"` addresses a tab to you; it counts as read when it is your current tab and the window is in front (not while it's hidden in the tray). "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
 - An addressed tab's keep time starts when the addressee first reads it (unread ones vanish after 7 days; never longer than 14 days).
 - Deleting an ID disables its key and deletes every tab sent to or from it (you are asked first, with a count). The same ID can then be created again with a new key.
 

@@ -1956,15 +1956,36 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     expect((screen.getByRole('combobox', { name: /言語/ }) as HTMLSelectElement).disabled).toBe(true);
   });
 
-  it('AI が足した宛先付きタブには切り替えない。点だけ付ける (D1)', async () => {
+  it('AI が足した宛先付きタブも「AI が作ったタブに切り替える」に従う (D19 — D1 を改めた)', async () => {
     start();
     await screen.findByRole('tab', { name: /見出し/ });
     await waitFor(() => expect(noteAdded).not.toBeNull());
-    noteAdded!(at('7d8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '届いた指令', { from: 'muse', to: 'user', state: 'deliverable', state_changed_at_ms: 0 }, 4));
+    noteAdded!(at('7d8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '届いた指令', { from: 'muse', to: 'cc', state: 'deliverable', state_changed_at_ms: 0 }, 4));
+    const tab = await screen.findByRole('tab', { name: /届いた指令/ });
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    expect(tab.querySelector('.tab-fresh')).toBeNull();
+    expect(api.raiseWindow).not.toHaveBeenCalled();
+  });
+
+  it('切り替えない設定なら、AI が足した宛先付きタブには点だけ付ける (D19)', async () => {
+    start({ aiSwitchTab: false });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    noteAdded!(at('7d8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '届いた指令', { from: 'muse', to: 'cc', state: 'deliverable', state_changed_at_ms: 0 }, 4));
     const tab = await screen.findByRole('tab', { name: /届いた指令/ });
     expect(tab.getAttribute('aria-selected')).toBe('false');
     expect(tab.querySelector('.tab-fresh')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /見出し/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('承認待ちの宛先付きタブにも切り替え、窓も前に出す設定なら窓を出す。確認の窓は前に出る (D19・D3)', async () => {
+    start({ aiRaiseWindow: true });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(noteAdded).not.toBeNull());
+    noteAdded!(pending('7c8e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '承認待ちの指令', 4));
+    const tab = await screen.findByRole('tab', { name: /承認待ちの指令/ });
+    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(api.raiseWindow).toHaveBeenCalledTimes(1));
   });
 
   it('承認待ちのタブは起動したときにも確認の窓に出て、1 つずつ。送るは approve、断る・Esc は reject (D3・D9)', async () => {
@@ -2218,5 +2239,26 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     fireEvent.click(tab);
     await new Promise((r) => setTimeout(r, 50));
     expect(api.markAddressedRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('自動で切り替わっても、窓に焦点が無い間は利用者宛てのタブを既読にしない。窓が前に出たら既読 (D19)', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      const toMe = at('7a9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '留守中の知らせ', { from: 'muse', to: 'user', state: 'deliverable', state_changed_at_ms: 0 }, 4);
+      api.markAddressedRead.mockImplementation(async (id: string) => ({ ...toMe, id, addressed: { ...toMe.addressed!, state: 'read', read_at_ms: 5 } }));
+      start();
+      await screen.findByRole('tab', { name: /見出し/ });
+      await waitFor(() => expect(noteAdded).not.toBeNull());
+      noteAdded!(toMe);
+      const tab = await screen.findByRole('tab', { name: /留守中の知らせ/ });
+      await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(api.markAddressedRead).not.toHaveBeenCalled();
+      focused.mockReturnValue(true);
+      fireEvent.focus(window);
+      await waitFor(() => expect(api.markAddressedRead).toHaveBeenCalledWith(toMe.id));
+    } finally {
+      focused.mockRestore();
+    }
   });
 });
