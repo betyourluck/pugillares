@@ -3,6 +3,7 @@
 //! Tauri に依存しない: 殻 (lib.rs) は置き場 [`Notes`]・「メモが足された」「状態が変わった」の知らせ先を渡し、[`McpHost`] を動かすだけ。
 
 mod agents;
+mod events;
 mod host;
 mod server;
 mod token;

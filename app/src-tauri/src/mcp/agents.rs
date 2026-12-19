@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use tokio::sync::watch;
+
 use serde::{Deserialize, Serialize};
 
 use super::Caller;
@@ -84,6 +86,8 @@ struct Inner {
 pub struct Agents {
     dir: PathBuf,
     inner: Mutex<Inner>,
+    /// ID の ON・OFF と消すことの版 (通知の口が購読を切る合図 — spec 07 D16)
+    version: watch::Sender<u64>,
 }
 
 impl Agents {
@@ -95,7 +99,7 @@ impl Agents {
             Err(_) => Vec::new(),
         };
         let unnamed = Token::load_existing(&dir.join(UNNAMED_FILE));
-        Agents { dir, inner: Mutex::new(Inner { file, tokens, unnamed }) }
+        Agents { dir, inner: Mutex::new(Inner { file, tokens, unnamed }), version: watch::Sender::new(0) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -184,6 +188,8 @@ impl Agents {
         let entry = a.clone();
         write_file(&self.dir, &f)?;
         inner.file = Ok(f);
+        drop(inner);
+        self.bump();
         Ok(entry)
     }
 
@@ -237,7 +243,23 @@ impl Agents {
         inner.tokens.retain(|(t, _)| t != id);
         // 一覧から外れたので、鍵のファイルが残っても使われない
         let _ = std::fs::remove_file(token_path(&self.dir, id));
+        drop(inner);
+        self.bump();
         Ok(())
+    }
+
+    fn bump(&self) {
+        self.version.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// ID の ON・OFF と消すことの版を見張る (通知の口 — spec 07 D16)
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.version.subscribe()
+    }
+
+    /// 今ある ID で ON か (通知の口が購読を続けてよいか)
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.lock().file.as_ref().is_ok_and(|f| f.agents.iter().any(|a| a.id == id && a.enabled))
     }
 
     /// 送る前に確かめるか (spec 07 D9)。オフにしても承認待ちのタブはそのまま (呼ぶ側も何もしない)

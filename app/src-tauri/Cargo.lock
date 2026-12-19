@@ -2832,6 +2832,7 @@ dependencies = [
  "bytes",
  "chrono",
  "getrandom 0.4.4",
+ "http-body",
  "http-body-util",
  "hyper",
  "hyper-util",

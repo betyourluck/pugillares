@@ -19,9 +19,11 @@ use super::{Asks, McpHost, McpStatus, OnStatus, ReplaceRequest, RunRequested, Ru
 use crate::run::{RunResult, Stream};
 use crate::note::{DeliveryState, Language, Note};
 use crate::notes::Notes;
-use crate::store::{NoteStore, system_now_ms};
+use crate::store::{NewAddressed, NoteStore, system_now_ms};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// 通知の口の心拍 (本番は 15 秒 — spec 07 D16)。テストは短くして見る
+const HEARTBEAT_FOR_TEST: Duration = Duration::from_millis(200);
 
 struct Harness {
     _tmp: tempfile::TempDir,
@@ -105,7 +107,9 @@ impl Harness {
     /// 口を開く。返す鍵は名前の無い鍵 (今までの利用者の鍵 — spec 07 D13 で移すか止めるまで全部の道具を使える)
     async fn server(&self) -> (McpServer, Token) {
         let token = self.agents.install_unnamed_for_test();
-        let server = McpServer::start(0, &[], self.notes.clone(), self.agents.clone(), self.screen()).await.expect("口が開く");
+        let server = McpServer::start(0, &[], self.notes.clone(), self.agents.clone(), self.screen(), HEARTBEAT_FOR_TEST)
+            .await
+            .expect("口が開く");
         (server, token)
     }
 }
@@ -1036,4 +1040,214 @@ async fn the_unnamed_key_cannot_address_and_an_id_sends_as_itself_but_never_sees
     assert!(e.starts_with("invalid_argument: "), "名前の無い鍵は返信もできない: {e}");
     let r = ok(&call(&cc, "create_note", json!({ "content": "返事", "to": "muse", "in_reply_to": to_cc_id })).await);
     assert_eq!(r["state"], "pending_approval");
+}
+
+// --- 通知の口 /events (spec 07 P2 — D15・D16) ---
+
+fn events_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/events")
+}
+
+fn get_events(port: u16) -> reqwest::RequestBuilder {
+    reqwest::Client::new().get(events_url(port)).header("Accept", "text/event-stream")
+}
+
+/// SSE を 1 本読む。コメント行 (: で始まる) は数えて捨て、event: addressed のブロックだけを返す
+struct Sse {
+    resp: reqwest::Response,
+    buf: String,
+    comments: Vec<String>,
+}
+
+impl Sse {
+    async fn open(port: u16, token: &Token) -> Sse {
+        let resp = get_events(port).header("Authorization", format!("Bearer {}", token.expose())).send().await.unwrap();
+        assert_eq!(resp.status(), 200, "購読できる");
+        assert_eq!(resp.headers()["content-type"], "text/event-stream");
+        Sse { resp, buf: String::new(), comments: Vec::new() }
+    }
+
+    /// 次のブロック (空行まで)。切れたら None
+    async fn block(&mut self) -> Option<String> {
+        loop {
+            if let Some(i) = self.buf.find("\n\n") {
+                let b = self.buf[..i].to_owned();
+                self.buf.drain(..i + 2);
+                return Some(b);
+            }
+            match timeout(WAIT, self.resp.chunk()).await.expect("時間内に何か届くか切れる") {
+                Ok(Some(c)) => self.buf.push_str(std::str::from_utf8(&c).unwrap()),
+                _ => return None,
+            }
+        }
+    }
+
+    /// 次のイベント。心拍などのコメントは飛ばす
+    async fn event(&mut self) -> Value {
+        loop {
+            let b = self.block().await.expect("切れずにイベントが届く");
+            if b.starts_with(':') {
+                self.comments.push(b);
+                continue;
+            }
+            let mut lines = b.lines();
+            assert_eq!(lines.next(), Some("event: addressed"), "{b}");
+            let data = lines.next().and_then(|l| l.strip_prefix("data: ")).unwrap_or_else(|| panic!("data 行: {b}"));
+            assert_eq!(lines.next(), None, "1 イベント 1 行: {b}");
+            return serde_json::from_str(data).unwrap();
+        }
+    }
+
+    /// しばらくイベントが来ない (心拍は来てよい)
+    async fn quiet(&mut self, for_: Duration) {
+        let until = tokio::time::Instant::now() + for_;
+        while tokio::time::Instant::now() < until {
+            let left = until - tokio::time::Instant::now();
+            let Ok(Some(b)) = timeout(left, self.block()).await else { return };
+            assert!(b.starts_with(':'), "イベントは来ないはず: {b}");
+            self.comments.push(b);
+        }
+    }
+
+    /// 切れるまで読む (切れなければ落とす)
+    async fn closed(&mut self) {
+        while let Some(b) = self.block().await {
+            assert!(b.starts_with(':'), "切れる前にイベントは来ないはず: {b}");
+        }
+    }
+}
+
+fn addressed(h: &Harness, from: &str, to: &str, state: DeliveryState, content: &str) -> Note {
+    h.notes
+        .store()
+        .create_addressed(system_now_ms(), Language::Markdown, 3_600_000, content.into(), NewAddressed {
+            to: to.into(),
+            from: from.into(),
+            state,
+            in_reply_to: None,
+        })
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_checks_path_key_host_origin_and_method_like_the_mcp_endpoint() {
+    let h = harness();
+    let cc = agent(&h, "cc");
+    let (server, unnamed) = h.server().await;
+    let port = server.port();
+    let bearer = |t: &Token| format!("Bearer {}", t.expose());
+    let status = |r: reqwest::RequestBuilder| async move { r.send().await.unwrap().status().as_u16() };
+
+    assert_eq!(status(get_events(port)).await, 401, "鍵なし");
+    assert_eq!(status(get_events(port).header("Authorization", bearer(&Token::generate().unwrap()))).await, 401, "知らない鍵");
+    assert_eq!(status(get_events(port).header("Authorization", bearer(&unnamed))).await, 403, "名前の無い鍵では購読しない (D13)");
+    assert_eq!(status(get_events(port).header("Authorization", bearer(&cc)).header("Host", "evil.example")).await, 403, "Host");
+    assert_eq!(status(get_events(port).header("Authorization", bearer(&cc)).header("Origin", "https://evil.example")).await, 403, "Origin");
+    let post_events = reqwest::Client::new().post(events_url(port)).header("Authorization", bearer(&cc));
+    assert_eq!(status(post_events).await, 405, "GET だけ");
+    h.agents.set_enabled("cc", false).unwrap();
+    assert_eq!(status(get_events(port).header("Authorization", bearer(&cc))).await, 401, "OFF の ID (D14)");
+    h.agents.set_enabled("cc", true).unwrap();
+
+    let mut sse = Sse::open(port, &cc).await;
+    assert!(sse.resp.headers()["cache-control"].to_str().unwrap().contains("no-cache"));
+    assert_eq!(sse.resp.headers()["x-accel-buffering"], "no", "中継にためさせない");
+    assert_eq!(sse.block().await.as_deref(), Some(": connected"), "つないだらすぐ 1 行 (中継が流し始める)");
+    sse.quiet(Duration::from_millis(500)).await;
+    assert!(sse.comments.iter().any(|c| c == ": ping"), "心拍のコメント行: {:?}", sse.comments);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_allows_the_extra_hosts_of_the_settings() {
+    let h = harness();
+    let cc = agent(&h, "cc");
+    let server = McpServer::start(0, &["pc.tail1234.ts.net".into()], h.notes.clone(), h.agents.clone(), h.screen(), HEARTBEAT_FOR_TEST)
+        .await
+        .unwrap();
+    let r = get_events(server.port()).header("Authorization", format!("Bearer {}", cc.expose())).header("Host", "pc.tail1234.ts.net").send().await.unwrap();
+    assert_eq!(r.status(), 200, "tailscale serve の名前 (spec 03 D6)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_sends_unread_tabs_then_every_state_change_of_tabs_to_that_id_only() {
+    let h = harness();
+    let cc_key = agent(&h, "cc");
+    let muse_key = agent(&h, "muse");
+    agent(&h, "dots");
+    let unread = addressed(&h, "muse", "cc", DeliveryState::Deliverable, "# 未読の題\n本文");
+    let read = addressed(&h, "muse", "cc", DeliveryState::Deliverable, "既読");
+    h.notes.store().mark_read_by(system_now_ms(), &read.id, "cc").unwrap();
+    addressed(&h, "muse", "cc", DeliveryState::PendingApproval, "承認待ちは見えない");
+    let (server, _) = h.server().await;
+    let port = server.port();
+    let mut sse = Sse::open(port, &cc_key).await;
+
+    // つないだらまず未読だけ (届くのは最大 1 回 — 既読は送らない)
+    assert_eq!(sse.event().await, json!({ "tab_id": unread.id, "to": "cc", "from": "muse", "state": "deliverable" }), "題も本文も入れない (D15)");
+    sse.quiet(Duration::from_millis(300)).await;
+
+    // 承認されたら届く
+    let muse = client(port, &muse_key).await;
+    let made = ok(&call(&muse, "create_note", json!({ "content": "# 指令\nテスト", "to": "cc" })).await);
+    let id = made["id"].as_str().unwrap().to_owned();
+    sse.quiet(Duration::from_millis(300)).await;
+    h.notes.store().approve_addressed(system_now_ms(), &id).unwrap();
+    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "deliverable" }));
+
+    // ほかの ID 宛て・AI に読ませないタブは流さない
+    addressed(&h, "muse", "dots", DeliveryState::Deliverable, "dots へ");
+    let hidden = addressed(&h, "muse", "cc", DeliveryState::PendingApproval, "隠す");
+    h.notes.store().set_hidden_from_ai(system_now_ms(), &hidden.id, true).unwrap();
+    h.notes.store().approve_addressed(system_now_ms(), &hidden.id).unwrap();
+    sse.quiet(Duration::from_millis(300)).await;
+
+    // 宛先が読めば read、返せば replied
+    let cc = client(port, &cc_key).await;
+    ok(&call(&cc, "read_note", json!({ "id": id })).await);
+    assert_eq!(sse.event().await["state"], "read");
+    ok(&call(&cc, "create_note", json!({ "content": "結果", "to": "muse", "in_reply_to": id })).await);
+    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "replied" }));
+    sse.quiet(Duration::from_millis(300)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_closes_when_the_id_is_switched_off_replaced_or_retired_and_resyncs_on_reconnect() {
+    let h = harness();
+    let cc = agent(&h, "cc");
+    let (server, _) = h.server().await;
+    let port = server.port();
+
+    let mut first = Sse::open(port, &cc).await;
+    assert_eq!(first.block().await.as_deref(), Some(": connected"));
+    let mut second = Sse::open(port, &cc).await;
+    first.closed().await;
+    assert_eq!(second.block().await.as_deref(), Some(": connected"), "同じ ID は 1 本 — 後からつないだ方を残す");
+
+    h.agents.set_enabled("cc", false).unwrap();
+    second.closed().await;
+
+    // 切れている間に届いた分は、つなぎ直せば届く
+    let while_off = addressed(&h, "muse", "cc", DeliveryState::Deliverable, "留守中");
+    h.agents.set_enabled("cc", true).unwrap();
+    let mut again = Sse::open(port, &cc).await;
+    assert_eq!(again.event().await["tab_id"], while_off.id.as_str());
+
+    h.notes.store().remove_addressed_involving("cc");
+    h.agents.retire("cc").unwrap();
+    again.closed().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_mcp_off_closes_the_event_streams() {
+    let h = harness();
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), r#"{"enabled":true,"port":0}"#);
+    let (mut host, _) = host(&h, dir.path());
+    let McpStatus::Listening { port } = host.apply().await else { panic!("待ち受ける: {:?}", host.status()) };
+    let cc = agent(&h, "cc");
+    let mut sse = Sse::open(port, &cc).await;
+    assert_eq!(sse.block().await.as_deref(), Some(": connected"));
+    settings(dir.path(), r#"{"enabled":false,"port":0}"#);
+    host.apply().await;
+    sse.closed().await;
 }

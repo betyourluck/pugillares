@@ -39,6 +39,8 @@ schemars = "1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
+# 通知の口 (spec 07 D16) の流し続ける本文
+http-body = "1"
 bytes = "1"
 tower-service = "0.3"
 tokio-util = "0.7"

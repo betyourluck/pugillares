@@ -123,6 +123,19 @@ An AI cannot close tabs. Only you can restore archives.
 - An addressed tab's keep time starts when the addressee first reads it (unread ones vanish after 7 days; never longer than 14 days).
 - Deleting an ID disables its key and deletes every tab sent to or from it (you are asked first, with a count). The same ID can then be created again with a new key.
 
+**Notifications for addressed tabs (for a program that wakes an AI)** — a program can keep a connection open to `GET http://127.0.0.1:39643/events`
+with an ID's key (`Authorization: Bearer <token>`; from another machine, through `tailscale serve` as for MCP). It receives Server-Sent Events:
+
+```
+event: addressed
+data: {"tab_id":"…","to":"muse","from":"cc","state":"deliverable"}
+```
+
+- On connecting it first gets every unread tab addressed to its ID, then one event each time such a tab's state changes (`deliverable`, `read`, `replied`). A tab is sent at most once per state; already-read tabs are not sent again.
+- The event has no title or content: read the tab with `read_note`. Tabs hidden from AI, tabs waiting for approval and declined tabs are never sent.
+- A `: ping` comment line comes every 15 seconds. If nothing arrives for 30 seconds, reconnect; tabs that arrived while disconnected are sent on reconnecting.
+- One connection per ID (a new one closes the old). The connection is closed when the ID is switched off or deleted, or when MCP is turned off. The unnamed key can't subscribe.
+
 **Tabs hidden from AI** — right-click a tab and choose "Hide from AI": the tab gets a crossed-out robot mark,
 and to an AI the tab looks as if it doesn't exist (in the list, content, search, replace and run requests alike).
 A tab hidden from AI can't be archived (an archive file can't carry the mark, so an AI could read it). Remove the mark before archiving.

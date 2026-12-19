@@ -3,6 +3,8 @@
 //! 守りの順はパス (404) → 鍵 (401) → Host (403) → Origin (403) → 本文の大きさ (413)。パスと鍵はここで見て、残りは rmcp の
 //! `StreamableHttpServerConfig` (allowed_hosts の既定 + 設定の allowedHosts・enforce_origin_validation・max_request_body_bytes) が見る
 //! (NIK の server.rs と同じ作り。allowedHosts は spec 03 D6)。
+//!
+//! `/events` (通知の口 — spec 07 D16) は rmcp を通らないので、同じ守りを events.rs が見る。
 
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
@@ -23,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use tower_service::Service as _;
 
 use super::agents::Agents;
+use super::events::{self, EVENTS_PATH, EventsContext, Subscriptions};
 use super::tools::PugiTools;
 use super::{ENDPOINT, Screen};
 use crate::i18n::{Text, tr};
@@ -33,7 +36,7 @@ pub const MAX_BODY: usize = 4 * 1024 * 1024;
 /// 止めるとき、受付のタスクが終わるのを待つ長さの上限
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 
-type Body = BoxBody<Bytes, Infallible>;
+pub(super) type Body = BoxBody<Bytes, Infallible>;
 type Rmcp = StreamableHttpService<PugiTools, LocalSessionManager>;
 
 pub struct McpServer {
@@ -44,19 +47,29 @@ pub struct McpServer {
 
 impl McpServer {
     /// 口を開く。開けなければ利用者に見せる文を返す (鍵は載せない)。0 を頼むと OS が選ぶ (テスト)。
-    /// `extra_hosts` は Host の検査に足す名前 (spec 03 D6)。bind は変えない — 127.0.0.1 だけ
+    /// `extra_hosts` は Host の検査に足す名前 (spec 03 D6)。bind は変えない — 127.0.0.1 だけ。
+    /// `heartbeat` は通知の口の心拍の間隔 (本番は [`events::HEARTBEAT`])
     pub async fn start(
         port: u16,
         extra_hosts: &[String],
         notes: Arc<Notes>,
         agents: Arc<Agents>,
         screen: Screen,
+        heartbeat: Duration,
     ) -> Result<McpServer, Text> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|e| bind_error(port, &e))?;
         let port = listener.local_addr().map_err(|e| bind_error(port, &e))?.port();
         let cancel = CancellationToken::new();
         let base = StreamableHttpServerConfig::default();
         let hosts: Vec<String> = base.allowed_hosts.iter().chain(extra_hosts).cloned().collect();
+        let events = EventsContext {
+            notes: notes.clone(),
+            agents: agents.clone(),
+            hosts: Arc::new(hosts.clone()),
+            heartbeat,
+            subscriptions: Arc::new(Subscriptions::default()),
+            cancel: cancel.clone(),
+        };
         let config = base
             .with_allowed_hosts(hosts)
             .with_json_response(true)
@@ -71,7 +84,7 @@ impl McpServer {
             LocalSessionManager::default().into(),
             config,
         );
-        let accept = tokio::spawn(accept_loop(listener, service, agents, cancel.clone()));
+        let accept = tokio::spawn(accept_loop(listener, service, agents, events, cancel.clone()));
         Ok(McpServer { port, cancel, accept: Some(accept) })
     }
 
@@ -109,7 +122,7 @@ fn bind_error(port: u16, e: &std::io::Error) -> Text {
     }
 }
 
-async fn accept_loop(listener: TcpListener, service: Rmcp, agents: Arc<Agents>, cancel: CancellationToken) {
+async fn accept_loop(listener: TcpListener, service: Rmcp, agents: Arc<Agents>, events: EventsContext, cancel: CancellationToken) {
     loop {
         let stream = tokio::select! {
             () = cancel.cancelled() => break,
@@ -123,9 +136,10 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, agents: Arc<Agents>, 
         };
         let service = service.clone();
         let agents = agents.clone();
+        let events = events.clone();
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), agents.clone()));
+            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), agents.clone(), events.clone()));
             let connection = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -137,11 +151,15 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, agents: Arc<Agents>, 
 
 /// パスと鍵を見てから rmcp に渡す。鍵は見出しにだけあり、どこにも残さない。
 /// 鍵で呼び手 (利用者か、どの ID か — spec 07 D7) を決めて要求に付ける。rmcp は要求の見出しを道具まで渡す
-async fn handle(mut req: Request<Incoming>, mut service: Rmcp, agents: Arc<Agents>) -> Result<Response<Body>, Infallible> {
-    if req.uri().path() != ENDPOINT {
+async fn handle(mut req: Request<Incoming>, mut service: Rmcp, agents: Arc<Agents>, events: EventsContext) -> Result<Response<Body>, Infallible> {
+    let path = req.uri().path();
+    if path != ENDPOINT && path != EVENTS_PATH {
         return Ok(plain(StatusCode::NOT_FOUND, "not found"));
     }
     let caller = req.headers().get(hyper::header::AUTHORIZATION).and_then(|v| agents.authenticate(v.as_bytes()));
+    if path == EVENTS_PATH {
+        return Ok(events::handle(&req, caller, &events));
+    }
     match caller {
         Some(c) => {
             req.extensions_mut().insert(c);
@@ -151,7 +169,7 @@ async fn handle(mut req: Request<Incoming>, mut service: Rmcp, agents: Arc<Agent
     }
 }
 
-fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
+pub(super) fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
     let mut r = Response::new(Full::new(Bytes::from_static(text.as_bytes())).boxed());
     *r.status_mut() = status;
     r

@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 49
+  version: 50
   updated: 2026-12-19
   changes:
+    - "v50 (2026-12-19, spec 07 P2): McpEvents を実装した。GET 以外は 405、名前の無い鍵は 403 (guard_events)。購読 1 本にためられるのは 64 塊、あふれたら切る (backlog)。つないだらすぐ : connected のコメント行"
     - "v49 (2026-12-19, spec 07 D15・D16): McpEvents を accepted に (未実装 — P2)。payload は { tab_id, to, from, state } だけ、/events は McpServer と同じポート・guard、心拍 15 秒、OFF の ID と AI に読ませないタブは流さない"
     - "v48 (2026-12-19, spec 07 D14): 範囲のチェック (AgentId.full_access) をやめ、ID ごとの ON・OFF (AgentId.enabled、既定 true) に。どの ID の鍵も道具を全部使い (McpTools.scope)、OFF の ID の鍵は 401 (McpServer.caller)。set_agent_full_access → set_agent_enabled。create_agent の full_access を外す。permission_denied は使わなくなった。切り替えはタイトルバーの新しいアイコンから開くダイアログ"
     - "v47 (2026-12-19, spec 07 D13): 鍵は全部 ID の鍵に。AgentId.full_access (利用者の道具も使える、既定 false)、McpServer.caller は Unnamed | Agent(id, full_access)。名前の無い鍵 (mcp_token) は新しく作らず、adopt_unnamed_key で ID に移すか stop_unnamed_key で止める。regenerate_mcp_token・mcp_connect_line を外した。登録の名前はどれも pugillares。名前の無い鍵の create_note は to・in_reply_to を断る (D11 の 2 をやめた)"
@@ -339,7 +340,7 @@ McpServer:
   stop: "待ち受けを止めるときは合図を出し、受付のタスクが終わる (ポートが空く) のを待つ。開いたままの接続は合図で切る"
 
 McpEvents:
-  status: accepted   # spec 07 D2・D5・D15・D16 (v49)。未実装 — P2
+  status: accepted   # spec 07 D2・D5・D15・D16 (v49)。実装 v50 (mcp/events.rs)
   doc: "宛先付きタブの通知の口 (spec 07)。受け手のプログラム (pugillares の外 — U12。VM ではミュゼが Python で作る) が外向きに長くつなぐ SSE。pugillares から受け手へは呼ばない。通知は起こす合図で、何が届いたかは list_notes でも分かる"
   endpoint: "GET /events (spec 07 D16)。McpServer と同じポート・同じ guard (鍵・Host・Origin・大きさ)。tailnet からは tailscale serve で中継 (spec 03 D6)"
   caller: "Agent(id) で enabled の ID だけ (D14 — OFF の ID は 401、つないでいる間に OFF にされたら pugillares が切る)。名前の無い鍵では購読しない (spec 07 D13)。同じ id は 1 本 — 後からつないだ方を残し、前の接続は切る"
@@ -347,6 +348,9 @@ McpEvents:
   sync: "つないだらまず、その id 宛てで state が deliverable のタブ (未読) を全部送り、その後は state が変わるたびに送る (spec 07 D5)。連番もイベントの記録も持たない。届くのは最大 1 回 — read 以降のタブはつなぎ直しても送らない (v39。受け手は list_notes で拾い直せる)"
   payload: "{ tab_id, to, from, state } (spec 07 D15)。title も本文も入れない — 宛先が read_note で読む (既読はそこで付く)"
   never: "hidden_from_ai のタブ (spec 03 D10)、宛先から見えない pending_approval・rejected (D5)"
+  guard_events: "パス → 鍵 401 (OFF の ID も) → Host 403 (McpServer と同じ許す名前・同じ比べ方) → Origin 403 (付いていれば) → GET 以外 405 → 名前の無い鍵 403 (v50)"
+  headers: "Content-Type: text/event-stream、Cache-Control: no-cache, no-transform、X-Accel-Buffering: no。つないだらすぐ : connected の 1 行 (中継が流し始める)"
+  backlog: "購読 1 本にためられるのは 64 塊。受け手が読まずにあふれたら切る (詰まった接続 — D16)"
   heartbeat: "15 秒ごとにコメント行 (spec 07 D16)。受け手は 30 秒届かなければ切ってつなぎ直す。書き込みが詰まった接続は pugillares が切る"
   open: "宛先がいま購読しているかを見せるか (最後につながっていた時刻など) は P2 でつないでから決める"
 

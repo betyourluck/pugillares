@@ -101,7 +101,7 @@ impl McpHost {
         let status = match load_settings(&self.settings_path()) {
             Err(message) => McpStatus::Failed { port: DEFAULT_PORT, message },
             Ok(s) if !s.enabled => McpStatus::Off,
-            Ok(s) => match McpServer::start(s.port, &s.allowed_hosts, self.notes.clone(), self.agents.clone(), self.screen.clone()).await {
+            Ok(s) => match McpServer::start(s.port, &s.allowed_hosts, self.notes.clone(), self.agents.clone(), self.screen.clone(), super::events::HEARTBEAT).await {
                 Ok(server) => {
                     let port = server.port();
                     self.server = Some(server);
