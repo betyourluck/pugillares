@@ -24,8 +24,7 @@ use tower_service::Service as _;
 
 use super::agents::Agents;
 use super::tools::PugiTools;
-use super::token::Token;
-use super::{Caller, ENDPOINT, Screen};
+use super::{ENDPOINT, Screen};
 use crate::i18n::{Text, tr};
 use crate::notes::Notes;
 
@@ -48,7 +47,6 @@ impl McpServer {
     /// `extra_hosts` は Host の検査に足す名前 (spec 03 D6)。bind は変えない — 127.0.0.1 だけ
     pub async fn start(
         port: u16,
-        token: Token,
         extra_hosts: &[String],
         notes: Arc<Notes>,
         agents: Arc<Agents>,
@@ -73,7 +71,7 @@ impl McpServer {
             LocalSessionManager::default().into(),
             config,
         );
-        let accept = tokio::spawn(accept_loop(listener, service, Arc::new(token), agents, cancel.clone()));
+        let accept = tokio::spawn(accept_loop(listener, service, agents, cancel.clone()));
         Ok(McpServer { port, cancel, accept: Some(accept) })
     }
 
@@ -111,7 +109,7 @@ fn bind_error(port: u16, e: &std::io::Error) -> Text {
     }
 }
 
-async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, agents: Arc<Agents>, cancel: CancellationToken) {
+async fn accept_loop(listener: TcpListener, service: Rmcp, agents: Arc<Agents>, cancel: CancellationToken) {
     loop {
         let stream = tokio::select! {
             () = cancel.cancelled() => break,
@@ -124,11 +122,10 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, ag
             },
         };
         let service = service.clone();
-        let token = token.clone();
         let agents = agents.clone();
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), token.clone(), agents.clone()));
+            let handler = hyper::service::service_fn(move |req| handle(req, service.clone(), agents.clone()));
             let connection = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -140,15 +137,11 @@ async fn accept_loop(listener: TcpListener, service: Rmcp, token: Arc<Token>, ag
 
 /// パスと鍵を見てから rmcp に渡す。鍵は見出しにだけあり、どこにも残さない。
 /// 鍵で呼び手 (利用者か、どの ID か — spec 07 D7) を決めて要求に付ける。rmcp は要求の見出しを道具まで渡す
-async fn handle(mut req: Request<Incoming>, mut service: Rmcp, token: Arc<Token>, agents: Arc<Agents>) -> Result<Response<Body>, Infallible> {
+async fn handle(mut req: Request<Incoming>, mut service: Rmcp, agents: Arc<Agents>) -> Result<Response<Body>, Infallible> {
     if req.uri().path() != ENDPOINT {
         return Ok(plain(StatusCode::NOT_FOUND, "not found"));
     }
-    let caller = match req.headers().get(hyper::header::AUTHORIZATION) {
-        Some(v) if token.matches_authorization(v.as_bytes()) => Some(Caller::User),
-        Some(v) => agents.authenticate(v.as_bytes()).map(Caller::Agent),
-        None => None,
-    };
+    let caller = req.headers().get(hyper::header::AUTHORIZATION).and_then(|v| agents.authenticate(v.as_bytes()));
     match caller {
         Some(c) => {
             req.extensions_mut().insert(c);

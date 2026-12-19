@@ -66,8 +66,6 @@ const { api } = vi.hoisted(() => ({
     mcpStatus: vi.fn(),
     setMcpEnabled: vi.fn(),
     setMcpPort: vi.fn(),
-    regenerateMcpToken: vi.fn(),
-    mcpConnectLine: vi.fn(),
     onNoteAdded: vi.fn(),
     onReplaceRequested: vi.fn(),
     answerReplace: vi.fn(async () => {}),
@@ -90,6 +88,9 @@ const { api } = vi.hoisted(() => ({
     onResized: vi.fn(async () => () => {}),
     listAgents: vi.fn(),
     createAgent: vi.fn(),
+    setAgentFullAccess: vi.fn(),
+    adoptUnnamedKey: vi.fn(),
+    stopUnnamedKey: vi.fn(),
     retireAgent: vi.fn(),
     agentConnectLine: vi.fn(),
     setConfirmBeforeDelivery: vi.fn(async () => null),
@@ -181,7 +182,7 @@ beforeEach(() => {
       if (addressedChanged === cb) addressedChanged = null;
     };
   });
-  api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true });
+  api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true, unnamed_key: false });
   api.onCloseRequested.mockImplementation(async (cb: typeof closeRequested) => {
     closeRequested = cb;
     return () => {};
@@ -608,21 +609,15 @@ describe('App', () => {
     expect(raise.disabled).toBe(true);
   });
 
-  it('状態欄の「● MCP」で設定画面の MCP の所が開き、登録コマンドはクリップボードへ書くだけで画面に出さない (spec 03 D4・spec 01 D25)', async () => {
-    const line = 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer abc123"';
-    api.mcpConnectLine.mockResolvedValue(line);
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  it('状態欄の「● MCP」で設定画面の MCP の所が開く。名前の無い鍵の登録コマンドと作り直しは無い (spec 03 D4・spec 01 D25・spec 07 D13)', async () => {
     api.setMcpEnabled.mockResolvedValue({ state: 'off' });
     start();
     fireEvent.click(await screen.findByRole('button', { name: '● MCP' }));
     expect(await screen.findByRole('region', { name: '設定' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByText('待ち受け中: 127.0.0.1:39643')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '登録コマンドをコピー' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(line));
-    expect(document.body.textContent).not.toContain('abc123');
+    expect(screen.queryByRole('button', { name: '登録コマンドをコピー' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '鍵を作り直す' })).toBeNull();
 
     // 設定画面の間は Ctrl+S が見えていないタブをアーカイブしない (アーカイブは保存を待ってから呼ぶので、確かめるのは後の待ちの後)
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
@@ -631,9 +626,6 @@ describe('App', () => {
     await waitFor(() => expect(api.setMcpEnabled).toHaveBeenCalledWith(false));
     expect(await screen.findByText('止めています')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '鍵を作り直す' }));
-    expect(api.regenerateMcpToken).not.toHaveBeenCalled();
-    expect(screen.getByText(/つながらなくなります/)).toBeTruthy();
     expect(api.archiveNote).not.toHaveBeenCalled();
     expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
@@ -2046,10 +2038,10 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
   });
 
   it('設定画面の MCP の所: 送る前に確かめるチェック・ID の一覧・登録コマンドのコピー・作る・消す (D7・D9)', async () => {
-    const line = 'claude mcp add --scope user --transport http pugillares-cc http://127.0.0.1:39643/mcp --header "Authorization: Bearer secret9"';
-    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }], confirm_before_delivery: true });
+    const line = 'claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer secret9"';
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0, full_access: false }], confirm_before_delivery: true, unnamed_key: false });
     api.agentConnectLine.mockResolvedValue(line);
-    api.createAgent.mockImplementation(async (id: string, description: string) => ({ id, description, created_at_ms: 1 }));
+    api.createAgent.mockImplementation(async (id: string, description: string, full_access: boolean) => ({ id, description, created_at_ms: 1, full_access }));
     api.retireAgent.mockResolvedValue([note]);
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -2070,7 +2062,7 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     fireEvent.change(screen.getByLabelText('新しい ID'), { target: { value: 'muse' } });
     fireEvent.change(screen.getByLabelText('説明'), { target: { value: 'ミュゼ' } });
     fireEvent.click(screen.getByRole('button', { name: 'ID を作る' }));
-    await waitFor(() => expect(api.createAgent).toHaveBeenCalledWith('muse', 'ミュゼ'));
+    await waitFor(() => expect(api.createAgent).toHaveBeenCalledWith('muse', 'ミュゼ', false));
     expect(await screen.findByText('ミュゼ')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'cc を消す' }));
@@ -2088,8 +2080,67 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     await waitFor(() => expect(screen.queryByRole('tab', { name: /頼んだこと/ })).toBeNull());
   });
 
+  it('範囲のチェック「利用者の道具も使える」: オンにする前に一言聞き、作るときにも選べる (spec 07 D13)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0, full_access: false }], confirm_before_delivery: true, unnamed_key: false });
+    api.setAgentFullAccess.mockImplementation(async (id: string, enabled: boolean) => ({ id, description: 'Claude Code', created_at_ms: 0, full_access: enabled }));
+    api.createAgent.mockImplementation(async (id: string, description: string, full_access: boolean) => ({ id, description, created_at_ms: 1, full_access }));
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const full = (await screen.findByRole('checkbox', { name: 'cc に利用者の道具も使わせる' })) as HTMLInputElement;
+    expect(full.checked).toBe(false);
+    fireEvent.click(full);
+    expect(api.setAgentFullAccess).not.toHaveBeenCalled();
+    expect(screen.getByText('cc は、あなたのタブとアーカイブを読み、フォームと実行の確認を出せるようになります。外の機械の AI には勧めません。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '使わせる' }));
+    await waitFor(() => expect(api.setAgentFullAccess).toHaveBeenCalledWith('cc', true));
+    await waitFor(() => expect(full.checked).toBe(true));
+    fireEvent.click(full);
+    await waitFor(() => expect(api.setAgentFullAccess).toHaveBeenCalledWith('cc', false), { timeout: 2000 });
+
+    fireEvent.change(screen.getByLabelText('新しい ID'), { target: { value: 'neo' } });
+    fireEvent.change(screen.getByLabelText('説明'), { target: { value: 'この機械の Claude Code' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '利用者の道具も使える' }));
+    expect(screen.getByText('この ID の AI は、あなたのタブとアーカイブを読み、フォームと実行の確認を出せます。外の機械の AI には勧めません。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ID を作る' }));
+    await waitFor(() => expect(api.createAgent).toHaveBeenCalledWith('neo', 'この機械の Claude Code', true));
+  });
+
+  it('名前の無い鍵: 使う AI が 1 つだけなら ID に移し、2 つ以上なら止める (spec 07 D13)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true, unnamed_key: true });
+    api.adoptUnnamedKey.mockImplementation(async (id: string, description: string) => ({ id, description, created_at_ms: 1, full_access: true }));
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    expect(await screen.findByText('名前の無い鍵（今までの登録 pugillares）')).toBeTruthy();
+    expect(screen.getByText('この鍵を使っている AI は 1 つだけですか？')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '1 つだけ' }));
+    fireEvent.change(screen.getByLabelText('この鍵の ID'), { target: { value: 'cc' } });
+    fireEvent.change(screen.getByLabelText('この鍵の説明'), { target: { value: 'Claude Code' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ID にする' }));
+    await waitFor(() => expect(api.adoptUnnamedKey).toHaveBeenCalledWith('cc', 'Claude Code'));
+    await waitFor(() => expect(screen.queryByText('名前の無い鍵（今までの登録 pugillares）')).toBeNull());
+    expect((screen.getByRole('checkbox', { name: 'cc に利用者の道具も使わせる' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('名前の無い鍵を 2 つ以上の AI が使っていれば、AI ごとに ID を作ってから止める (spec 07 D13)', async () => {
+    api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true, unnamed_key: true });
+    start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    fireEvent.click(await screen.findByRole('button', { name: '2 つ以上・分からない' }));
+    expect(screen.getByText('AI ごとに ID を作って登録し直してもらい、済んだらこの鍵を止めてください。')).toBeTruthy();
+    expect(screen.queryByLabelText('この鍵の ID')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'この鍵を止める' }));
+    expect(api.stopUnnamedKey).not.toHaveBeenCalled();
+    expect(screen.getByText('この鍵でつないでいる AI は、すべてつながらなくなります。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '止める' }));
+    await waitFor(() => expect(api.stopUnnamedKey).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('名前の無い鍵（今までの登録 pugillares）')).toBeNull());
+  });
+
   it('関わるタブが無い ID は、ふつうの確かめで消す (D7)', async () => {
-    api.listAgents.mockResolvedValue({ agents: [{ id: 'dots', description: 'ドッツ', created_at_ms: 0 }], confirm_before_delivery: true });
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'dots', description: 'ドッツ', created_at_ms: 0, full_access: false }], confirm_before_delivery: true, unnamed_key: false });
     api.retireAgent.mockResolvedValue([note]);
     start();
     await screen.findByRole('tab', { name: /見出し/ });
@@ -2101,7 +2152,7 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
   });
 
   it('タブのメニューの「宛先を付けて送る…」: ID を選んで写しを送る。タブは切り替えない (D11 の 1)', async () => {
-    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }, { id: 'muse', description: 'ミュゼ', created_at_ms: 0 }], confirm_before_delivery: true });
+    api.listAgents.mockResolvedValue({ agents: [{ id: 'cc', description: 'Claude Code', created_at_ms: 0 }, { id: 'muse', description: 'ミュゼ', created_at_ms: 0, full_access: false }], confirm_before_delivery: true, unnamed_key: false });
     api.sendNoteToAgent.mockImplementation(async (_id: string, to: string) => ({ ...other, id: '7a7e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', order: 7, addressed: { from: 'user', to, state: 'deliverable', state_changed_at_ms: 1 } }));
     start();
     await screen.findByRole('tab', { name: /見出し/ });
@@ -2124,7 +2175,7 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
   it('AI に読ませないタブ・フォームのタブでは「宛先を付けて送る…」は灰色。ID が無ければ設定画面へ案内する (D11)', async () => {
     const hidden: Note = { ...other, hidden_from_ai: true };
     api.listNotes.mockResolvedValue([note, hidden]);
-    api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true });
+    api.listAgents.mockResolvedValue({ agents: [], confirm_before_delivery: true, unnamed_key: false });
     start();
     await screen.findByRole('tab', { name: /見出し/ });
     fireEvent.contextMenu(screen.getByRole('tab', { name: /別のメモ/ }), { clientX: 40, clientY: 12 });

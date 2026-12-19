@@ -41,18 +41,23 @@ pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// 道具を呼んだのは誰か (data_contract McpServer.caller — spec 07 D7)。口が鍵で決めて、要求に付けて道具へ渡す
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
-    /// 利用者の鍵 (mcp_token)。使っているのは利用者の AI
-    User,
-    /// 宛先の ID の鍵
-    Agent(String),
+    /// 名前の無い鍵 (今までの利用者の鍵 mcp_token)。ID に移すか止めるまで道具を全部使えるが、宛先付きタブの送り手にはなれない (spec 07 D13)
+    Unnamed,
+    /// ID の鍵。full_access は範囲のチェック「利用者の道具も使える」(spec 07 D13)
+    Agent { id: String, full_access: bool },
 }
 
 impl Caller {
-    /// 宛先付きタブの from・to に入る名前 (利用者は user)
-    pub fn name(&self) -> &str {
+    /// 利用者の道具 (アーカイブ・置き換え・フォーム・実行・宛先の無いタブ) を使えるか (spec 07 D6・D13)
+    pub fn full_tools(&self) -> bool {
+        matches!(self, Caller::Unnamed | Caller::Agent { full_access: true, .. })
+    }
+
+    /// 宛先付きタブの from・to に入る名前。名前の無い鍵には無い
+    pub fn id(&self) -> Option<&str> {
         match self {
-            Caller::User => crate::note::USER,
-            Caller::Agent(id) => id,
+            Caller::Unnamed => None,
+            Caller::Agent { id, .. } => Some(id),
         }
     }
 }

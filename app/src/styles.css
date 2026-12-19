@@ -2009,3 +2009,21 @@ body.resizing {
 .agent-input.wide {
   width: 200px;
 }
+/* 範囲のチェックと名前の無い鍵 (spec 07 D13) */
+.agent-full {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.agent-unnamed {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+.agent-unnamed-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}

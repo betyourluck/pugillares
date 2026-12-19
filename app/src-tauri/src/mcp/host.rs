@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use super::agents::Agents;
 use super::server::McpServer;
-use super::token::Token;
 use super::{DEFAULT_PORT, McpStatus, OnStatus, Screen};
 use crate::error::CommandError;
 use crate::i18n::{Text, tr};
@@ -15,7 +14,6 @@ use crate::notes::Notes;
 use crate::store::write_atomic;
 
 const SETTINGS_FILE: &str = "mcp.json";
-const TOKEN_FILE: &str = "mcp_token";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,10 +93,6 @@ impl McpHost {
         self.dir.join(SETTINGS_FILE)
     }
 
-    fn token_path(&self) -> PathBuf {
-        self.dir.join(TOKEN_FILE)
-    }
-
     /// 今の待ち受けを閉じ (ポートが空くまで待つ)、設定のとおりに開き直す
     pub async fn apply(&mut self) -> McpStatus {
         if let Some(s) = self.server.take() {
@@ -107,16 +101,13 @@ impl McpHost {
         let status = match load_settings(&self.settings_path()) {
             Err(message) => McpStatus::Failed { port: DEFAULT_PORT, message },
             Ok(s) if !s.enabled => McpStatus::Off,
-            Ok(s) => match Token::load_or_create(&self.token_path()) {
-                Err(e) => McpStatus::Failed { port: s.port, message: e.message },
-                Ok(token) => match McpServer::start(s.port, token, &s.allowed_hosts, self.notes.clone(), self.agents.clone(), self.screen.clone()).await {
-                    Ok(server) => {
-                        let port = server.port();
-                        self.server = Some(server);
-                        McpStatus::Listening { port }
-                    }
-                    Err(message) => McpStatus::Failed { port: s.port, message },
-                },
+            Ok(s) => match McpServer::start(s.port, &s.allowed_hosts, self.notes.clone(), self.agents.clone(), self.screen.clone()).await {
+                Ok(server) => {
+                    let port = server.port();
+                    self.server = Some(server);
+                    McpStatus::Listening { port }
+                }
+                Err(message) => McpStatus::Failed { port: s.port, message },
             },
         };
         self.status = status.clone();
@@ -146,19 +137,7 @@ impl McpHost {
         self.change(|s| s.port = port).await
     }
 
-    /// 鍵を作り直して開き直す。前の鍵の要求は次から 401
-    pub async fn regenerate_token(&mut self) -> Result<McpStatus, CommandError> {
-        Token::reset(&self.token_path())?;
-        Ok(self.apply().await)
-    }
-
-    /// Claude Code に登録する 1 行 (鍵が入る)。設定のポートで作る (待ち受けに失敗していても、ポートを直せばそのまま使える)
-    pub fn connect_line(&self) -> Result<String, CommandError> {
-        let s = load_settings(&self.settings_path()).map_err(|m| CommandError::new(crate::error::ErrorCode::Io, m))?;
-        Ok(Token::load_or_create(&self.token_path())?.connect_line(s.port))
-    }
-
-    /// 宛先の ID の鍵で登録する 1 行 (spec 07 D7 — agent_connect_line)。設定のポートで作る
+    /// ID の鍵で登録する 1 行 (spec 07 D7・D13 — agent_connect_line)。設定のポートで作る (待ち受けに失敗していても、ポートを直せばそのまま使える)
     pub fn agent_connect_line(&self, id: &str) -> Result<String, CommandError> {
         let s = load_settings(&self.settings_path()).map_err(|m| CommandError::new(crate::error::ErrorCode::Io, m))?;
         self.agents.connect_line(id, s.port)

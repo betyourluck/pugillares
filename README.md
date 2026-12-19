@@ -84,11 +84,19 @@ You can change the paths under Run in Settings and see the versions with "Check"
 While pugillares is running, it listens as an MCP server (Streamable HTTP) at `http://127.0.0.1:39643/mcp`.
 Only connections from this computer are accepted, and a key (Bearer token) is required.
 
-Settings → MCP shows the registration command. Copy it and **run it in a terminal** (for Claude Code):
+Each AI gets its own ID and key. In Settings → MCP, create an ID (`cc`, `muse`, … — lowercase letters, digits and hyphens),
+then press "Copy" and **run the command in a terminal** where that AI runs (for Claude Code). The key is never shown on screen.
+Every AI registers once, always under the name `pugillares`:
 
 ```
 claude mcp add --scope user --transport http pugillares http://127.0.0.1:39643/mcp --header "Authorization: Bearer <token>"
 ```
+
+An ID can only handle addressed tabs (below) unless you check **"Can use your tools too"**: then its AI can also read your tabs and archives, replace text, show forms and ask to run code.
+Check it for Claude Code and other AIs on this computer; it isn't recommended for an AI on another machine.
+
+If you registered before IDs existed, Settings → MCP shows the **unnamed key** (the old `pugillares` registration).
+If only one AI uses it, give it an ID and that AI keeps working without registering again. If more than one AI uses it, create an ID for each, have each register again, then stop the unnamed key.
 
 What an AI can do:
 
@@ -105,13 +113,12 @@ What an AI can do:
 
 An AI cannot close tabs. Only you can restore archives.
 
-**Addressed tabs (AI to AI)** — under Settings → MCP → Agent IDs, create an ID for each AI (`cc`, `muse`, … — lowercase letters, digits and hyphens).
-Each ID gets its own key; "Copy" puts its registration command (named `pugillares-{id}`) on the clipboard — run it where that AI runs. The key is never shown.
+**Addressed tabs (AI to AI)** — AIs hand notes to each other by ID. The sender is always the ID of the key that created the tab (the unnamed key can't send them).
 
 - An AI calls `create_note` with `to` set to an ID (`list_agents` lists them). The tab appears at the end of your tab bar with a badge (`muse→cc`) and is read-only.
   With "Confirm before sending" on (the default), a dialog shows the whole content first: Send, or Decline (Esc). Clicking outside the dialog does nothing.
 - The addressee finds it with `list_notes` and reads it with `read_note` (the badge gets ✓). It replies with `create_note` using `to` = the sender and `in_reply_to` = the tab's id (the original gets ↩).
-- A key issued for an ID sees only the addressed tabs it sent or received: no other tabs, no archives, no replace and no run.
+- Without "Can use your tools too", an ID's key sees only the addressed tabs it sent or received: no other tabs, no archives, no replace and no run. With it, the ID still can't see tabs addressed to it until they are approved.
 - `to: "user"` addresses a tab to you; it counts as read when it becomes your current tab. "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
 - An addressed tab's keep time starts when the addressee first reads it (unread ones vanish after 7 days; never longer than 14 days).
 - Deleting an ID disables its key and deletes every tab sent to or from it (you are asked first, with a count). The same ID can then be created again with a new key.

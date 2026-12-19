@@ -56,15 +56,18 @@ export const api = {
   mcpStatus: () => invoke<McpStatus>('mcp_status'),
   setMcpEnabled: (enabled: boolean) => invoke<McpStatus>('set_mcp_enabled', { enabled }),
   setMcpPort: (port: number) => invoke<McpStatus>('set_mcp_port', { port }),
-  regenerateMcpToken: () => invoke<McpStatus>('regenerate_mcp_token'),
-  /** Claude Code に登録する 1 行 (鍵が入る)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
-  mcpConnectLine: () => invoke<string>('mcp_connect_line'),
   /** 宛先の ID の一覧と、送る前に確かめるか (spec 07 D7・D9)。設定画面を開いたときだけ読む */
   listAgents: () => invoke<AgentList>('list_agents'),
-  createAgent: (id: string, description: string) => invoke<AgentEntry>('create_agent', { id, description }),
+  createAgent: (id: string, description: string, fullAccess: boolean) => invoke<AgentEntry>('create_agent', { id, description, fullAccess }),
+  /** 範囲のチェック「利用者の道具も使える」(spec 07 D13) */
+  setAgentFullAccess: (id: string, enabled: boolean) => invoke<AgentEntry>('set_agent_full_access', { id, enabled }),
+  /** 名前の無い鍵を ID に移す。先に「この鍵を使っている AI は 1 つだけか」を利用者に聞く (spec 07 D13) */
+  adoptUnnamedKey: (id: string, description: string) => invoke<AgentEntry>('adopt_unnamed_key', { id, description }),
+  /** 名前の無い鍵を止める (spec 07 D13) */
+  stopUnnamedKey: () => invoke<null>('stop_unnamed_key'),
   /** ID を消す。その ID 宛ての未読のタブも消え、期限内の全部が返る (spec 07 D7) */
   retireAgent: (id: string) => invoke<Note[]>('retire_agent', { id }),
-  /** その ID の鍵で登録する 1 行。mcpConnectLine と同じく、すぐクリップボードへ書いて画面に出さない */
+  /** その ID の鍵で登録する 1 行 (名前はどれも pugillares — spec 07 D13)。受け取ったらすぐクリップボードへ書き、画面に出さない・残さない */
   agentConnectLine: (id: string) => invoke<string>('agent_connect_line', { id }),
   setConfirmBeforeDelivery: (enabled: boolean) => invoke<null>('set_confirm_before_delivery', { enabled }),
   /** 確認の窓の「送る」「断る」(spec 07 D3・D9) */

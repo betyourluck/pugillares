@@ -102,9 +102,10 @@ impl Harness {
         }
     }
 
+    /// 口を開く。返す鍵は名前の無い鍵 (今までの利用者の鍵 — spec 07 D13 で移すか止めるまで全部の道具を使える)
     async fn server(&self) -> (McpServer, Token) {
-        let token = Token::generate().unwrap();
-        let server = McpServer::start(0, token.clone(), &[], self.notes.clone(), self.agents.clone(), self.screen()).await.expect("口が開く");
+        let token = self.agents.install_unnamed_for_test();
+        let server = McpServer::start(0, &[], self.notes.clone(), self.agents.clone(), self.screen()).await.expect("口が開く");
         (server, token)
     }
 }
@@ -367,7 +368,7 @@ async fn status_of(port: u16, token: &str) -> u16 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn host_listens_by_default_and_creates_the_token_once() {
+async fn host_listens_by_default_without_creating_an_unnamed_key() {
     let h = harness();
     let dir = tempfile::tempdir().unwrap();
     // 既定のポート (39643) はこの機械で本物の pugillares が使っているかもしれないので、0 を設定に書いて試す
@@ -375,40 +376,35 @@ async fn host_listens_by_default_and_creates_the_token_once() {
     let (mut host, seen) = host(&h, dir.path());
     let McpStatus::Listening { port } = host.apply().await else { panic!("待ち受ける: {:?}", host.status()) };
     assert_eq!(seen.lock().unwrap().last(), Some(&McpStatus::Listening { port }), "状態を知らせる");
-    let token = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
-    assert_eq!(status_of(port, &token).await, 200);
-    let line = host.connect_line().unwrap();
-    assert!(line.contains(&token) && line.contains("--scope user"), "登録の 1 行に鍵が入る");
+    assert!(!dir.path().join("mcp_token").exists(), "名前の無い鍵は作らない (spec 07 D13)");
+    let cc = full_agent(&h, "cc");
+    assert_eq!(status_of(port, cc.expose()).await, 200, "ID の鍵で入れる");
+    assert_eq!(status_of(port, Token::generate().unwrap().expose()).await, 401);
+    let line = host.agent_connect_line("cc").unwrap();
+    assert!(line.contains(cc.expose()) && line.contains("--scope user") && line.contains(" pugillares http"), "登録の 1 行に鍵が入る: 名前は pugillares");
     let McpStatus::Listening { port: again } = host.apply().await else { panic!() };
-    assert_eq!(std::fs::read_to_string(dir.path().join("mcp_token")).unwrap(), token, "開き直しても鍵は変えない");
-    assert_eq!(status_of(again, &token).await, 200);
+    assert_eq!(status_of(again, cc.expose()).await, 200, "開き直しても鍵は変えない");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn turning_off_closes_and_regenerating_rejects_the_old_token() {
+async fn turning_off_closes_even_with_an_open_session() {
     let h = harness();
     let dir = tempfile::tempdir().unwrap();
-    // 決まったポートで開く: 作り直しは「閉じて、同じポートで開き直す」ので、閉じ終わるのを待たないと開けない (Lorelei spec 03 P2)
+    // 決まったポートで開く: 開き直しは「閉じて、同じポートで開き直す」ので、閉じ終わるのを待たないと開けない (Lorelei spec 03 P2)
     let fixed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     settings(dir.path(), &format!(r#"{{ "enabled": true, "port": {fixed} }}"#));
     let (mut host, _) = host(&h, dir.path());
     let McpStatus::Listening { port } = host.apply().await else { panic!("{:?}", host.status()) };
     assert_eq!(port, fixed);
-    let old = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    let key = full_agent(&h, "cc");
     // 開いたままの接続 (Claude Code のセッション) があっても閉じられる
-    let c = client(port, &Token::load_or_create(&dir.path().join("mcp_token")).unwrap()).await;
-
-    let st = host.regenerate_token().await.unwrap();
-    assert_eq!(st, McpStatus::Listening { port: fixed }, "同じポートで開き直せる");
-    let p2 = fixed;
+    let c = client(port, &key).await;
+    assert_eq!(host.apply().await, McpStatus::Listening { port: fixed }, "同じポートで開き直せる");
     drop(c);
-    let new = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
-    assert_ne!(new, old);
-    assert_eq!(status_of(p2, &old).await, 401, "前の鍵は効かない");
-    assert_eq!(status_of(p2, &new).await, 200);
+    assert_eq!(status_of(fixed, key.expose()).await, 200);
 
     assert_eq!(host.set_enabled(false).await.unwrap(), McpStatus::Off);
-    assert_eq!(status_of(p2, &new).await, 0, "切ると待ち受けない (つながらない)");
+    assert_eq!(status_of(fixed, key.expose()).await, 0, "切ると待ち受けない (つながらない)");
     let written: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("mcp.json")).unwrap()).unwrap();
     assert_eq!(written, json!({ "enabled": false, "port": fixed }), "切ったことを残す");
 }
@@ -424,7 +420,6 @@ async fn a_port_in_use_is_reported_and_changing_the_port_recovers() {
     let McpStatus::Failed { port, message } = host.apply().await else { panic!("開けない: {:?}", host.status()) };
     assert_eq!(port, busy_port);
     assert!(message.contains(&busy_port.to_string()), "{message}");
-    assert!(!message.contains(&std::fs::read_to_string(dir.path().join("mcp_token")).unwrap()), "鍵を文に載せない");
 
     let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_eq!(host.set_port(free).await.unwrap(), McpStatus::Listening { port: free });
@@ -440,7 +435,7 @@ async fn broken_settings_block_listening_and_are_not_overwritten() {
     let McpStatus::Failed { message, .. } = host.apply().await else { panic!("待ち受けない") };
     assert!(!message.contains("secret-ish"), "中身を文に載せない: {message}");
     assert!(host.set_enabled(false).await.is_err(), "読めない設定には書かない");
-    assert!(host.connect_line().is_err());
+    assert!(host.agent_connect_line("cc").is_err());
     assert_eq!(std::fs::read_to_string(dir.path().join("mcp.json")).unwrap(), r#"{ "enabled": true, "port": "secret-ish" }"#);
 }
 
@@ -453,13 +448,14 @@ async fn allowed_hosts_in_settings_pass_the_host_check() {
     settings(dir.path(), r#"{ "enabled": true, "port": 0, "allowedHosts": ["box.tail0000.ts.net"] }"#);
     let (mut host, _) = host(&h, dir.path());
     let McpStatus::Listening { port } = host.apply().await else { panic!("待ち受ける: {:?}", host.status()) };
-    let token = std::fs::read_to_string(dir.path().join("mcp_token")).unwrap();
+    let key = agent(&h, "muse");
+    let token = key.expose();
     let bearer = format!("Bearer {token}");
     let r = post(&url(port)).header("Authorization", &bearer).header("Host", "box.tail0000.ts.net").body(INIT).send().await.unwrap();
     assert_eq!(r.status(), 200, "足した名前は通る");
     let r = post(&url(port)).header("Authorization", &bearer).header("Host", "other.tail0000.ts.net").body(INIT).send().await.unwrap();
     assert_eq!(r.status(), 403, "足していない名前は今までどおり断る");
-    assert_eq!(status_of(port, &token).await, 200, "127.0.0.1 は今までどおり通る");
+    assert_eq!(status_of(port, token).await, 200, "127.0.0.1 は今までどおり通る");
 
     assert!(matches!(host.set_enabled(true).await.unwrap(), McpStatus::Listening { .. }));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("mcp.json")).unwrap()).unwrap();
@@ -879,7 +875,13 @@ fn run_requests_cap_output_fail_and_forget_old_ones() {
 
 /// ID を作って、その鍵を返す (画面の「作る」と同じ道 — spec 07 D7)
 fn agent(h: &Harness, id: &str) -> Token {
-    h.agents.create(system_now_ms(), id, &format!("{id} の説明")).unwrap();
+    h.agents.create(system_now_ms(), id, &format!("{id} の説明"), false).unwrap();
+    h.agents.token_of(id)
+}
+
+/// 範囲のチェック「利用者の道具も使える」をオンにした ID (spec 07 D13)
+fn full_agent(h: &Harness, id: &str) -> Token {
+    h.agents.create(system_now_ms(), id, &format!("{id} の説明"), true).unwrap();
     h.agents.token_of(id)
 }
 
@@ -999,29 +1001,49 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_users_key_sends_as_user_and_tabs_for_the_user_skip_the_confirmation() {
+async fn the_unnamed_key_cannot_address_and_a_full_id_has_the_users_tools_and_sends_as_itself() {
     let h = harness();
-    let cc_key = agent(&h, "cc");
-    let (server, user_key) = h.server().await;
-    let (cc, user) = (client(server.port(), &cc_key).await, client(server.port(), &user_key).await);
+    let cc_key = full_agent(&h, "cc");
+    let muse_key = agent(&h, "muse");
+    let (server, unnamed_key) = h.server().await;
+    let (cc, muse, unnamed) = (client(server.port(), &cc_key).await, client(server.port(), &muse_key).await, client(server.port(), &unnamed_key).await);
+    let mine = h.notes.store().create_with_content(system_now_ms(), Language::Plaintext, 3_600_000, "利用者のメモ".into()).unwrap();
+    put(&h.archive_dir, "2026-12-01_0900_議事録.md", "議事録");
 
-    h.agents.set_confirm_before_delivery(false).unwrap();
-    let auto = ok(&call(&user, "create_note", json!({ "content": "自動で", "to": "cc" })).await);
-    assert_eq!(auto["state"], "deliverable", "確認がオフなら確認なし (spec 07 D3)");
-    let a = h.notes.store().get(system_now_ms(), auto["id"].as_str().unwrap()).unwrap().addressed.unwrap();
-    assert_eq!(a.from, "user", "利用者の鍵の from は user (D11)");
-    h.agents.set_confirm_before_delivery(true).unwrap();
-    let held = ok(&call(&user, "create_note", json!({ "content": "確かめて", "to": "cc" })).await);
-    assert_eq!(held["state"], "pending_approval", "呼ぶのは AI なので窓を通す (D11 の 2)");
+    // 名前の無い鍵は from が決まらないので宛先を付けられない (spec 07 D13 — D11 の 2 をやめた)。宛先なしは今までどおり
+    for args in [json!({ "content": "x", "to": "muse" }), json!({ "content": "x", "to": "user" })] {
+        let e = err(&call(&unnamed, "create_note", args.clone()).await);
+        assert!(e.starts_with("invalid_argument: "), "{args}: {e}");
+    }
+    assert!(ok(&call(&unnamed, "create_note", json!({ "content": "宛先なし" })).await).get("state").is_none());
+
+    // 範囲オンの cc: 利用者の道具も使える
+    let ids: Vec<Value> = listed(&ok(&call(&cc, "list_notes", json!({})).await)).iter().map(|n| n["id"].clone()).collect();
+    assert!(ids.contains(&json!(mine.id)), "利用者のタブも見える");
+    assert_eq!(ok(&call(&cc, "list_archives", json!({})).await)["archives"].as_array().unwrap().len(), 1);
+    assert!(!ok(&call(&cc, "grep_notes", json!({ "pattern": "議事録", "scope": "archives" })).await)["matches"].as_array().unwrap().is_empty());
+    let plain = ok(&call(&cc, "create_note", json!({ "content": "cc の宛先なし" })).await);
+    assert!(plain.get("state").is_none(), "宛先なしのタブも作れる");
+    // 範囲オフの muse は今までどおり
+    assert!(err(&call(&muse, "list_archives", json!({})).await).starts_with("permission_denied: "));
+
+    // 送り手は cc。確認の窓を通る
+    let sent = ok(&call(&cc, "create_note", json!({ "content": "頼みごと", "to": "muse" })).await);
+    assert_eq!(sent["state"], "pending_approval");
+    assert_eq!(h.notes.store().get(system_now_ms(), sent["id"].as_str().unwrap()).unwrap().addressed.unwrap().from, "cc");
+    // 自分宛ての承認待ちは、範囲オンでも見えない (D5 — 確認の窓を迂回させない)
+    let to_cc = ok(&call(&muse, "create_note", json!({ "content": "cc へ", "to": "cc" })).await);
+    let to_cc_id = to_cc["id"].as_str().unwrap();
+    assert!(!listed(&ok(&call(&cc, "list_notes", json!({})).await)).iter().any(|n| n["id"] == to_cc_id));
+    assert!(err(&call(&cc, "read_note", json!({ "id": to_cc_id })).await).starts_with("not_found: "));
+    let found = ok(&call(&cc, "grep_notes", json!({ "pattern": "cc へ" })).await);
+    assert!(!found["matches"].as_array().unwrap().iter().any(|m| m["id"] == to_cc_id), "探しても出ない");
+    h.notes.store().approve_addressed(system_now_ms(), to_cc_id).unwrap();
+    assert_eq!(ok(&call(&cc, "read_note", json!({ "id": to_cc_id })).await)["addressed"]["state"], "read", "届いたら読めて既読");
     let to_user = ok(&call(&cc, "create_note", json!({ "content": "利用者へ", "to": "user" })).await);
     assert_eq!(to_user["state"], "deliverable", "利用者宛ては窓を出さない (D11 の 3)");
-    assert_eq!(*h.approvals.lock().unwrap(), vec![held["id"].as_str().unwrap().to_owned()]);
-    let e = err(&call(&user, "create_note", json!({ "content": "x", "to": "user" })).await);
-    assert!(e.starts_with("invalid_argument: "), "自分には送らない: {e}");
-    let plain = ok(&call(&user, "create_note", json!({ "content": "宛先なし" })).await);
-    assert!(plain.get("state").is_none(), "宛先なしは今までどおり");
-
-    let r = ok(&call(&user, "create_note", json!({ "content": "返事", "to": "cc", "in_reply_to": to_user["id"] })).await);
+    let e = err(&call(&unnamed, "create_note", json!({ "content": "返事", "to": "cc", "in_reply_to": to_user["id"] })).await);
+    assert!(e.starts_with("invalid_argument: "), "名前の無い鍵は返信もできない: {e}");
+    let r = ok(&call(&cc, "create_note", json!({ "content": "返事", "to": "muse", "in_reply_to": to_cc_id })).await);
     assert_eq!(r["state"], "pending_approval");
-    assert_eq!(ok(&call(&cc, "read_note", json!({ "id": to_user["id"] })).await)["addressed"]["state"], "replied");
 }

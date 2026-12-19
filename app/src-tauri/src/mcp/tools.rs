@@ -45,7 +45,7 @@ for approval) or running, wait for the rest with get_run_result. Addressed tabs 
 from list_agents) addresses a tab to another AI. Depending on the user's settings the user approves it \
 before it is delivered; the addressee finds it with list_notes and reads it with read_note. To answer, call \
 create_note with to set to the original sender and in_reply_to set to the tab's id. Addressed tabs can't be \
-modified. A key issued for an ID sees only the addressed tabs it sent or received.";
+modified. Unless the user lets an ID use all tools, its key sees only the addressed tabs it sent or received.";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;
@@ -282,14 +282,14 @@ fn addressed_view(a: Option<Addressed>) -> Option<AddressedView> {
 
 /// 要求に付いた呼び手 (口が付ける — server.rs)。無ければ何も見えない呼び手として扱う (閉じる側に倒す)
 fn caller_of(parts: &Parts) -> Caller {
-    parts.extensions.get::<Caller>().cloned().unwrap_or_else(|| Caller::Agent(String::new()))
+    parts.extensions.get::<Caller>().cloned().unwrap_or_else(|| Caller::Agent { id: String::new(), full_access: false })
 }
 
 /// ID の鍵では使えない道具 (spec 07 D6)
 fn denied() -> Result<CallToolResult, ErrorData> {
     failure(&CommandError::new(
         ErrorCode::PermissionDenied,
-        tr("この鍵ではこの道具を使えません", "this tool isn't available to keys issued for an ID"),
+        tr("この鍵ではこの道具を使えません", "this tool isn't available to this key (the user can allow all tools for its ID in Settings → MCP)"),
     ))
 }
 
@@ -382,12 +382,21 @@ impl PugiTools {
         Self { notes, agents, screen, tool_router: Self::tool_router() }
     }
 
-    /// 呼び手から見える期限内のメモ (利用者の鍵は AI に読ませない印の無いもの全部、ID の鍵は spec 07 D6 の範囲)
+    /// 呼び手から見える期限内のメモ (名前の無い鍵は AI に読ませない印の無いもの全部、ID の鍵は spec 07 D6・D13 の範囲)
     fn visible_notes(&self, caller: &Caller) -> Vec<Note> {
         let store = self.notes.store();
         match caller {
-            Caller::User => store.list_for_ai(system_now_ms()),
-            Caller::Agent(id) => store.list_for_agent(system_now_ms(), id),
+            Caller::Unnamed => store.list_for_ai(system_now_ms()),
+            Caller::Agent { id, full_access } => store.list_for_agent(system_now_ms(), id, *full_access),
+        }
+    }
+
+    /// 呼び手から見えるメモを 1 枚 (置き換え・実行の頼み)。範囲オンの ID も自分宛ての承認待ちには届かない (spec 07 D5・D13)
+    fn visible_note(&self, caller: &Caller, id: &str) -> Result<Note, CommandError> {
+        let store = self.notes.store();
+        match caller {
+            Caller::Unnamed => store.get_for_ai(system_now_ms(), id),
+            Caller::Agent { id: me, full_access } => store.get_for_agent(system_now_ms(), me, *full_access, id),
         }
     }
 }
@@ -433,9 +442,9 @@ impl PugiTools {
         let got = {
             let mut store = self.notes.store();
             match &caller {
-                Caller::User => store.get_for_ai(now, &args.id).map(|n| (n, false)),
+                Caller::Unnamed => store.get_for_ai(now, &args.id).map(|n| (n, false)),
                 // 宛先が読んだら既読 (spec 07 D5)。見えるかを確かめてから。状態が変わったときだけ画面に知らせる
-                Caller::Agent(id) => store.get_for_agent(now, id, &args.id).and_then(|before| {
+                Caller::Agent { id, full_access } => store.get_for_agent(now, id, *full_access, &args.id).and_then(|before| {
                     let was = before.addressed.as_ref().map(|a| a.state);
                     store.mark_read_by(now, &args.id, id).map(|n| {
                         let changed = n.addressed.as_ref().map(|a| a.state) != was;
@@ -476,17 +485,22 @@ impl PugiTools {
         let caller = caller_of(&parts);
         let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
         let language = args.language.unwrap_or_default();
-        let made = match (args.to, &caller) {
-            (None, Caller::Agent(_)) => Err(CommandError::invalid(tr(
+        let made = match (args.to, caller.id()) {
+            (None, _) if !caller.full_tools() => Err(CommandError::invalid(tr(
                 "この鍵では宛先 (to) を付けたタブだけ作れます",
-                "keys issued for an ID can only create addressed tabs (pass to)",
+                "this key can only create addressed tabs (pass to)",
             ))),
-            (None, Caller::User) if args.in_reply_to.is_some() => {
+            (None, _) if args.in_reply_to.is_some() => {
                 Err(CommandError::invalid(tr("返信 (in_reply_to) には宛先 (to) が要ります", "in_reply_to needs to")))
             }
-            (None, Caller::User) => self.notes.store().create_with_content(system_now_ms(), language, duration_ms, args.content),
-            (Some(to), _) => self.addressed_state(&to).and_then(|state| {
-                let a = NewAddressed { to, from: caller.name().to_owned(), state, in_reply_to: args.in_reply_to };
+            (None, _) => self.notes.store().create_with_content(system_now_ms(), language, duration_ms, args.content),
+            // 名前の無い鍵は from が決まらない (spec 07 D13)
+            (Some(_), None) => Err(CommandError::invalid(tr(
+                "名前の無い鍵では宛先付きタブを作れません。利用者に設定画面の MCP でこの鍵を ID に移してもらってください",
+                "this key has no ID, so it can't create addressed tabs; ask the user to turn it into an ID in Settings → MCP",
+            ))),
+            (Some(to), Some(from)) => self.addressed_state(&to).and_then(|state| {
+                let a = NewAddressed { to, from: from.to_owned(), state, in_reply_to: args.in_reply_to };
                 self.notes.store().create_addressed(system_now_ms(), language, duration_ms, args.content, a)
             }),
         };
@@ -527,7 +541,7 @@ impl PugiTools {
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
     async fn ask_form(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<AskFormArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         let duration_ms = args.duration.map_or(note::DEFAULT_DURATION_MS, DurationArg::ms);
@@ -550,7 +564,7 @@ impl PugiTools {
         annotations(read_only_hint = true)
     )]
     async fn get_form_result(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<FormResultArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         let wait = wait_for(args.wait_seconds);
@@ -576,7 +590,7 @@ impl PugiTools {
         annotations(read_only_hint = true)
     )]
     async fn list_archives(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<ArchiveQuery>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         let dir = match self.notes.archive_dir() {
@@ -602,7 +616,7 @@ impl PugiTools {
         annotations(read_only_hint = true)
     )]
     async fn read_archive(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<NameArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         let dir = match self.notes.archive_dir() {
@@ -628,9 +642,9 @@ impl PugiTools {
         let caller = caller_of(&parts);
         // ID の鍵はアーカイブを探せない。既定 (all) はメモだけ (spec 07 D6)
         let scope = match (&caller, args.scope.unwrap_or_default()) {
-            (Caller::Agent(_), GrepScope::Archives) => return denied(),
-            (Caller::Agent(_), _) => GrepScope::Notes,
-            (Caller::User, s) => s,
+            (c, GrepScope::Archives) if !c.full_tools() => return denied(),
+            (c, _) if !c.full_tools() => GrepScope::Notes,
+            (_, s) => s,
         };
         let re = match RegexBuilder::new(&args.pattern).case_insensitive(args.ignore_case.unwrap_or(false)).size_limit(1 << 20).build() {
             Ok(r) => r,
@@ -692,7 +706,7 @@ impl PugiTools {
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false)
     )]
     async fn replace_in_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<ReplaceArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         let flags = args.flags.unwrap_or_else(|| "g".to_owned());
@@ -702,14 +716,14 @@ impl PugiTools {
         if args.pattern.is_empty() {
             return failure(&CommandError::invalid(tr("pattern が空です", "pattern is empty")));
         }
-        let note = match self.notes.store().get_for_ai(system_now_ms(), &args.id) {
+        let note = match self.visible_note(&caller_of(&parts), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
         };
         if note.form.is_some() {
             return failure(&CommandError::invalid(tr("フォームのタブは書き換えられません", "form tabs cannot be modified")));
         }
-        // 確かめた本文と宛先が読む本文を同じにする (spec 07 D4)。利用者の鍵でも
+        // 確かめた本文と宛先が読む本文を同じにする (spec 07 D4)。どの鍵でも
         if note.addressed.is_some() {
             return failure(&CommandError::invalid(tr("宛先付きのタブは書き換えられません", "addressed tabs cannot be modified")));
         }
@@ -751,10 +765,10 @@ impl PugiTools {
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
     async fn run_note(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<RunNoteArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
-        let note = match self.notes.store().get_for_ai(system_now_ms(), &args.id) {
+        let note = match self.visible_note(&caller_of(&parts), &args.id) {
             Ok(n) => n,
             Err(e) => return failure(&e),
         };
@@ -773,7 +787,7 @@ impl PugiTools {
         annotations(read_only_hint = true)
     )]
     async fn get_run_result(&self, Extension(parts): Extension<Parts>, Parameters(args): Parameters<RunResultArgs>) -> Result<CallToolResult, ErrorData> {
-        if caller_of(&parts) != Caller::User {
+        if !caller_of(&parts).full_tools() {
             return denied();
         }
         self.wait_run(&args.request_id, args.wait_seconds).await

@@ -62,12 +62,16 @@ export interface AgentEntry {
   id: string;
   description: string;
   created_at_ms: number;
+  /** 範囲のチェック「利用者の道具も使える」(spec 07 D13) */
+  full_access: boolean;
 }
 
 /** data_contract commands.list_agents */
 export interface AgentList {
   agents: AgentEntry[];
   confirm_before_delivery: boolean;
+  /** 名前の無い鍵 (今までの利用者の鍵) がまだあるか (spec 07 D13) */
+  unnamed_key: boolean;
 }
 
 /** 宛先付きタブが読まれるまでの期限 (data_contract Addressed.expiry — spec 07 D8) */

@@ -180,8 +180,26 @@ fn list_agents(state: State<'_, AppState>) -> Result<AgentList, CommandError> {
 }
 
 #[tauri::command]
-fn create_agent(state: State<'_, AppState>, id: String, description: String) -> Result<AgentEntry, CommandError> {
-    state.agents.create(system_now_ms(), &id, &description)
+fn create_agent(state: State<'_, AppState>, id: String, description: String, full_access: bool) -> Result<AgentEntry, CommandError> {
+    state.agents.create(system_now_ms(), &id, &description, full_access)
+}
+
+/// 範囲のチェック「利用者の道具も使える」(spec 07 D13)。次の要求から効く
+#[tauri::command]
+fn set_agent_full_access(state: State<'_, AppState>, id: String, enabled: bool) -> Result<AgentEntry, CommandError> {
+    state.agents.set_full_access(&id, enabled)
+}
+
+/// 名前の無い鍵を ID に移す (D13)。画面が「この鍵を使っている AI は 1 つだけか」を聞いてから呼ぶ
+#[tauri::command]
+fn adopt_unnamed_key(state: State<'_, AppState>, id: String, description: String) -> Result<AgentEntry, CommandError> {
+    state.agents.adopt_unnamed(system_now_ms(), &id, &description)
+}
+
+/// 名前の無い鍵を止める (D13)。次の要求から 401
+#[tauri::command]
+fn stop_unnamed_key(state: State<'_, AppState>) -> Result<(), CommandError> {
+    state.agents.stop_unnamed()
 }
 
 /// ID を消す (D7)。その ID 宛てでまだ読まれていないタブはその場で消える。期限内の全部を返す
@@ -455,15 +473,6 @@ async fn set_mcp_port(state: State<'_, AppState>, port: u16) -> Result<McpStatus
     state.mcp.lock().await.set_port(port).await
 }
 
-#[tauri::command]
-async fn regenerate_mcp_token(state: State<'_, AppState>) -> Result<McpStatus, CommandError> {
-    state.mcp.lock().await.regenerate_token().await
-}
-
-#[tauri::command]
-async fn mcp_connect_line(state: State<'_, AppState>) -> Result<String, CommandError> {
-    state.mcp.lock().await.connect_line()
-}
 
 // --- 期限切れの見張り ---
 
@@ -663,10 +672,11 @@ pub fn run() {
             check_runtime,
             set_mcp_enabled,
             set_mcp_port,
-            regenerate_mcp_token,
-            mcp_connect_line,
             list_agents,
             create_agent,
+            set_agent_full_access,
+            adopt_unnamed_key,
+            stop_unnamed_key,
             retire_agent,
             agent_connect_line,
             set_confirm_before_delivery,

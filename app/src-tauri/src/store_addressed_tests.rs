@@ -49,18 +49,26 @@ fn 宛先から見えるのは承認された後だけで_送り手はいつも�
     let pending = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
     let open = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
     let ids = |v: Vec<Note>| v.into_iter().map(|n| n.id).collect::<Vec<_>>();
-    assert_eq!(ids(s.list_for_agent(T0, "cc")), vec![open.id.clone()], "承認待ちは宛先から無いのと同じ (D3)");
-    assert_eq!(ids(s.list_for_agent(T0, "muse")), vec![pending.id.clone(), open.id.clone()], "送り手は状態を読める (D5)");
-    assert!(s.list_for_agent(T0, "dots").is_empty(), "ほかの ID どうしは見えない (D6)");
+    assert_eq!(ids(s.list_for_agent(T0, "cc", false)), vec![open.id.clone()], "承認待ちは宛先から無いのと同じ (D3)");
+    assert_eq!(ids(s.list_for_agent(T0, "muse", false)), vec![pending.id.clone(), open.id.clone()], "送り手は状態を読める (D5)");
+    assert!(s.list_for_agent(T0, "dots", false).is_empty(), "ほかの ID どうしは見えない (D6)");
+    // 範囲オンの dots (D13): 利用者のタブ・ほかの ID どうしも見える。自分宛ての承認待ちは見えない
+    let to_dots = send(&mut s, "muse", "dots", DeliveryState::PendingApproval);
+    let full = ids(s.list_for_agent(T0, "dots", true));
+    assert!(full.contains(&mine.id) && full.contains(&pending.id) && full.contains(&open.id), "利用者の鍵と同じく見える");
+    assert!(!full.contains(&to_dots.id), "自分宛ての承認待ちは範囲オンでも無いのと同じ (D5)");
+    assert_eq!(s.get_for_agent(T0, "dots", true, &to_dots.id).unwrap_err().code, ErrorCode::NotFound);
+    assert!(s.get_for_agent(T0, "dots", true, &mine.id).is_ok());
+    s.delete(&to_dots.id).unwrap();
     for (agent, id) in [("cc", &pending.id), ("cc", &mine.id), ("dots", &open.id)] {
-        assert_eq!(s.get_for_agent(T0, agent, id).unwrap_err().code, ErrorCode::NotFound, "{agent} {id}");
+        assert_eq!(s.get_for_agent(T0, agent, false, id).unwrap_err().code, ErrorCode::NotFound, "{agent} {id}");
     }
     s.reject_addressed(T0 + 1, &pending.id).unwrap();
     assert_eq!(state(&s, &pending.id), DeliveryState::Rejected);
-    assert!(s.get_for_agent(T0, "cc", &pending.id).is_err(), "却下も宛先から無いのと同じ");
+    assert!(s.get_for_agent(T0, "cc", false, &pending.id).is_err(), "却下も宛先から無いのと同じ");
     s.set_hidden_from_ai(T0, &open.id, true).unwrap();
-    assert!(s.list_for_agent(T0, "muse").iter().all(|n| n.id != open.id), "AI に読ませない印はどの鍵からも (spec 03 D10)");
-    assert_eq!(s.get_for_agent(T0, "cc", &open.id).unwrap_err().code, ErrorCode::NotFound);
+    assert!(s.list_for_agent(T0, "muse", false).iter().all(|n| n.id != open.id), "AI に読ませない印はどの鍵からも (spec 03 D10)");
+    assert_eq!(s.get_for_agent(T0, "cc", false, &open.id).unwrap_err().code, ErrorCode::NotFound);
 }
 
 #[test]

@@ -477,14 +477,14 @@ impl NoteStore {
     }
 
     /// ID の鍵から見える期限内のメモを order 順に (spec 07 D6)
-    pub fn list_for_agent(&self, now_ms: i64, agent: &str) -> Vec<Note> {
-        self.list(now_ms).into_iter().filter(|n| n.visible_to_agent(agent)).collect()
+    pub fn list_for_agent(&self, now_ms: i64, agent: &str, full_access: bool) -> Vec<Note> {
+        self.list(now_ms).into_iter().filter(|n| n.visible_to_agent(agent, full_access)).collect()
     }
 
     /// ID の鍵から見えるメモを 1 枚。見えないものは無い id と同じ答え
-    pub fn get_for_agent(&self, now_ms: i64, agent: &str, id: &str) -> Result<Note, CommandError> {
+    pub fn get_for_agent(&self, now_ms: i64, agent: &str, full_access: bool, id: &str) -> Result<Note, CommandError> {
         check_id(id)?;
-        if !self.notes.get(id).is_some_and(|n| n.visible_to_agent(agent)) {
+        if !self.notes.get(id).is_some_and(|n| n.visible_to_agent(agent, full_access)) {
             return Err(CommandError::not_found(id));
         }
         self.get(now_ms, id)
@@ -550,7 +550,7 @@ impl NoteStore {
 
     /// 返信の元のタブを確かめ、返信の宛先 (元の送り手) を返す (D12)。元が replier 宛てで replier から見えなければ無い id と同じ
     fn reply_target(&self, now_ms: i64, orig: &str, replier: &str) -> Result<String, CommandError> {
-        let n = if replier == USER { self.get_for_ai(now_ms, orig)? } else { self.get_for_agent(now_ms, replier, orig)? };
+        let n = if replier == USER { self.get_for_ai(now_ms, orig)? } else { self.get_for_agent(now_ms, replier, false, orig)? };
         match n.addressed {
             Some(a) if a.to == replier && a.state.delivered() => Ok(a.from),
             _ => Err(CommandError::not_found(orig)),

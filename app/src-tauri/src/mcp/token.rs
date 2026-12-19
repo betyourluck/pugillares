@@ -43,14 +43,24 @@ impl Token {
         Token::reset(path)
     }
 
-    /// 作り直して書く (regenerate_mcp_token)
+    /// 鍵のファイルがあれば読む。無い・読めない・形が違えば None (作らない — 名前の無い鍵 mcp_token、spec 07 D13)
+    pub fn load_existing(path: &Path) -> Option<Token> {
+        std::fs::read_to_string(path).ok().and_then(|text| Token::parse(&text))
+    }
+
+    /// 作り直して書く (ID を作るとき)
     pub fn reset(path: &Path) -> Result<Token, CommandError> {
         let t = Token::generate()?;
+        t.write(path)?;
+        Ok(t)
+    }
+
+    /// この鍵を書く (名前の無い鍵を ID に移すとき — 値はそのまま)
+    pub fn write(&self, path: &Path) -> Result<(), CommandError> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| CommandError::io(tr("MCP の鍵のフォルダを作れません", "couldn't create the MCP key folder"), &e))?;
         }
-        write_atomic(path, t.0.as_bytes()).map_err(|e| CommandError::io(tr("MCP の鍵を書けません", "couldn't write the MCP key"), &e))?;
-        Ok(t)
+        write_atomic(path, self.0.as_bytes()).map_err(|e| CommandError::io(tr("MCP の鍵を書けません", "couldn't write the MCP key"), &e))
     }
 
     /// `Authorization` の値がこの鍵の `Bearer` か。長さと中身によらない時間で比べる
@@ -64,15 +74,10 @@ impl Token {
         diff == 0
     }
 
-    /// Claude Code に登録する 1 行 (data_contract McpServer.connect_line)
+    /// Claude Code に登録する 1 行 (data_contract McpServer.connect_line)。名前はどれも pugillares (spec 07 D13)
     pub fn connect_line(&self, port: u16) -> String {
-        self.connect_line_named(port, "pugillares")
-    }
-
-    /// 登録の名前を選んだ 1 行 (宛先の ID の鍵は pugillares-{id} — data_contract commands.agent_connect_line)
-    pub fn connect_line_named(&self, port: u16, name: &str) -> String {
         format!(
-            "claude mcp add --scope user --transport http {name} http://127.0.0.1:{port}{} --header \"Authorization: Bearer {}\"",
+            "claude mcp add --scope user --transport http pugillares http://127.0.0.1:{port}{} --header \"Authorization: Bearer {}\"",
             super::ENDPOINT,
             self.0
         )

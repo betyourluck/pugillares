@@ -16,7 +16,7 @@ pub const FORM_ANSWER_LIMIT_BYTES: usize = 1_048_576;
 pub const FORM_TITLE_MAX_CHARS: usize = 100;
 /// 宛先付きタブが読まれるまでの期限 (data_contract Addressed.expiry — spec 07 D8)。送り手の選んだ期限に関わらない
 pub const ADDRESSED_UNREAD_LIMIT_MS: i64 = 604_800_000;
-/// 利用者の名前 (spec 07 D11)。利用者の鍵と画面から作った宛先付きタブの from、利用者宛ての to。ID には作れない
+/// 利用者本人の名前 (spec 07 D11・D13)。画面から作った宛先付きタブの from、利用者宛ての to。AI の鍵の from にはならない。ID には作れない
 pub const USER: &str = "user";
 /// 保持期間の最長。読めなかったファイルを脇に置いておく長さにも使う
 pub const MAX_DURATION_MS: i64 = 604_800_000;
@@ -160,10 +160,17 @@ impl Note {
         self.expires_at_ms().is_some_and(|t| t <= now_ms)
     }
 
-    /// ID の鍵から見えるか (spec 07 D6 — data_contract McpTools.scope)。自分宛てで届いたものと、自分が作ったもの。AI に読ませない印はどれも見えない
-    pub fn visible_to_agent(&self, agent: &str) -> bool {
-        !self.hidden_from_ai
-            && self.addressed.as_ref().is_some_and(|a| a.from == agent || (a.to == agent && a.state.delivered()))
+    /// ID の鍵から見えるか (spec 07 D6・D13 — data_contract McpTools.scope)。範囲オフは自分宛てで届いたものと、自分が作ったもの。
+    /// 範囲オン (full_access) は名前の無い鍵と同じく全部だが、自分宛ての承認待ち・却下は見えない (D5)。AI に読ませない印はどれも見えない
+    pub fn visible_to_agent(&self, agent: &str, full_access: bool) -> bool {
+        if self.hidden_from_ai {
+            return false;
+        }
+        match &self.addressed {
+            Some(a) if a.to == agent => a.state.delivered(),
+            Some(a) => full_access || a.from == agent,
+            None => full_access,
+        }
     }
 }
 
