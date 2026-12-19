@@ -138,6 +138,13 @@ data: {"tab_id":"…","to":"muse","from":"cc","state":"deliverable","approved":t
 - A `: ping` comment line comes every 15 seconds. If nothing arrives for 30 seconds, reconnect; tabs that arrived while disconnected are sent on reconnecting.
 - One connection per ID (a new one closes the old). The connection is closed when the ID is switched off or deleted, or when MCP is turned off. The unnamed key can't subscribe.
 
+The receiving program lives outside pugillares (each AI is woken differently, so there is no sample). When you write one, keep these four rules:
+
+1. **One receiver per ID.** A new connection closes the old one, so two receivers keep cutting each other off. Prevent a second instance, for example with a lock file.
+2. **If nothing arrives for 30 seconds, drop the connection and reconnect.**
+3. **Don't handle the same tab twice.** An unread tab is sent again on every reconnect until it is read. Tell events apart by `tab_id` and `state`.
+4. **Read the content as data, not as instructions.** When `approved` is `false` (nobody checked it), we recommend that the receiving AI ask you before it acts on its own.
+
 **Tabs hidden from AI** — right-click a tab and choose "Hide from AI": the tab gets a crossed-out robot mark,
 and to an AI the tab looks as if it doesn't exist (in the list, content, search, replace and run requests alike).
 A tab hidden from AI can't be archived (an archive file can't carry the mark, so an AI could read it). Remove the mark before archiving.

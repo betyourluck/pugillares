@@ -347,7 +347,7 @@ McpServer:
 
 McpEvents:
   status: accepted   # spec 07 D2・D5・D15・D16 (v49)。実装 v50 (mcp/events.rs)
-  doc: "宛先付きタブの通知の口 (spec 07)。受け手のプログラム (pugillares の外 — U12。VM ではミュゼが Python で作る) が外向きに長くつなぐ SSE。pugillares から受け手へは呼ばない。通知は起こす合図で、何が届いたかは list_notes でも分かる"
+  doc: "宛先付きタブの通知の口 (spec 07)。受け手のプログラム (pugillares の外 — spec 07 D23: 見本は置かず、作るときの決まりを README に。VM ではミュゼが Python で作る) が外向きに長くつなぐ SSE。pugillares から受け手へは呼ばない。通知は起こす合図で、何が届いたかは list_notes でも分かる"
   endpoint: "GET /events (spec 07 D16)。McpServer と同じポート・同じ guard (鍵・Host・Origin・大きさ)。tailnet からは tailscale serve で中継 (spec 03 D6)"
   caller: "Agent(id) で enabled の ID だけ (D14 — OFF の ID は 401、つないでいる間に OFF にされたら pugillares が切る)。名前の無い鍵では購読しない (spec 07 D13)。同じ id は 1 本 — 後からつないだ方を残し、前の接続は切る"
   routing: "宛先の id の接続にだけ流す (spec 07 D2)。全部の購読者に流さない"
