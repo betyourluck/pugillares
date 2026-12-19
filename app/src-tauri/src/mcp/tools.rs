@@ -274,10 +274,12 @@ struct AddressedView {
     state: DeliveryState,
     #[serde(skip_serializing_if = "Option::is_none")]
     in_reply_to: Option<String>,
+    /// 人が確かめて届けたか (spec 07 D17)。pugillares が付け、送り手は付けられない
+    approved: bool,
 }
 
 fn addressed_view(a: Option<Addressed>) -> Option<AddressedView> {
-    a.map(|a| AddressedView { to: a.to, from: a.from, state: a.state, in_reply_to: a.in_reply_to })
+    a.map(|a| AddressedView { to: a.to, from: a.from, state: a.state, in_reply_to: a.in_reply_to, approved: a.approved })
 }
 
 /// 要求に付いた呼び手 (口が付ける — server.rs)。無ければ断る (閉じる側に倒す。口を通らない要求は無いはず)

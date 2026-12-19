@@ -366,7 +366,7 @@
   "agents": {
     "title": "An ID and key for each AI",
     "confirm": "Confirm before sending",
-    "confirmHint": "When on, a confirmation dialog appears each time an AI creates an addressed tab. Turning it off doesn't send tabs already waiting for approval.",
+    "confirmHint": "When on, a confirmation dialog appears each time an AI creates an addressed tab. Turning it off doesn't send tabs already waiting for approval. Most AIs won't act on a request in a tab no one has checked. When it's on, your approval also tells the receiving AI that you allowed it.",
     "empty": "No IDs yet",
     "copy": "Copy",
     "copyLabel": "Copy the registration command for {id}",

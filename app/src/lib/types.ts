@@ -55,6 +55,8 @@ export interface Addressed {
   read_at_ms?: number | null;
   /** 返信の元のタブの id (D12) */
   in_reply_to?: string | null;
+  /** 人が確かめて届けたか (D17)。札には出さない */
+  approved?: boolean;
 }
 
 /** 宛先の ID (data_contract AgentId — spec 07 D7)。鍵は画面に来ない */

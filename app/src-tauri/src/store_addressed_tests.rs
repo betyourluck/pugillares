@@ -183,3 +183,41 @@ fn 利用者宛ては開いた時に既読になる() {
     let to_cc = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
     assert_eq!(s.mark_user_read(T0, &to_cc.id).unwrap_err().code, ErrorCode::InvalidArgument);
 }
+
+#[test]
+fn 承認の印は人が確かめて届けたときだけ付き_届いた後は変わらない() {
+    let (_t, mut s) = fresh();
+    let approved = |s: &NoteStore, id: &str| s.get(T0, id).unwrap().addressed.unwrap().approved;
+    // 確認の窓で送ると付く (D17)
+    let waited = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    assert!(!approved(&s, &waited.id), "承認待ちの間は付かない");
+    s.approve_addressed(T0, &waited.id).unwrap();
+    assert!(approved(&s, &waited.id), "確認の窓で送った");
+    s.mark_read_by(T0, &waited.id, "cc").unwrap();
+    assert!(approved(&s, &waited.id), "読まれても変わらない");
+    // 断ったら付かない
+    let declined = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    s.reject_addressed(T0, &declined.id).unwrap();
+    assert!(!approved(&s, &declined.id));
+    // 確認オフで届いたものは付かない
+    let direct = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    assert!(!approved(&s, &direct.id), "誰も見ていない");
+    // 利用者が画面から送った写しは人が書いたので付く
+    let mine = s.create(T0, Some(Language::Markdown), Some(HOUR)).unwrap();
+    s.update_content(T0, &mine.id, "# 利用者から\n頼み".into()).unwrap();
+    let copy = s.send_copy(T0, &mine.id, "cc").unwrap();
+    assert!(copy.addressed.as_ref().unwrap().approved);
+    assert_eq!(copy.addressed.unwrap().from, USER);
+    // ファイルから読み直しても同じ
+    let dir = _t.path().join("notes");
+    drop(s);
+    let (s, _) = NoteStore::open(dir).unwrap();
+    assert!(approved(&s, &waited.id) && !approved(&s, &direct.id) && !approved(&s, &declined.id) && approved(&s, &copy.id));
+}
+
+#[test]
+fn 承認の印の無い古いファイルは付いていないと読む() {
+    let json = r#"{"to":"cc","from":"muse","state":"deliverable","state_changed_at_ms":1}"#;
+    let a: crate::note::Addressed = serde_json::from_str(json).unwrap();
+    assert!(!a.approved, "欄の無いファイルは false (安全な側 — D17)");
+}

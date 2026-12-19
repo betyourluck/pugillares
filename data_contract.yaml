@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 50
+  version: 51
   updated: 2026-12-19
   changes:
+    - "v51 (2026-12-19, spec 07 D17): Addressed.approved (bool — 確認の窓で送ったか、利用者が画面から送ったなら true、確認オフで届いたら false。欄の無いファイルは false)。McpEvents.payload・list_notes・read_note の addressed に approved。実装した (store.rs の create_addressed・decide)"
     - "v50 (2026-12-19, spec 07 P2): McpEvents を実装した。GET 以外は 405、名前の無い鍵は 403 (guard_events)。購読 1 本にためられるのは 64 塊、あふれたら切る (backlog)。つないだらすぐ : connected のコメント行"
     - "v49 (2026-12-19, spec 07 D15・D16): McpEvents を accepted に (未実装 — P2)。payload は { tab_id, to, from, state } だけ、/events は McpServer と同じポート・guard、心拍 15 秒、OFF の ID と AI に読ませないタブは流さない"
     - "v48 (2026-12-19, spec 07 D14): 範囲のチェック (AgentId.full_access) をやめ、ID ごとの ON・OFF (AgentId.enabled、既定 true) に。どの ID の鍵も道具を全部使い (McpTools.scope)、OFF の ID の鍵は 401 (McpServer.caller)。set_agent_full_access → set_agent_enabled。create_agent の full_access を外す。permission_denied は使わなくなった。切り替えはタイトルバーの新しいアイコンから開くダイアログ"
@@ -133,7 +134,7 @@ FormState:
     - "restore_note (Ctrl+Shift+T) で戻すと、form はそのまま戻る (title は form.title から作る)"
 
 Addressed:
-  status: accepted   # spec 07 D1・D4・D5・D7・D8 (連なりは U8 — draft)
+  status: accepted   # spec 07 D1・D4・D5・D7・D8・D17 (連なりは U8 — draft)
   doc: "宛先付きタブ (spec 07)。AI どうしの指令と結果。利用者のタブ列に宛先の札を付けて出す。切り替えない・窓を前に出さない (D1 — 確認の窓だけは例外、D3)"
   fields:
     to: "string — 宛先の AgentId.id (spec 07 D7) か、利用者宛ての user (D11、v42)。作った時に実在を確かめる"
@@ -142,6 +143,7 @@ Addressed:
     state_changed_at_ms: "integer — state が変わった時刻"
     read_at_ms: "integer? — 宛先の ID が初めて read_note した時刻 (D5)。to が user なら利用者がタブを開いた時刻 (mark_addressed_read — D11)。送り手・利用者・他の ID の読みでは付かない"
     in_reply_to: "string? — 返信の元のタブの id (spec 07 D12、v43)。連なりはこれをたどる (上限は U8 — draft)"
+    approved: "boolean — 人が確かめて届けたか (spec 07 D17、v51)。pugillares が付け、送り手は付けられない。true: approve_addressed_note で pending_approval → deliverable にした、または from が user (画面から — D11) で作った時から。false: confirm_before_delivery がオフで deliverable として作った。届いた後は変わらない。欄の無いファイルは false として読む (安全な側)。タブ列の札には出さない"
   expiry: "spec 07 D8 (v40)。read_at_ms が無ければ created_at_ms + 7 日 (604800000 — duration_ms に関わらない。pending_approval・deliverable・rejected)。read_at_ms が付いたら counted_from_ms = read_at_ms とし、counted_from_ms + duration_ms (set_note_duration で変えれば計算し直す)。合わせて最長 14 日。no_expiry (spec 01 D38) なら null。判定は Rust の sweep"
   rules:
     - "作った時から本文・言語を変えない (spec 07 D4): update_note_content・set_note_language・replace_in_note (利用者の鍵でも) は invalid_argument"
@@ -346,7 +348,7 @@ McpEvents:
   caller: "Agent(id) で enabled の ID だけ (D14 — OFF の ID は 401、つないでいる間に OFF にされたら pugillares が切る)。名前の無い鍵では購読しない (spec 07 D13)。同じ id は 1 本 — 後からつないだ方を残し、前の接続は切る"
   routing: "宛先の id の接続にだけ流す (spec 07 D2)。全部の購読者に流さない"
   sync: "つないだらまず、その id 宛てで state が deliverable のタブ (未読) を全部送り、その後は state が変わるたびに送る (spec 07 D5)。連番もイベントの記録も持たない。届くのは最大 1 回 — read 以降のタブはつなぎ直しても送らない (v39。受け手は list_notes で拾い直せる)"
-  payload: "{ tab_id, to, from, state } (spec 07 D15)。title も本文も入れない — 宛先が read_note で読む (既読はそこで付く)"
+  payload: "{ tab_id, to, from, state, approved } (spec 07 D15・D17 — approved は v51)。title も本文も入れない — 宛先が read_note で読む (既読はそこで付く)"
   never: "hidden_from_ai のタブ (spec 03 D10)、宛先から見えない pending_approval・rejected (D5)"
   guard_events: "パス → 鍵 401 (OFF の ID も) → Host 403 (McpServer と同じ許す名前・同じ比べ方) → Origin 403 (付いていれば) → GET 以外 405 → 名前の無い鍵 403 (v50)"
   headers: "Content-Type: text/event-stream、Cache-Control: no-cache, no-transform、X-Accel-Buffering: no。つないだらすぐ : connected の 1 行 (中継が流し始める)"
@@ -372,8 +374,8 @@ McpTools:
   errors: "道具の失敗は JSON-RPC のエラーにせず isError の結果で返す。文は '<code>: <message>' (code は CommandError.code、message は英語 — spec 06 D5)"
   language: "サーバの案内・道具の説明・引数の説明・エラー文は英語 (spec 06 D5。表示の言語に関係しない)"
   scope: "spec 07 D6 (v38)・D14 (v48)。どの呼び手も道具を全部使う (宛先付きタブの replace_in_note は Addressed.rules で断る)。ただし Agent(id) は自分宛て (Addressed.to が id) の pending_approval・rejected を見ない (一覧に出さず、id を指せば not_found — list_notes・read_note・grep_notes・replace_in_note・run_note のどれからも)。Unnamed の create_note は to・in_reply_to を断る (invalid_argument — v47)。hidden_from_ai はどの呼び手からも今までどおり。v38〜v47 は ID の鍵の範囲を宛先付きタブだけに絞っていた (v47 は full_access で外せた)"
-  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status?, addressed? ({ to, from, state, in_reply_to? } — 宛先付きタブのとき。spec 07、v43) }] } — 期限内だけ、タブの順。本文は載せない。Agent(id) の鍵では McpTools.scope のタブだけ", annotations: read_only }
-  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState), addressed? ({ to, from, state, in_reply_to? } — v43) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある。宛先の ID が deliverable のタブを読むと read になり read_at_ms が付く (spec 07 D5・D8 — 返す addressed.state は読んだ後。既読の印は利用者の本文を変えないので annotations は read_only のまま — 外すとクライアントが読むたびに確認を出しうる)" }
+  list_notes: { args: {}, returns: "{ notes: [{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), pinned (v32), chars, kind: 'note' | 'form', form_status?, addressed? ({ to, from, state, in_reply_to?, approved } — 宛先付きタブのとき。spec 07、v43。approved は D17、v51) }] } — 期限内だけ、タブの順。本文は載せない。Agent(id) の鍵では McpTools.scope のタブだけ", annotations: read_only }
+  read_note: { args: { id: string }, returns: "{ id, title, language, created_at_ms, expires_at_ms (no_expiry なら null — v36), content, form? (FormState), addressed? ({ to, from, state, in_reply_to?, approved } — v43。approved は D17、v51) }", annotations: read_only, doc: "期限切れ・無い id は not_found / expired (list_notes で今の一覧を見るよう案内する)。打鍵して 300 ms 以内の文字はまだ無いことがある。宛先の ID が deliverable のタブを読むと read になり read_at_ms が付く (spec 07 D5・D8 — 返す addressed.state は読んだ後。既読の印は利用者の本文を変えないので annotations は read_only のまま — 外すとクライアントが読むたびに確認を出しうる)" }
   list_agents: { args: {}, returns: "{ agents: [{ id, description }] } — AgentId の今ある id だけ (鍵・created_at_ms は出さない)", annotations: read_only, doc: "spec 07 D10 (v41)。宛先を選ぶため。利用者の鍵・ID の鍵のどちらからも呼べる。mcp_agents.json が読めなければ io" }
   create_note: { args: { content: string, language: "Language? (既定 markdown)", duration: "'1h' | '6h' | '12h' | '24h' | '3d' | '7d' (既定 24h)", to: "string? — 宛先の AgentId.id (spec 07 D7、v38)。from は呼び手の id、state は D9 の設定に従う。to が user なら確認なしで deliverable。名前の無い鍵 (Unnamed) では付けられない (invalid_argument — spec 07 D13、v47。v42〜v46 は from user で付けられた)", in_reply_to: "string? — 返信の元のタブの id (spec 07 D12、v43)。元のタブが呼び手宛て (to が呼び手の id) でなければ not_found。Unnamed では付けられない (v47)、新しい to が元の from でなければ invalid_argument。受けたら元のタブを replied に (deliverable なら read_at_ms を付けてから)" }, returns: "{ id, title, expires_at_ms, state? (DeliveryState — to を付けたとき) }", doc: "末尾にメモを足し note_added を出す。to が無い・retired の id なら not_found。本文が空白だけ・1 MB (UTF-8) を超えるなら invalid_argument" }
   list_archives: { args: { query: "string? — タイトルの部分一致 (大文字小文字を問わない)" }, returns: "{ archives: [{ name, title, language, modified_ms, size_bytes }] } — 新しい順", annotations: read_only }

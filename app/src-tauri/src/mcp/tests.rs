@@ -961,7 +961,7 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
     assert!(listed(&ok(&call(&cc, "list_notes", json!({})).await)).is_empty(), "承認待ちは宛先から見えない");
     assert!(err(&call(&cc, "read_note", json!({ "id": id })).await).starts_with("not_found: "));
     let seen = listed(&ok(&call(&muse, "list_notes", json!({})).await));
-    assert_eq!(seen[0]["addressed"], json!({ "to": "cc", "from": "muse", "state": "pending_approval" }), "送り手は状態を読める");
+    assert_eq!(seen[0]["addressed"], json!({ "to": "cc", "from": "muse", "state": "pending_approval", "approved": false }), "送り手は状態を読める");
     assert_eq!(listed(&ok(&call(&user, "list_notes", json!({})).await))[0]["addressed"]["state"], "pending_approval", "利用者の鍵は全部");
     let e = err(&call(&user, "replace_in_note", json!({ "id": id, "pattern": "テスト", "replacement": "本番" })).await);
     assert!(e.starts_with("invalid_argument: "), "本文は凍結 (D4): {e}");
@@ -970,12 +970,14 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
     h.notes.store().approve_addressed(system_now_ms(), &id).unwrap();
     let inbox = listed(&ok(&call(&cc, "list_notes", json!({})).await));
     assert_eq!((inbox.len(), inbox[0]["addressed"]["state"].as_str()), (1, Some("deliverable")));
+    assert_eq!(inbox[0]["addressed"]["approved"], true, "確認の窓で送ったので承認の印 (D17)");
     // ほかの ID からも見える (spec 07 D14) が、宛先でない ID が読んでも既読にはならない (D5)
     assert_eq!(listed(&ok(&call(&dots, "list_notes", json!({})).await)).len(), 1);
     assert_eq!(ok(&call(&dots, "read_note", json!({ "id": id })).await)["addressed"]["state"], "deliverable");
     let read = ok(&call(&cc, "read_note", json!({ "id": id })).await);
     assert_eq!(read["content"], "# 指令\nテストを流して");
     assert_eq!(read["addressed"]["state"], "read", "宛先が読んだら既読 (D5)");
+    assert_eq!(read["addressed"]["approved"], true, "read_note にも");
     assert_eq!(ok(&call(&muse, "read_note", json!({ "id": id })).await)["addressed"]["state"], "read");
     ok(&call(&cc, "read_note", json!({ "id": id })).await);
     assert_eq!(*h.changed.lock().unwrap(), vec![(id.clone(), DeliveryState::Read)], "既読になった 1 回だけ画面に知らせる (読み直しや送り手の読みでは知らせない)");
@@ -990,7 +992,7 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
     assert_eq!(back["addressed"]["state"], "replied");
     assert!(err(&call(&muse, "read_note", json!({ "id": reply["id"] })).await).starts_with("not_found: "), "返信も承認されるまで宛先から見えない");
     let r = ok(&call(&cc, "read_note", json!({ "id": reply["id"] })).await);
-    assert_eq!(r["addressed"], json!({ "to": "muse", "from": "cc", "state": "pending_approval", "in_reply_to": id }), "送り手として見える");
+    assert_eq!(r["addressed"], json!({ "to": "muse", "from": "cc", "state": "pending_approval", "in_reply_to": id, "approved": false }), "送り手として見える");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1036,6 +1038,8 @@ async fn the_unnamed_key_cannot_address_and_an_id_sends_as_itself_but_never_sees
     assert_eq!(ok(&call(&cc, "read_note", json!({ "id": to_cc_id })).await)["addressed"]["state"], "read", "届いたら読めて既読");
     let to_user = ok(&call(&cc, "create_note", json!({ "content": "利用者へ", "to": "user" })).await);
     assert_eq!(to_user["state"], "deliverable", "利用者宛ては窓を出さない (D11 の 3)");
+    let to_user_id = to_user["id"].as_str().unwrap();
+    assert_eq!(ok(&call(&cc, "read_note", json!({ "id": to_user_id })).await)["addressed"]["approved"], false, "窓を通っていない (D17)");
     let e = err(&call(&unnamed, "create_note", json!({ "content": "返事", "to": "cc", "in_reply_to": to_user["id"] })).await);
     assert!(e.starts_with("invalid_argument: "), "名前の無い鍵は返信もできない: {e}");
     let r = ok(&call(&cc, "create_note", json!({ "content": "返事", "to": "muse", "in_reply_to": to_cc_id })).await);
@@ -1183,7 +1187,7 @@ async fn events_sends_unread_tabs_then_every_state_change_of_tabs_to_that_id_onl
     let mut sse = Sse::open(port, &cc_key).await;
 
     // つないだらまず未読だけ (届くのは最大 1 回 — 既読は送らない)
-    assert_eq!(sse.event().await, json!({ "tab_id": unread.id, "to": "cc", "from": "muse", "state": "deliverable" }), "題も本文も入れない (D15)");
+    assert_eq!(sse.event().await, json!({ "tab_id": unread.id, "to": "cc", "from": "muse", "state": "deliverable", "approved": false }), "題も本文も入れない (D15)。誰も見ていない (D17)");
     sse.quiet(Duration::from_millis(300)).await;
 
     // 承認されたら届く
@@ -1192,7 +1196,7 @@ async fn events_sends_unread_tabs_then_every_state_change_of_tabs_to_that_id_onl
     let id = made["id"].as_str().unwrap().to_owned();
     sse.quiet(Duration::from_millis(300)).await;
     h.notes.store().approve_addressed(system_now_ms(), &id).unwrap();
-    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "deliverable" }));
+    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "deliverable", "approved": true }), "確認の窓で送った (D17)");
 
     // ほかの ID 宛て・AI に読ませないタブは流さない
     addressed(&h, "muse", "dots", DeliveryState::Deliverable, "dots へ");
@@ -1206,7 +1210,7 @@ async fn events_sends_unread_tabs_then_every_state_change_of_tabs_to_that_id_onl
     ok(&call(&cc, "read_note", json!({ "id": id })).await);
     assert_eq!(sse.event().await["state"], "read");
     ok(&call(&cc, "create_note", json!({ "content": "結果", "to": "muse", "in_reply_to": id })).await);
-    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "replied" }));
+    assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "replied", "approved": true }));
     sse.quiet(Duration::from_millis(300)).await;
 }
 

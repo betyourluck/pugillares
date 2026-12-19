@@ -116,7 +116,7 @@ An AI cannot close tabs. Only you can restore archives.
 **Addressed tabs (AI to AI)** — AIs hand notes to each other by ID. The sender is always the ID of the key that created the tab (the unnamed key can't send them).
 
 - An AI calls `create_note` with `to` set to an ID (`list_agents` lists them). The tab appears at the end of your tab bar with a badge (`muse→cc`) and is read-only.
-  With "Confirm before sending" on (the default), a dialog shows the whole content first: Send, or Decline (Esc). Clicking outside the dialog does nothing.
+  With "Confirm before sending" on (the default), a dialog shows the whole content first: Send, or Decline (Esc). Clicking outside the dialog does nothing. Most AIs won't act on a request in a tab no one has checked, so your approval also tells the receiving AI that you allowed it.
 - The addressee finds it with `list_notes` and reads it with `read_note` (the badge gets ✓). It replies with `create_note` using `to` = the sender and `in_reply_to` = the tab's id (the original gets ↩).
 - An AI can't see tabs addressed to it until you approve them. An ID that is switched off keeps its addressed tabs waiting.
 - `to: "user"` addresses a tab to you; it counts as read when it becomes your current tab. "Send to an AI…" in the tab menu sends a copy of a tab (not for forms or tabs hidden from AI).
@@ -128,11 +128,12 @@ with an ID's key (`Authorization: Bearer <token>`; from another machine, through
 
 ```
 event: addressed
-data: {"tab_id":"…","to":"muse","from":"cc","state":"deliverable"}
+data: {"tab_id":"…","to":"muse","from":"cc","state":"deliverable","approved":true}
 ```
 
 - On connecting it first gets every unread tab addressed to its ID, then one event each time such a tab's state changes (`deliverable`, `read`, `replied`). A tab is sent at most once per state; already-read tabs are not sent again.
 - The event has no title or content: read the tab with `read_note`. Tabs hidden from AI, tabs waiting for approval and declined tabs are never sent.
+- `approved` is `true` when a person checked the tab before it was delivered (you pressed Send in the confirmation dialog, or you sent it yourself from the tab menu), and `false` when it arrived without anyone checking it ("Confirm before sending" off). pugillares sets it; the sender can't. `list_notes` and `read_note` show it too. A receiver can use it to decide, before reading the content, whether to go ahead on its own or stop and ask.
 - A `: ping` comment line comes every 15 seconds. If nothing arrives for 30 seconds, reconnect; tabs that arrived while disconnected are sent on reconnecting.
 - One connection per ID (a new one closes the old). The connection is closed when the ID is switched off or deleted, or when MCP is turned off. The unnamed key can't subscribe.
 

@@ -459,7 +459,17 @@ impl NoteStore {
             }
         }
         let mut n = self.create_with_content(now_ms, language, duration_ms, content)?;
-        n.addressed = Some(Addressed { to: a.to, from: a.from, state: a.state, state_changed_at_ms: now_ms, read_at_ms: None, in_reply_to: a.in_reply_to.clone() });
+        // 承認の印 (D17): 利用者が画面から送った写しは人が書いたので付く。AI が作ったものは確認の窓で送られたときに付く (decide)
+        let approved = a.from == USER;
+        n.addressed = Some(Addressed {
+            to: a.to,
+            from: a.from,
+            state: a.state,
+            state_changed_at_ms: now_ms,
+            read_at_ms: None,
+            in_reply_to: a.in_reply_to.clone(),
+            approved,
+        });
         self.put(n.clone())?;
         if let Some(orig) = &a.in_reply_to {
             self.change_addressed(now_ms, orig, |a, now| {
@@ -564,6 +574,8 @@ impl NoteStore {
             }
             a.state = to;
             a.state_changed_at_ms = now;
+            // 確認の窓で利用者が送った = 人が確かめた (D17)。断ったら付けない
+            a.approved = to == DeliveryState::Deliverable;
             Ok(())
         })
     }

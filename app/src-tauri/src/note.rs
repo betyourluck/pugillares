@@ -103,6 +103,10 @@ pub struct Addressed {
     /// 返信の元のタブの id (D12)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// 人が確かめて届けたか (D17)。確認の窓で送った・利用者が画面から送ったなら true。pugillares が付け、送り手は付けられない。
+    /// 欄の無い古いファイルは false (安全な側)
+    #[serde(default)]
+    pub approved: bool,
 }
 
 /// data_contract DeliveryState (spec 07 D5)
