@@ -738,7 +738,18 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         const base = origin
           ? notesRef.current.map((n) =>
               n.id === origin && n.addressed
-                ? { ...n, addressed: { ...n.addressed, state: 'replied' as const, state_changed_at_ms: note.created_at_ms, read_at_ms: n.addressed.read_at_ms ?? note.created_at_ms } }
+                ? {
+                    ...n,
+                    addressed: {
+                      ...n.addressed,
+                      state: 'replied' as const,
+                      // 状態が変わるのは初めての返信の時だけ (Rust と同じ)
+                      state_changed_at_ms: n.addressed.state === 'replied' ? n.addressed.state_changed_at_ms : note.created_at_ms,
+                      read_at_ms: n.addressed.read_at_ms ?? note.created_at_ms,
+                      // いちばん新しい返信の結果の状態を写す (D24 — 省いた返信なら消す)
+                      reply_outcome: note.addressed?.outcome ?? null,
+                    },
+                  }
                 : n,
             )
           : notesRef.current;

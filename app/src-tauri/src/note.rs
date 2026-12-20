@@ -107,6 +107,20 @@ pub struct Addressed {
     /// 欄の無い古いファイルは false (安全な側)
     #[serde(default)]
     pub approved: bool,
+    /// 返信の結果の状態 (D24)。返信 (in_reply_to のあるタブ) だけが持つ。返信した AI の申告で、pugillares は中身を確かめない
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    /// 元のタブに写す、いちばん新しい返信の outcome (D24)。返信を作るたびに書き換える (最新の返信が省けば消す)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_outcome: Option<Outcome>,
+}
+
+// data_contract Addressed.outcome (spec 07 D24)。値は後で足せる。`///` にすると schemars が MCP の引数の説明に載せる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Done,
+    Blocked,
 }
 
 /// data_contract DeliveryState (spec 07 D5)

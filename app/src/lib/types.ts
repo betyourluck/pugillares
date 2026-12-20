@@ -40,6 +40,9 @@ export interface Note {
   addressed?: Addressed | null;
 }
 
+/** data_contract Addressed.outcome (spec 07 D24) */
+export type Outcome = 'done' | 'blocked';
+
 /** data_contract DeliveryState (spec 07 D5) */
 export type DeliveryState = 'pending_approval' | 'deliverable' | 'rejected' | 'read' | 'replied';
 
@@ -57,6 +60,10 @@ export interface Addressed {
   in_reply_to?: string | null;
   /** 人が確かめて届けたか (D17)。札には出さない */
   approved?: boolean;
+  /** 返信の結果の状態 (D24)。返信した AI の申告 */
+  outcome?: Outcome | null;
+  /** 元のタブに写した、いちばん新しい返信の outcome (D24) */
+  reply_outcome?: Outcome | null;
 }
 
 /** 宛先の ID (data_contract AgentId — spec 07 D7)。鍵は画面に来ない */

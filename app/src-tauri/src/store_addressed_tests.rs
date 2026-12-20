@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::error::ErrorCode;
-use crate::note::{ADDRESSED_UNREAD_LIMIT_MS, DeliveryState, USER};
+use crate::note::{ADDRESSED_UNREAD_LIMIT_MS, DeliveryState, Outcome, USER};
 
 const HOUR: i64 = 3_600_000;
 const T0: i64 = 1_800_000_000_000;
@@ -18,7 +18,7 @@ fn send(s: &mut NoteStore, from: &str, to: &str, state: DeliveryState) -> Note {
         to: to.into(),
         from: from.into(),
         state,
-        in_reply_to: None,
+        in_reply_to: None, outcome: None,
     })
     .unwrap()
 }
@@ -112,7 +112,7 @@ fn 返信は自分宛てのタブにだけ_元の送り手へ_元は返信あり
             to: to.into(),
             from: from.into(),
             state: DeliveryState::Deliverable,
-            in_reply_to: Some(orig.into()),
+            in_reply_to: Some(orig.into()), outcome: None,
         })
     };
     assert_eq!(reply(&mut s, "dots", "muse", &order.id).unwrap_err().code, ErrorCode::NotFound, "宛先でない ID は元を見られない");
@@ -229,7 +229,7 @@ fn send_at(s: &mut NoteStore, now: i64, from: &str, to: &str, state: DeliverySta
         to: to.into(),
         from: from.into(),
         state,
-        in_reply_to: None,
+        in_reply_to: None, outcome: None,
     })
 }
 
@@ -258,7 +258,7 @@ fn 承認待ち_断られた_返信も数え_利用者は数えない() {
         to: "muse".into(),
         from: "cc".into(),
         state: DeliveryState::Deliverable,
-        in_reply_to: Some(to_cc.id.clone()),
+        in_reply_to: Some(to_cc.id.clone()), outcome: None,
     })
     .unwrap();
     let pending = send_at(&mut s, T0, "cc", "muse", DeliveryState::PendingApproval).unwrap();
@@ -315,4 +315,45 @@ fn 写しはai_に読ませない印を持ち_宛先なしやフォームのタ�
     assert_eq!(s.copy_note(T0, &plain.id, HOUR).unwrap_err().code, ErrorCode::InvalidArgument, "宛先付きタブだけ (D25)");
     assert!(s.copy_note(T0, "nope", HOUR).is_err());
     assert_eq!(s.copy_note(T0, &secret.id, 0).unwrap_err().code, ErrorCode::InvalidArgument, "保持期間は選べる値だけ");
+}
+
+fn reply_with(s: &mut NoteStore, at: i64, orig: &str, outcome: Option<Outcome>) -> Result<Note, CommandError> {
+    s.create_addressed(at, Language::Markdown, HOUR, "止まった所\n詳しく".into(), NewAddressed {
+        to: "muse".into(),
+        from: "cc".into(),
+        state: DeliveryState::Deliverable,
+        in_reply_to: Some(orig.into()),
+        outcome,
+    })
+}
+
+#[test]
+fn 返信の結果の状態は返信が持ち_元のタブには最新の返信の値を写す() {
+    let (_t, mut s) = fresh();
+    let order = send(&mut s, "muse", "cc", DeliveryState::Deliverable);
+    let stuck = reply_with(&mut s, T0 + 10, &order.id, Some(Outcome::Blocked)).unwrap();
+    assert_eq!(stuck.addressed.unwrap().outcome, Some(Outcome::Blocked));
+    assert_eq!(s.get(T0, &order.id).unwrap().addressed.unwrap().reply_outcome, Some(Outcome::Blocked), "元のタブに写す (D24)");
+    reply_with(&mut s, T0 + 20, &order.id, Some(Outcome::Done)).unwrap();
+    assert_eq!(s.get(T0, &order.id).unwrap().addressed.unwrap().reply_outcome, Some(Outcome::Done), "いちばん新しい返信で決める");
+    reply_with(&mut s, T0 + 30, &order.id, None).unwrap();
+    assert_eq!(s.get(T0, &order.id).unwrap().addressed.unwrap().reply_outcome, None, "最新の返信が省いたら消す");
+    reply_with(&mut s, T0 + 40, &order.id, Some(Outcome::Blocked)).unwrap();
+    let (again, _) = NoteStore::open(s.dir().to_path_buf()).unwrap();
+    assert_eq!(again.get(T0, &order.id).unwrap().addressed.unwrap().reply_outcome, Some(Outcome::Blocked), "ファイルから読み直しても同じ");
+    assert_eq!(again.get(T0, &stuck.id).unwrap().addressed.unwrap().outcome, Some(Outcome::Blocked));
+}
+
+#[test]
+fn 返信でないタブには結果の状態を付けられない() {
+    let (_t, mut s) = fresh();
+    let r = s.create_addressed(T0, Language::Markdown, HOUR, "頼み".into(), NewAddressed {
+        to: "muse".into(),
+        from: "cc".into(),
+        state: DeliveryState::Deliverable,
+        in_reply_to: None,
+        outcome: Some(Outcome::Done),
+    });
+    assert_eq!(r.unwrap_err().code, ErrorCode::InvalidArgument, "outcome は返信だけ (D24)");
+    assert!(s.list(T0).is_empty());
 }

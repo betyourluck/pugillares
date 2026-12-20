@@ -22,7 +22,7 @@ use crate::archive;
 use crate::error::{CommandError, ErrorCode};
 use crate::i18n::tr;
 use regex::RegexBuilder;
-use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, Note, USER};
+use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, Note, Outcome, USER};
 use crate::notes::Notes;
 use crate::store::{self, NewAddressed, system_now_ms};
 
@@ -44,7 +44,8 @@ content shown in the dialog runs). The output and exit code come back; if it is 
 for approval) or running, wait for the rest with get_run_result. Addressed tabs carry notes between AIs: create_note with to (an ID \
 from list_agents) addresses a tab to another AI. Depending on the user's settings the user approves it \
 before it is delivered; the addressee finds it with list_notes and reads it with read_note. To answer, call \
-create_note with to set to the original sender and in_reply_to set to the tab's id. Addressed tabs can't be \
+create_note with to set to the original sender and in_reply_to set to the tab's id, and set outcome to done or \
+blocked (if blocked, say where and why it stopped on the first line). Addressed tabs can't be \
 modified, even those addressed to user. For text the user will edit or work on (a draft, a summary), call create_note \
 without to; use to user only when you want to know the user has read it (a notice, a report). Tabs addressed to you \
 appear only after the user approves them.";
@@ -114,6 +115,10 @@ struct CreateArgs {
     /// Reply to this addressed tab (its id). to must be the original sender
     #[serde(default)]
     in_reply_to: Option<String>,
+    /// Only with in_reply_to: how the request ended, done or blocked. If blocked, say where and why it stopped on the
+    /// first line. It's your own report; pugillares doesn't check it
+    #[serde(default)]
+    outcome: Option<Outcome>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -279,10 +284,24 @@ struct AddressedView {
     in_reply_to: Option<String>,
     /// 人が確かめて届けたか (spec 07 D17)。pugillares が付け、送り手は付けられない
     approved: bool,
+    /// 返信の結果の状態 (spec 07 D24)。返信した AI の申告
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outcome: Option<Outcome>,
+    /// 元のタブに写した、いちばん新しい返信の outcome (D24)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_outcome: Option<Outcome>,
 }
 
 fn addressed_view(a: Option<Addressed>) -> Option<AddressedView> {
-    a.map(|a| AddressedView { to: a.to, from: a.from, state: a.state, in_reply_to: a.in_reply_to, approved: a.approved })
+    a.map(|a| AddressedView {
+        to: a.to,
+        from: a.from,
+        state: a.state,
+        in_reply_to: a.in_reply_to,
+        approved: a.approved,
+        outcome: a.outcome,
+        reply_outcome: a.reply_outcome,
+    })
 }
 
 /// 要求に付いた呼び手 (口が付ける — server.rs)。無ければ断る (閉じる側に倒す。口を通らない要求は無いはず)
@@ -418,7 +437,8 @@ impl PugiTools {
         description = "List the notes (tabs) that haven't expired, in tab order. Returns id, title, language, created_at_ms, \
                        expires_at_ms (both UNIX ms; expires_at_ms is null when the user keeps a pinned tab with no expiry), \
                        pinned (the user pinned the tab; pinned tabs come first) and chars. Addressed tabs also have addressed \
-                       (to, from, state: pending_approval / deliverable / rejected / read / replied, in_reply_to). Read the \
+                       (to, from, state: pending_approval / deliverable / rejected / read / replied, in_reply_to, approved, and \
+                       outcome on a reply or reply_outcome on the tab it answered: done / blocked). Read the \
                        content with read_note.",
         annotations(read_only_hint = true)
     )]
@@ -489,7 +509,7 @@ impl PugiTools {
                        24h). With to, the tab is addressed to another AI (an ID from list_agents) or to user: it may wait for \
                        the user's approval (state pending_approval) before the addressee can see it, and its content can't be \
                        changed afterwards, even when addressed to user. For text the user will edit (a draft, a summary), call it without \
-                       to. To reply to an addressed tab, set to to its sender and in_reply_to to its id. \
+                       to. To reply to an addressed tab, set to to its sender, in_reply_to to its id and outcome to done or blocked. \
                        Returns the new note's id, title, expires_at_ms and, for addressed tabs, state.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]
@@ -509,7 +529,7 @@ impl PugiTools {
                 "this key has no ID, so it can't create addressed tabs; ask the user to turn it into an ID in Settings → MCP",
             ))),
             (Some(to), Some(from)) => self.addressed_state(&to).and_then(|state| {
-                let a = NewAddressed { to, from: from.to_owned(), state, in_reply_to: args.in_reply_to };
+                let a = NewAddressed { to, from: from.to_owned(), state, in_reply_to: args.in_reply_to, outcome: args.outcome };
                 self.notes.store().create_addressed(system_now_ms(), language, duration_ms, args.content, a)
             }),
         };

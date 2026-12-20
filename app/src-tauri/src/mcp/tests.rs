@@ -241,6 +241,8 @@ async fn twelve_tools_and_only_the_creators_replace_and_run_write() {
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
     assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");
+    assert!(schema.contains(r#""blocked""#), "結果の状態の選択肢も (D24): {schema}");
+    assert!(super::tools::INSTRUCTIONS.contains("outcome"), "案内にも返信の結果の状態を");
     // 利用者が手を入れる文は to なしで — 宛先付きタブは to: user でも書き換えられない (spec 07 D25)
     let desc = create.description.as_deref().unwrap_or("");
     let to_doc = create.input_schema.get("properties").and_then(|p| p.get("to")).and_then(|t| t.get("description")).and_then(|d| d.as_str()).unwrap_or("");
@@ -1007,6 +1009,19 @@ async fn an_addressed_tab_waits_for_approval_then_reaches_only_its_addressee_and
     assert!(err(&call(&muse, "read_note", json!({ "id": reply["id"] })).await).starts_with("not_found: "), "返信も承認されるまで宛先から見えない");
     let r = ok(&call(&cc, "read_note", json!({ "id": reply["id"] })).await);
     assert_eq!(r["addressed"], json!({ "to": "muse", "from": "cc", "state": "pending_approval", "in_reply_to": id, "approved": false }), "送り手として見える");
+
+    // 返信の結果の状態 (D24): 返信だけが持ち、元のタブには最新の返信の値が写る
+    let e = err(&call(&cc, "create_note", json!({ "content": "x", "to": "muse", "outcome": "done" })).await);
+    assert!(e.starts_with("invalid_argument: "), "返信でないタブには付けられない: {e}");
+    let stuck = ok(&call(&cc, "create_note", json!({ "content": "テストの所で止まった\n詳しく", "to": "muse", "in_reply_to": id, "outcome": "blocked" })).await);
+    let s = ok(&call(&cc, "read_note", json!({ "id": stuck["id"] })).await);
+    assert_eq!(s["addressed"]["outcome"], "blocked");
+    let back = ok(&call(&muse, "read_note", json!({ "id": id })).await);
+    assert_eq!(back["addressed"]["reply_outcome"], "blocked", "送り手は本文を読まずに止まったと分かる");
+    let listed = ok(&call(&muse, "list_notes", json!({})).await);
+    let orig = listed["notes"].as_array().unwrap().iter().find(|n| n["id"] == id.as_str()).unwrap();
+    assert_eq!(orig["addressed"]["reply_outcome"], "blocked", "list_notes にも");
+    assert!(r["addressed"].get("outcome").is_none(), "省いた返信には出さない");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1142,7 +1157,7 @@ fn addressed(h: &Harness, from: &str, to: &str, state: DeliveryState, content: &
             to: to.into(),
             from: from.into(),
             state,
-            in_reply_to: None,
+            in_reply_to: None, outcome: None,
         })
         .unwrap()
 }
@@ -1226,6 +1241,14 @@ async fn events_sends_unread_tabs_then_every_state_change_of_tabs_to_that_id_onl
     ok(&call(&cc, "create_note", json!({ "content": "結果", "to": "muse", "in_reply_to": id })).await);
     assert_eq!(sse.event().await, json!({ "tab_id": id, "to": "cc", "from": "muse", "state": "replied", "approved": true }));
     sse.quiet(Duration::from_millis(300)).await;
+
+    // 返信の結果の状態も載せる (D24) — 受け手は本文を読まずに止まったと分かる
+    let ask = addressed(&h, "cc", "muse", DeliveryState::Deliverable, "頼み");
+    let back = ok(&call(&muse, "create_note", json!({ "content": "止まった", "to": "cc", "in_reply_to": ask.id, "outcome": "blocked" })).await);
+    let back_id = back["id"].as_str().unwrap().to_owned();
+    sse.quiet(Duration::from_millis(300)).await;
+    h.notes.store().approve_addressed(system_now_ms(), &back_id).unwrap();
+    assert_eq!(sse.event().await, json!({ "tab_id": back_id, "to": "cc", "from": "muse", "state": "deliverable", "approved": true, "outcome": "blocked" }));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1278,7 +1301,7 @@ async fn an_id_that_made_30_addressed_tabs_in_the_last_hour_is_refused_and_the_s
     let now = system_now_ms();
     let mut ids = Vec::new();
     for _ in 0..crate::store::ADDRESSED_PER_HOUR {
-        let a = NewAddressed { to: "muse".into(), from: "cc".into(), state: DeliveryState::Deliverable, in_reply_to: None };
+        let a = NewAddressed { to: "muse".into(), from: "cc".into(), state: DeliveryState::Deliverable, in_reply_to: None, outcome: None };
         ids.push(h.notes.store().create_addressed(now, Language::Markdown, 3_600_000, "# 指令\nx".into(), a).unwrap().id);
     }
     let (server, _) = h.server().await;

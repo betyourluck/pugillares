@@ -346,6 +346,7 @@
     "done": "完了"
   },
   "addressed": {
+    "blocked": "{state}・行き詰まり",
     "you": "あなた",
     "badge": "宛先: {from} → {to}（{state}）",
     "state": {

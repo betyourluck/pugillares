@@ -314,6 +314,10 @@ select {
   color: var(--danger-color);
   text-decoration: line-through;
 }
+/* 行き詰まった返信 (spec 07 D24): 琥珀の字だけ — 承認待ち (琥珀の地)・却下 (赤の取り消し線) と見分ける */
+.tab-addressed.blocked {
+  color: var(--warning-color);
+}
 
 .tab-close {
   border: none;

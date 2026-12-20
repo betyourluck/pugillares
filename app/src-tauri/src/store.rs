@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::archive::{self, ArchiveResult};
 use crate::error::{CommandError, ErrorCode};
 use crate::i18n::tr;
-use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note, USER};
+use crate::note::{self, Addressed, DeliveryState, FormState, FormStatus, Language, NOTE_FILE_VERSION, Note, Outcome, USER};
 
 const BROKEN_SUFFIX: &str = ".json.broken";
 
@@ -32,6 +32,8 @@ pub struct NewAddressed {
     pub state: DeliveryState,
     /// 返信の元のタブ (D12)。元が from 宛てで、to が元の送り手でなければ断る
     pub in_reply_to: Option<String>,
+    /// 返信の結果の状態 (D24)。返信した AI の申告。in_reply_to が無ければ断る
+    pub outcome: Option<Outcome>,
 }
 
 /// 往復の上限 (spec 07 D20)。送り手の ID ごとに、直近 1 時間に作れる宛先付きタブの数
@@ -482,6 +484,9 @@ impl NoteStore {
         if a.to == a.from {
             return Err(CommandError::invalid(tr("自分宛てには送れません", "can't send a note to yourself")));
         }
+        if a.outcome.is_some() && a.in_reply_to.is_none() {
+            return Err(CommandError::invalid(tr("結果の状態 (outcome) は返信 (in_reply_to) にだけ付けられます", "outcome is only for replies (in_reply_to)")));
+        }
         if let Some(orig) = &a.in_reply_to {
             let back_to = self.reply_target(now_ms, orig, &a.from)?;
             if back_to != a.to {
@@ -502,10 +507,15 @@ impl NoteStore {
             read_at_ms: None,
             in_reply_to: a.in_reply_to.clone(),
             approved,
+            outcome: a.outcome,
+            reply_outcome: None,
         });
         self.put(n.clone())?;
         if let Some(orig) = &a.in_reply_to {
+            let outcome = a.outcome;
             self.change_addressed(now_ms, orig, |a, now| {
+                // いちばん新しい返信の結果の状態を写す (D24 — 省いた返信なら消す)
+                a.reply_outcome = outcome;
                 if a.state != DeliveryState::Replied {
                     if a.read_at_ms.is_none() {
                         a.read_at_ms = Some(now);
@@ -587,7 +597,7 @@ impl NoteStore {
         if n.hidden_from_ai {
             return Err(CommandError::invalid(tr("AI に読ませないタブは送れません (印を外してから)", "tabs hidden from AI can't be sent")));
         }
-        let a = NewAddressed { to: to.to_owned(), from: USER.to_owned(), state: DeliveryState::Deliverable, in_reply_to: None };
+        let a = NewAddressed { to: to.to_owned(), from: USER.to_owned(), state: DeliveryState::Deliverable, in_reply_to: None, outcome: None };
         self.create_addressed(now_ms, n.language, n.duration_ms, n.content, a)
     }
 

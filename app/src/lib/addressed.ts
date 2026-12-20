@@ -1,5 +1,5 @@
 // 宛先付きタブ (spec 07) の画面の決まり。札の字と、確認の窓の列
-import type { Addressed, DeliveryState, Note } from './types';
+import type { Addressed, Note } from './types';
 
 /** 利用者の名前 (spec 07 D11)。Rust の note::USER と同じ */
 export const USER = 'user';
@@ -11,9 +11,15 @@ export function badgeText(a: Pick<Addressed, 'from' | 'to'>): string {
   return `${a.from}→${a.to}`;
 }
 
-/** 状態の記号。既読は ✓、返信ありは ↩ (承認待ち・却下は色で見せる) */
-export function badgeMark(state: DeliveryState): string {
-  return state === 'read' ? '✓' : state === 'replied' ? '↩' : '';
+/** 行き詰まった返信か (spec 07 D24): 返信のタブ自身が blocked か、返信ありの元のタブで最新の返信が blocked */
+export function isBlocked(a: Pick<Addressed, 'state' | 'outcome' | 'reply_outcome'>): boolean {
+  return a.outcome === 'blocked' || (a.state === 'replied' && a.reply_outcome === 'blocked');
+}
+
+/** 状態の記号。行き詰まりは ⚠ (D24)、既読は ✓、返信ありは ↩ (承認待ち・却下は色で見せる) */
+export function badgeMark(a: Pick<Addressed, 'state' | 'outcome' | 'reply_outcome'>): string {
+  if (isBlocked(a)) return '⚠';
+  return a.state === 'read' ? '✓' : a.state === 'replied' ? '↩' : '';
 }
 
 /** ID を消す前に数えるタブ (spec 07 D7)。未読・既読と返信あり・却下 (宛先がその ID)、その ID が送ったもの */

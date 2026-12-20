@@ -1,5 +1,5 @@
 //! 通知の口 (data_contract McpEvents — spec 07 D15・D16)。`GET /events` に ON の ID の鍵でつなぐと、その ID 宛ての宛先付きタブの
-//! 状態を SSE で流す。つないだらまず未読 (届けてよい) を全部、その後は状態が変わるたびに。イベントは `{ tab_id, to, from, state, approved }` だけ
+//! 状態を SSE で流す。つないだらまず未読 (届けてよい) を全部、その後は状態が変わるたびに。イベントは `{ tab_id, to, from, state, approved, outcome? }` だけ
 //! (題も本文も入れない — 宛先が read_note で読む)。15 秒ごとに心拍のコメント行。
 //!
 //! 守りは `/mcp` と同じ順 (パス → 鍵 → Host → Origin) を自分で見る (rmcp を通らないため)。Host の比べ方は rmcp と同じ
@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use super::Caller;
 use super::agents::Agents;
 use super::server::{Body, plain};
-use crate::note::DeliveryState;
+use crate::note::{DeliveryState, Outcome};
 use crate::notes::Notes;
 use crate::store::system_now_ms;
 
@@ -45,6 +45,9 @@ struct Event<'a> {
     state: DeliveryState,
     /// 人が確かめて届けたか (spec 07 D17)。受け手は本文を読む前に、自動で進めるか止まるかを決められる
     approved: bool,
+    /// 返信の結果の状態 (spec 07 D24)。返信で付いているときだけ
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outcome: Option<Outcome>,
 }
 
 /// 購読の帳面 (口 1 つに 1 つ)。ID ごとに今の購読の番号と止める合図
@@ -160,17 +163,17 @@ async fn run(id: String, n: u64, stop: CancellationToken, tx: mpsc::Sender<Bytes
 /// その ID 宛てで見えるタブを数え直し、前に送った状態と違うものを送る。初回は未読だけ送り、ほかは送ったことにする (届くのは最大 1 回)。
 /// 送れなければ (受け手が去った・詰まった) false
 fn rescan(id: &str, notes: &Notes, sent: &mut HashMap<String, DeliveryState>, tx: &mpsc::Sender<Bytes>, first: bool) -> bool {
-    let now: Vec<(String, String, DeliveryState, bool)> = notes
+    let now: Vec<(String, String, DeliveryState, bool, Option<Outcome>)> = notes
         .store()
         .list_for_agent(system_now_ms(), id)
         .into_iter()
-        .filter_map(|n| n.addressed.filter(|a| a.to == id).map(|a| (n.id, a.from, a.state, a.approved)))
+        .filter_map(|n| n.addressed.filter(|a| a.to == id).map(|a| (n.id, a.from, a.state, a.approved, a.outcome)))
         .collect();
     let mut seen = HashMap::with_capacity(now.len());
-    for (tab_id, from, state, approved) in now {
+    for (tab_id, from, state, approved, outcome) in now {
         let changed = sent.get(&tab_id) != Some(&state);
         if changed && (!first || state == DeliveryState::Deliverable) {
-            let e = Event { tab_id: &tab_id, to: id, from: &from, state, approved };
+            let e = Event { tab_id: &tab_id, to: id, from: &from, state, approved, outcome };
             let line = format!("event: addressed\ndata: {}\n\n", serde_json::to_string(&e).unwrap_or_default());
             if !send(tx, Bytes::from(line)) {
                 return false;

@@ -346,6 +346,7 @@
     "done": "Done"
   },
   "addressed": {
+    "blocked": "{state}, blocked",
     "you": "you",
     "badge": "Addressed: {from} → {to} ({state})",
     "state": {

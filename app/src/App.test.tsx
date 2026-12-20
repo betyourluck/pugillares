@@ -2034,6 +2034,15 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     api.markAddressedRead.mockImplementation(async (id: string) => ({ ...reply, id, addressed: { ...reply.addressed!, state: 'read', read_at_ms: 10 } }));
     noteAdded!(reply);
     await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc↩'));
+    // 行き詰まった返信が来たら元のタブは ⚠、後で done が来たら ↩ に戻る (D24 — 最新の返信で決める)
+    const stuck = at('7a8f2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '止まった', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 11, in_reply_to: sent.id, outcome: 'blocked' }, 10);
+    noteAdded!(stuck);
+    await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc⚠'));
+    expect(tab.querySelector('.tab-addressed')?.classList.contains('blocked')).toBe(true);
+    expect(tab.querySelector('.tab-addressed')?.getAttribute('aria-label')).toContain('行き詰まり');
+    const done = at('7a8f3c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', 'できた', { from: 'cc', to: 'user', state: 'deliverable', state_changed_at_ms: 12, in_reply_to: sent.id, outcome: 'done' }, 11);
+    noteAdded!(done);
+    await waitFor(() => expect(tab.querySelector('.tab-addressed')?.textContent).toBe('→cc↩'));
   });
 
   it('確認の窓の外を押しても断らない。焦点は窓から出さない — 外へ出たら「断る」へ戻り、前の窓に答えた後も次の窓に残る (D9 の画面の作り)', async () => {

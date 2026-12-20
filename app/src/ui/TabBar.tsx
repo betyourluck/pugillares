@@ -12,7 +12,7 @@ import { platform } from '../lib/platform';
 import { WindowControls } from './WindowControls';
 import { TabMenu, type TabAction } from './TabMenu';
 import { noteTitle, t } from '../i18n';
-import { badgeMark, badgeText, USER } from '../lib/addressed';
+import { badgeMark, badgeText, isBlocked, USER } from '../lib/addressed';
 
 /** 長押しでメニューを出すまで */
 const LONG_PRESS_MS = 500;
@@ -55,7 +55,8 @@ interface Props {
 /** 宛先付きタブの説明 (spec 07)。利用者は「あなた」 */
 export function addressedLabel(a: NonNullable<Note['addressed']>): string {
   const who = (x: string) => (x === USER ? t('addressed.you') : x);
-  return t('addressed.badge', { from: who(a.from), to: who(a.to), state: t(`addressed.state.${a.state}`) });
+  const state = t(`addressed.state.${a.state}`);
+  return t('addressed.badge', { from: who(a.from), to: who(a.to), state: isBlocked(a) ? t('addressed.blocked', { state }) : state });
 }
 
 /** タブの説明。フォーム (spec 04) は今の状態を添える */
@@ -253,9 +254,9 @@ export function TabBar({
             )}
             {/* 宛先付きタブの札 (spec 07): 相手と状態。固定した細いタブには出さない (吹き出しにある) */}
             {n.addressed && !n.pinned && (
-              <span className={`tab-addressed ${n.addressed.state}`} aria-label={addressedLabel(n.addressed)}>
+              <span className={`tab-addressed ${n.addressed.state}${isBlocked(n.addressed) ? ' blocked' : ''}`} aria-label={addressedLabel(n.addressed)}>
                 {badgeText(n.addressed)}
-                {badgeMark(n.addressed.state)}
+                {badgeMark(n.addressed)}
               </span>
             )}
             {/* 消える 15 分前の火 (spec 01 D37)。固定した細いタブでは 📌 の代わり */}
