@@ -284,3 +284,35 @@ fn 利用者がタブを閉じればその分は数から外れる() {
     s.delete(&ids[5]).unwrap();
     send_at(&mut s, T0 + 100, "cc", "muse", DeliveryState::Deliverable).expect("今あるタブから数える");
 }
+
+#[test]
+fn 宛先付きタブの写しは宛先なしで書けて_元のタブはそのまま() {
+    let (_t, mut s) = fresh();
+    let to_user = send(&mut s, "muse", USER, DeliveryState::Deliverable);
+    s.set_language(T0, &to_user.id, Language::Python).unwrap_err();
+    let copy = s.copy_note(T0 + 5, &to_user.id, 6 * HOUR).unwrap();
+    assert_ne!(copy.id, to_user.id);
+    assert_eq!((copy.content.as_str(), copy.language, copy.duration_ms, copy.created_at_ms), (to_user.content.as_str(), Language::Markdown, 6 * HOUR, T0 + 5));
+    assert!(copy.addressed.is_none() && !copy.pinned && !copy.no_expiry, "宛先・固定・期限なしは写さない (D25)");
+    s.update_content(T0 + 6, &copy.id, "直した".into()).expect("写しは書ける");
+    assert_eq!(s.list(T0).last().unwrap().id, copy.id, "末尾に足す");
+    let orig = s.get(T0, &to_user.id).unwrap();
+    assert_eq!(orig.content, to_user.content, "元は凍結のまま (D4)");
+    assert_eq!(orig.addressed.unwrap().state, DeliveryState::Deliverable, "写しを開いても元は既読にしない (D25)");
+    // 状態は問わない — 断ったタブも写して直せる
+    let rejected = send(&mut s, "muse", "cc", DeliveryState::PendingApproval);
+    s.reject_addressed(T0 + 1, &rejected.id).unwrap();
+    assert!(s.copy_note(T0 + 2, &rejected.id, HOUR).is_ok());
+}
+
+#[test]
+fn 写しはai_に読ませない印を持ち_宛先なしやフォームのタブは写さない() {
+    let (_t, mut s) = fresh();
+    let secret = send(&mut s, "muse", USER, DeliveryState::Deliverable);
+    s.set_hidden_from_ai(T0, &secret.id, true).unwrap();
+    assert!(s.copy_note(T0, &secret.id, HOUR).unwrap().hidden_from_ai, "印の付いたタブの写しが AI に読めると印と食い違う");
+    let plain = s.create_with_content(T0, Language::Plaintext, HOUR, "ふつう".into()).unwrap();
+    assert_eq!(s.copy_note(T0, &plain.id, HOUR).unwrap_err().code, ErrorCode::InvalidArgument, "宛先付きタブだけ (D25)");
+    assert!(s.copy_note(T0, "nope", HOUR).is_err());
+    assert_eq!(s.copy_note(T0, &secret.id, 0).unwrap_err().code, ErrorCode::InvalidArgument, "保持期間は選べる値だけ");
+}

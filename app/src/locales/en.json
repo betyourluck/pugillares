@@ -215,7 +215,8 @@
     "showToAi": "Show to AI",
     "hideFromAi": "Hide from AI",
     "export": "Export to file",
-    "sendTo": "Send to an AI…"
+    "sendTo": "Send to an AI…",
+    "copy": "Open an editable copy"
   },
   "editorMenu": {
     "label": "Editor menu",

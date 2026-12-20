@@ -236,6 +236,14 @@ fn send_note_to_agent(state: State<'_, AppState>, id: String, to: String) -> Res
     Ok(n)
 }
 
+/// タブのメニューの「編集できる写しを開く」(spec 07 D25)。宛先付きタブの写しを宛先なしで末尾に足す
+#[tauri::command]
+fn copy_note(state: State<'_, AppState>, id: String, duration_ms: i64) -> Result<Note, CommandError> {
+    let n = state.notes.store().copy_note(system_now_ms(), &id, duration_ms)?;
+    state.notes.wake.notify_one();
+    Ok(n)
+}
+
 /// 利用者宛てのタブを開いた (D11 の 3)
 #[tauri::command]
 fn mark_addressed_read(state: State<'_, AppState>, id: String) -> Result<Note, CommandError> {
@@ -666,6 +674,7 @@ pub fn run() {
             archive_note,
             export_note,
             open_dropped_file,
+            copy_note,
             list_archives,
             restore_archive,
             open_archive_folder,

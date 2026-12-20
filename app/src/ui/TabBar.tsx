@@ -333,6 +333,7 @@ export function TabBar({
           y={menu.y}
           pinned={!!notes.find((n) => n.id === menu.id)?.pinned}
           hiddenFromAi={menuHiddenFromAi(notes, menu.id)}
+          addressed={!!notes.find((n) => n.id === menu.id)?.addressed}
           ctrlS={ctrlS}
           disabled={menuDisabled(notes, menu.id, canReopen)}
           onAction={(action) => onTabAction(action, menu.id)}

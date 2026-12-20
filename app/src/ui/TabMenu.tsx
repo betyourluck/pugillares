@@ -4,7 +4,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../i18n';
 import type { CtrlSAction } from '../lib/prefs';
 
-export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'export' | 'sendTo' | 'reopen';
+export type TabAction = 'pin' | 'unpin' | 'hideFromAi' | 'showToAi' | 'close' | 'closeOthers' | 'closeRight' | 'closeAll' | 'archive' | 'export' | 'sendTo' | 'copy' | 'reopen';
 
 const MOD = platform === 'mac' ? '⌘' : 'Ctrl+';
 const SHIFT_MOD = platform === 'mac' ? '⇧⌘' : 'Ctrl+Shift+';
@@ -18,8 +18,11 @@ const UNPIN: MenuItem<TabAction> = { action: 'unpin', get label() { return t('ta
 const HIDE: MenuItem<TabAction> = { action: 'hideFromAi', get label() { return t('tabMenu.hideFromAi'); } };
 const SHOW: MenuItem<TabAction> = { action: 'showToAi', get label() { return t('tabMenu.showToAi'); } };
 
+/** 宛先付きタブにだけ出す: 編集できる写しを開く (spec 07 D25 — 元のタブは凍結のまま) */
+const COPY: MenuItem<TabAction> = { action: 'copy', get label() { return t('tabMenu.copy'); } };
+
 /** Ctrl+S の印は、設定で選んだ側 (アーカイブか書き出し — spec 01 D38 の 3 回目) にだけ付ける */
-const rest = (ctrlS: CtrlSAction): readonly (readonly MenuItem<TabAction>[])[] => [
+const rest = (ctrlS: CtrlSAction, addressed: boolean): readonly (readonly MenuItem<TabAction>[])[] => [
   [
     { action: 'close', get label() { return t('tabMenu.close'); }, keys: `${MOD}W`, aria: `${ARIA_MOD}+W` },
     { action: 'closeOthers', get label() { return t('tabMenu.closeOthers'); } },
@@ -31,6 +34,7 @@ const rest = (ctrlS: CtrlSAction): readonly (readonly MenuItem<TabAction>[])[] =
     { action: 'export', get label() { return t('tabMenu.export'); }, ...(ctrlS === 'export' ? CTRL_S : {}) },
     // 写しを宛先付きタブにして AI へ (spec 07 D11 の 1)
     { action: 'sendTo', get label() { return t('tabMenu.sendTo'); } },
+    ...(addressed ? [COPY] : []),
     { action: 'reopen', get label() { return t('tabMenu.reopen'); }, keys: `${SHIFT_MOD}T`, aria: `${ARIA_MOD}+Shift+T` },
   ],
 ];
@@ -42,6 +46,8 @@ interface Props {
   pinned: boolean;
   /** 押したタブを AI に読ませないか。null ならその項目を出さない (フォームのタブ) */
   hiddenFromAi: boolean | null;
+  /** 押したタブが宛先付きか。そうなら「編集できる写しを開く」を出す */
+  addressed: boolean;
   /** Ctrl+S の動き。メニューのキーの印をその側に付ける */
   ctrlS: CtrlSAction;
   /** 効かない項目 (灰色にする) */
@@ -50,8 +56,8 @@ interface Props {
   onDismiss(): void;
 }
 
-export function TabMenu({ pinned, hiddenFromAi, ctrlS, ...props }: Props) {
+export function TabMenu({ pinned, hiddenFromAi, addressed, ctrlS, ...props }: Props) {
   const head = [pinned ? UNPIN : PIN];
   if (hiddenFromAi !== null) head.push(hiddenFromAi ? SHOW : HIDE);
-  return <ContextMenu label={t('tabMenu.label')} groups={[head, ...rest(ctrlS)]} {...props} />;
+  return <ContextMenu label={t('tabMenu.label')} groups={[head, ...rest(ctrlS, addressed)]} {...props} />;
 }

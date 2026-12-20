@@ -591,6 +591,17 @@ impl NoteStore {
         self.create_addressed(now_ms, n.language, n.duration_ms, n.content, a)
     }
 
+    /// 宛先付きタブの編集できる写しを末尾に作る (spec 07 D25)。本文・言語・AI に読ませない印を写し、宛先・固定・期限なしは写さない。
+    /// 元のタブは変えない (既読にもしない)。状態は問わない。宛先付きでないメモは invalid_argument
+    pub fn copy_note(&mut self, now_ms: i64, id: &str, duration_ms: i64) -> Result<Note, CommandError> {
+        let n = self.live(now_ms, id)?.clone();
+        if n.addressed.is_none() {
+            return Err(CommandError::invalid(tr("写しを開けるのは宛先付きタブだけです", "only addressed tabs can be copied")));
+        }
+        // 印は 1 回の書き込みで付ける (書いた後に付けると、その間 AI に読める写しがファイルに残る)
+        self.append_with(now_ms, n.language, duration_ms, n.content, n.hidden_from_ai)
+    }
+
     /// 返信の元のタブを確かめ、返信の宛先 (元の送り手) を返す (D12)。元が replier 宛てで replier から見えなければ無い id と同じ
     fn reply_target(&self, now_ms: i64, orig: &str, replier: &str) -> Result<String, CommandError> {
         let n = if replier == USER { self.get_for_ai(now_ms, orig)? } else { self.get_for_agent(now_ms, replier, orig)? };
@@ -629,6 +640,11 @@ impl NoteStore {
 
     /// 末尾に新しいメモを足す (create と restore_archive)
     fn append(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String) -> Result<Note, CommandError> {
+        self.append_with(now_ms, language, duration_ms, content, false)
+    }
+
+    /// append に AI に読ませない印を付けて (copy_note — spec 07 D25)
+    fn append_with(&mut self, now_ms: i64, language: Language, duration_ms: i64, content: String, hidden_from_ai: bool) -> Result<Note, CommandError> {
         check_duration(duration_ms)?;
         let order = self.notes.values().map(|n| n.order + 1).max().unwrap_or(0);
         let n = Note {
@@ -641,7 +657,7 @@ impl NoteStore {
             duration_ms,
             order,
             pinned: false,
-            hidden_from_ai: false,
+            hidden_from_ai,
             no_expiry: false,
             counted_from_ms: None,
             form: None,

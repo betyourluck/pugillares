@@ -241,6 +241,12 @@ async fn twelve_tools_and_only_the_creators_replace_and_run_write() {
     let create = tools.iter().find(|t| t.name == "create_note").unwrap();
     let schema = serde_json::to_string(&create.input_schema).unwrap();
     assert!(schema.contains(r#""7d""#) && schema.contains("plaintext"), "保持期間と言語の選択肢を Schema に載せる: {schema}");
+    // 利用者が手を入れる文は to なしで — 宛先付きタブは to: user でも書き換えられない (spec 07 D25)
+    let desc = create.description.as_deref().unwrap_or("");
+    let to_doc = create.input_schema.get("properties").and_then(|p| p.get("to")).and_then(|t| t.get("description")).and_then(|d| d.as_str()).unwrap_or("");
+    for (place, text) in [("instructions", super::tools::INSTRUCTIONS), ("create_note", desc), ("to", to_doc)] {
+        assert!(text.contains("without to"), "{place} に「利用者が手を入れる文は to なしで」: {text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

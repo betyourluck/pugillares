@@ -75,6 +75,8 @@ export const api = {
   rejectAddressedNote: (id: string) => invoke<Note>('reject_addressed_note', { id }),
   /** タブの写しを宛先付きにして送る (spec 07 D11 の 1) */
   sendNoteToAgent: (id: string, to: string) => invoke<Note>('send_note_to_agent', { id, to }),
+  /** 宛先付きタブの編集できる写し (spec 07 D25)。宛先なしで末尾に */
+  copyNote: (id: string, durationMs: number) => invoke<Note>('copy_note', { id, durationMs }),
   /** 利用者宛てのタブを開いた (spec 07 D11 の 3) */
   markAddressedRead: (id: string) => invoke<Note>('mark_addressed_read', { id }),
   /** AI の操作で宛先付きタブの状態が変わった (data_contract events.addressed_changed) */

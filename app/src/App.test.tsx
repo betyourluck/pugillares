@@ -97,6 +97,7 @@ const { api } = vi.hoisted(() => ({
     approveAddressedNote: vi.fn(),
     rejectAddressedNote: vi.fn(),
     sendNoteToAgent: vi.fn(),
+    copyNote: vi.fn(),
     markAddressedRead: vi.fn(),
     onAddressedChanged: vi.fn(),
     onAddressedRateLimited: vi.fn(),
@@ -2234,6 +2235,26 @@ describe('宛先付きタブ (spec 07 P1 の 2 回目)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '設定を開く' }));
     expect(await screen.findByRole('region', { name: '設定' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('宛先付きタブのメニューの「編集できる写しを開く」: 宛先なしの写しを末尾に作って切り替え、元は既読にしない (D25)', async () => {
+    const toMe = at('7c9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', '下書き', { from: 'muse', to: 'user', state: 'deliverable', state_changed_at_ms: 0 }, 2);
+    api.listNotes.mockResolvedValue([note, toMe]);
+    api.copyNote.mockImplementation(async (_id: string, duration_ms: number) => ({ ...toMe, id: '7d9e2c1a-1b2c-4d3e-8f90-a1b2c3d4e5f6', order: 3, duration_ms, addressed: undefined }));
+    start();
+    const tab = await screen.findByRole('tab', { name: /下書き/ });
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /見出し/ }), { clientX: 40, clientY: 12 });
+    expect(within(screen.getByRole('menu', { name: 'タブのメニュー' })).queryByRole('menuitem', { name: '編集できる写しを開く' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'タブのメニュー' }), { key: 'Escape' });
+    fireEvent.contextMenu(tab, { clientX: 40, clientY: 12 });
+    fireEvent.click(within(screen.getByRole('menu', { name: 'タブのメニュー' })).getByRole('menuitem', { name: '編集できる写しを開く' }));
+    await waitFor(() => expect(api.copyNote).toHaveBeenCalledWith(toMe.id, expect.any(Number)));
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    const copy = screen.getAllByRole('tab')[2];
+    expect(copy.querySelector('.tab-addressed')).toBeNull();
+    await waitFor(() => expect(copy.getAttribute('aria-selected')).toBe('true'));
+    expect(tab.querySelector('.tab-addressed')?.textContent).toBe('muse→');
+    expect(api.markAddressedRead).not.toHaveBeenCalled();
   });
 
   it('利用者宛ての届けてよいタブは、今のタブになったら既読にする。1 回だけ (D11 の 3)', async () => {

@@ -45,7 +45,9 @@ for approval) or running, wait for the rest with get_run_result. Addressed tabs 
 from list_agents) addresses a tab to another AI. Depending on the user's settings the user approves it \
 before it is delivered; the addressee finds it with list_notes and reads it with read_note. To answer, call \
 create_note with to set to the original sender and in_reply_to set to the tab's id. Addressed tabs can't be \
-modified. Tabs addressed to you appear only after the user approves them.";
+modified, even those addressed to user. For text the user will edit or work on (a draft, a summary), call create_note \
+without to; use to user only when you want to know the user has read it (a notice, a report). Tabs addressed to you \
+appear only after the user approves them.";
 
 /// get_form_result が待つ長さの上限 (data_contract McpTools.form_limits.wait_seconds_max)
 const WAIT_MAX_SECONDS: u64 = 240;
@@ -105,7 +107,8 @@ struct CreateArgs {
     /// Keep time. Defaults to 24h. For an addressed tab it counts from when the addressee first reads it (unread tabs disappear after 7 days)
     #[serde(default)]
     duration: Option<DurationArg>,
-    /// Address the tab to this ID (from list_agents), or to user
+    /// Address the tab to this ID (from list_agents), or to user. Addressed tabs are read-only, so create text the user
+    /// will edit without to; use user only when you want to know the user has read it
     #[serde(default)]
     to: Option<String>,
     /// Reply to this addressed tab (its id). to must be the original sender
@@ -485,7 +488,8 @@ impl PugiTools {
                        replace text inside an existing note, use replace_in_note. The note disappears after duration (default \
                        24h). With to, the tab is addressed to another AI (an ID from list_agents) or to user: it may wait for \
                        the user's approval (state pending_approval) before the addressee can see it, and its content can't be \
-                       changed afterwards. To reply to an addressed tab, set to to its sender and in_reply_to to its id. \
+                       changed afterwards, even when addressed to user. For text the user will edit (a draft, a summary), call it without \
+                       to. To reply to an addressed tab, set to to its sender and in_reply_to to its id. \
                        Returns the new note's id, title, expires_at_ms and, for addressed tabs, state.",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
     )]

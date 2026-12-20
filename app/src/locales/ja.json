@@ -215,7 +215,8 @@
     "showToAi": "AI に読ませる",
     "hideFromAi": "AI に読ませない",
     "export": "ファイルに書き出す",
-    "sendTo": "宛先を付けて送る…"
+    "sendTo": "宛先を付けて送る…",
+    "copy": "編集できる写しを開く"
   },
   "editorMenu": {
     "label": "エディタのメニュー",

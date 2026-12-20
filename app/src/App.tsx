@@ -609,6 +609,19 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     }
   };
 
+  /** 宛先付きタブの編集できる写しを末尾に開き、そこへ切り替える (spec 07 D25)。元は凍結のまま・既読にしない。保持期間は元に合わせて表の値へ */
+  const copyNote = async (id: string) => {
+    const src = notesRef.current.find((n) => n.id === id);
+    if (!src) return;
+    try {
+      const n = await api.copyNote(id, newDuration(src.duration_ms, prefsRef.current.durations));
+      setNotes((ns) => [...ns, n]);
+      switchTo(n);
+    } catch (e) {
+      fail(errorText(e));
+    }
+  };
+
   /** タブのメニュー (spec 01 D26)。id は押したタブ。まとめて閉じる 3 つは固定したタブを残す (D36) */
   const onTabAction = (action: TabAction, id: string) => {
     const ids = notesRef.current.map((n) => n.id);
@@ -624,6 +637,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     else if (action === 'archive') void archiveNote(id);
     else if (action === 'export') void exportNote(id);
     else if (action === 'sendTo') setSendFrom(id);
+    else if (action === 'copy') void copyNote(id);
     else void restoreClosed();
   };
 
