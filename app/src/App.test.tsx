@@ -51,6 +51,7 @@ const { api } = vi.hoisted(() => ({
     listArchives: vi.fn(),
     restoreArchive: vi.fn(),
     openArchiveFolder: vi.fn(),
+    openUrl: vi.fn(async () => null),
     benchReady: vi.fn(async (_marks: Record<string, number>) => {}),
     windowReady: vi.fn(async () => {}),
     hideWindow: vi.fn(async () => {}),
@@ -947,6 +948,36 @@ describe('App', () => {
     target.scrollIntoView = scroll;
     fireEvent.click(link);
     expect(scroll).toHaveBeenCalled();
+  });
+
+  it('プレビューの http・https のリンクは既定のブラウザで開く。画面は移らず、中クリックも同じ。ほかのリンクは何もしない (spec 01 D40)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '[表](https://example.com/a?b=1&c=2) と https://example.org/x と [便り](mailto:a@example.com)' } });
+    const links = await waitFor(
+      () => {
+        const l = [...container.querySelectorAll<HTMLElement>('.preview a')];
+        expect(l).toHaveLength(3);
+        return l;
+      },
+      { timeout: 5000 },
+    );
+    // 文と行き先が違っても、押す前に分かる
+    expect(links[0].title).toBe('https://example.com/a?b=1&c=2');
+    vi.mocked(api.openUrl).mockClear();
+    expect(fireEvent.click(links[0])).toBe(false);
+    expect(api.openUrl).toHaveBeenLastCalledWith('https://example.com/a?b=1&c=2');
+    expect(fireEvent(links[1], new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))).toBe(false);
+    expect(api.openUrl).toHaveBeenLastCalledWith('https://example.org/x');
+    // 右クリック (auxclick の button 2) では開かない
+    fireEvent(links[1], new MouseEvent('auxclick', { button: 2, bubbles: true, cancelable: true }));
+    expect(fireEvent.click(links[2])).toBe(false);
+    expect(api.openUrl).toHaveBeenCalledTimes(2);
+
+    vi.mocked(api.openUrl).mockRejectedValueOnce({ code: 'io', message: 'だめ' });
+    fireEvent.click(links[0]);
+    await screen.findByText(/リンクを開けません: だめ/);
   });
 
   it('プレビューの右上の −・＋・↺ と Ctrl+ホイールで大きさが 10% ずつ変わる。100% は標準の px。帯は本文と一緒にスクロールしない (spec 01 D29)', async () => {

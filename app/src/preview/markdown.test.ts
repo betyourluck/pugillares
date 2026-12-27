@@ -24,6 +24,16 @@ describe('renderMarkdown', () => {
     expect(html).toContain('<a href="https://example.com">外</a>');
   });
 
+  it('字のままの URL は、日本語の句読点と括弧の手前で切る。日本語の道はつなげる (spec 01 D40)', () => {
+    const hrefs = (s: string) => [...renderMarkdown(s).matchAll(/<a href="([^"]*)"/g)].map((m) => decodeURI(m[1]));
+    expect(hrefs('詳細は（https://example.com/a）を見て')).toEqual(['https://example.com/a']);
+    expect(hrefs('https://example.com/a、https://example.com/b。')).toEqual(['https://example.com/a', 'https://example.com/b']);
+    expect(hrefs('「https://example.com/a?x=1&y=2」')).toEqual(['https://example.com/a?x=1&amp;y=2']);
+    expect(hrefs('https://ja.wikipedia.org/wiki/日本 を')).toEqual(['https://ja.wikipedia.org/wiki/日本']);
+    expect(hrefs('[表](https://example.com/（甲）)')).toEqual(['https://example.com/（甲）']);
+    expect(renderMarkdown('（https://example.com/a）を見て')).toContain('</a>）を見て');
+  });
+
   it('表のセルの <br> は改行にする (spec 01 D20)。<br/>・<BR /> も同じ', () => {
     const html = renderMarkdown('| 根拠 | 結論 |\n|---|---|\n| ・a<br>・b<br/>・c<BR /> | d |');
     expect(html).toContain('<td>・a<br>・b<br>・c<br></td>');

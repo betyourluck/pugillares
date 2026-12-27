@@ -29,6 +29,7 @@
     "formCancelled": "やめました — AI には「断った」と伝わります",
     "macroPlayed": "キー操作を {count} 回再生しました",
     "exported": "書き出しました: {name}",
+    "openUrlFailed": "リンクを開けません: {reason}",
     "exportFailed": "書き出せませんでした: {reason}",
     "dropFailed": "開けなかったファイル: {names}（UTF-8 の文字のファイルで 5 MB まで）",
     "dropOpenFailed": "{name} を開けませんでした: {reason}",

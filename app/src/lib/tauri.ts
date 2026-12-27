@@ -50,6 +50,8 @@ export const api = {
   restoreArchive: (name: string, durationMs: number) => invoke<Note>('restore_archive', { name, durationMs }),
   /** アーカイブのフォルダを OS のファイルマネージャで開く。返すのはフォルダのパス */
   openArchiveFolder: () => invoke<string>('open_archive_folder'),
+  /** プレビューの http・https のリンクを既定のブラウザで開く (spec 01 D40) */
+  openUrl: (url: string) => invoke<null>('open_url', { url }),
   /** フォームの完了 (spec 04 D1 の 3)。Schema どおりかは画面が先に確かめる (D3) */
   submitForm: (id: string, answer: Record<string, unknown>) => invoke<Note>('submit_form', { id, answer }),
   cancelForm: (id: string) => invoke<Note>('cancel_form', { id }),

@@ -6,6 +6,7 @@ mod archive;
 mod bench;
 mod error;
 mod i18n;
+mod links;
 mod mcp;
 mod note;
 mod notes;
@@ -345,6 +346,14 @@ fn open_archive_folder(state: State<'_, AppState>) -> Result<String, CommandErro
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// プレビューで押したリンクを既定のブラウザで開く (spec 01 D40)
+#[tauri::command]
+fn open_url(url: String) -> Result<(), CommandError> {
+    let url = links::checked(&url)
+        .ok_or_else(|| CommandError::invalid(tr("開けるのは http・https のリンクだけです", "only http and https links can be opened")))?;
+    links::open(&url).map_err(|e| CommandError::io(tr("ブラウザを起こせません", "couldn't start the browser"), &e))
+}
+
 #[tauri::command]
 fn submit_form(state: State<'_, AppState>, id: String, answer: serde_json::Value) -> Result<Note, CommandError> {
     state.notes.store().submit_form(system_now_ms(), &id, answer)
@@ -678,6 +687,7 @@ pub fn run() {
             list_archives,
             restore_archive,
             open_archive_folder,
+            open_url,
             submit_form,
             cancel_form,
             mcp_status,

@@ -1376,6 +1376,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
               }}
               theme={prefs.theme}
               onToggleTask={(n) => hostRef.current?.toggleTask(n)}
+              onOpenUrl={(url) => void api.openUrl(url).catch((e) => fail(t('app.openUrlFailed', { reason: errorText(e) })))}
             />
           </Suspense>
           )

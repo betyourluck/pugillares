@@ -3,7 +3,7 @@
 // Tauri では画面のスクリプトが Rust のコマンドを呼べるので、前身より害が大きい。
 // GitHub の書き方 (spec 01 D30): TODO・注意書き・脚注・数式・Mermaid・見出しの id。
 // 数式と図と色分けは、ここでは置き場 (中身は文字のまま) だけを作り、描くのは enhance.ts (部品はその書き方があるときだけ読む)
-import { Marked, type Tokens, type TokenizerAndRendererExtension } from 'marked';
+import { Marked, Tokenizer, type Tokens, type TokenizerAndRendererExtension } from 'marked';
 import markedFootnote from 'marked-footnote';
 import { cjkEmphasis, resetEmphasis } from './emphasis';
 
@@ -73,6 +73,9 @@ const blockMath: TokenizerAndRendererExtension = {
   renderer: (token) => mathHtml(token.text as string, true) + '\n',
 };
 
+/** 字のままの URL を切る記号。空白で区切らない文では、句読点と括弧がすぐ後ろに付く (spec 01 D40)。日本語の字は道にも使うので切らない */
+const URL_STOP = /[、。，．！？：；（）「」『』【】〔〕〈〉《》［］｛｝“”‘’…]/;
+
 const md = new Marked({
   gfm: true,
   renderer: {
@@ -125,6 +128,16 @@ const md = new Marked({
 md.use(markedFootnote());
 md.use({ extensions: [blockMath, inlineMath] });
 md.use(cjkEmphasis);
+md.use({
+  tokenizer: {
+    url(src) {
+      // ここは本文のどの位置でも呼ばれる。残りの全部を毎回は探さず、URL と分かったものの中だけを見る
+      const found = Tokenizer.prototype.url.call(this, src);
+      const end = found ? found.raw.search(URL_STOP) : -1;
+      return end < 0 ? found : Tokenizer.prototype.url.call(this, src.slice(0, end));
+    },
+  },
+});
 
 export function renderMarkdown(text: string): string {
   taskIndex = 0;

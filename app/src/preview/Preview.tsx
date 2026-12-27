@@ -9,6 +9,9 @@ import { t } from '../i18n';
 /** 右の端からこの幅にマウスが入ると、大きさの帯が浮かぶ (spec 01 D29。2026-12-15 に 56 から広げた) */
 const EDGE_PX = 96;
 
+/** 既定のブラウザで開くもの。確かめ直すのは Rust (open_url) */
+const WEB_HREF = /^https?:/i;
+
 interface Props {
   text: string;
   /** 100% の px (設定の「標準」 — spec 01 D28) */
@@ -23,9 +26,11 @@ interface Props {
   theme: Theme;
   /** n 番目 (0 から) の TODO を押した (spec 01 D30) */
   onToggleTask(n: number): void;
+  /** http・https のリンクを押した (spec 01 D40) */
+  onOpenUrl(url: string): void;
 }
 
-export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide, theme, onToggleTask }: Props) {
+export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide, theme, onToggleTask, onOpenUrl }: Props) {
   const html = useMemo(() => renderMarkdown(text), [text]);
   const paneRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -35,6 +40,13 @@ export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide
   useEffect(() => {
     if (bodyRef.current) enhance(bodyRef.current, theme).catch(() => {});
   }, [html, theme]);
+  // 文と行き先が違うリンクでも、押す前に行き先が分かるように (spec 01 D40)
+  useEffect(() => {
+    bodyRef.current?.querySelectorAll<HTMLElement>('a[href]').forEach((a) => {
+      const href = a.getAttribute('href') ?? '';
+      if (WEB_HREF.test(href)) a.title = a.title ? `${a.title}\n${href}` : href;
+    });
+  }, [html]);
   const [shown, setShown] = useState(false);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -82,11 +94,12 @@ export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide
             onToggleTask(Number(target.dataset.task));
             return;
           }
-          // リンクを押しても画面ごと移らない (アプリの中で外のページを開かない)。#見出し・脚注はプレビューの中で飛ぶ
+          // リンクを押しても画面ごと移らない (アプリの中で外のページを開かない)。#見出し・脚注はプレビューの中で飛び、http・https は既定のブラウザで開く
           const a = target.closest('a');
           if (!a) return;
           e.preventDefault();
           const href = a.getAttribute('href') ?? '';
+          if (WEB_HREF.test(href)) onOpenUrl(href);
           if (!href.startsWith('#')) return;
           let id = href.slice(1);
           try {
@@ -96,6 +109,14 @@ export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide
           }
           const to = [...(bodyRef.current?.querySelectorAll<HTMLElement>('[id]') ?? [])].find((el) => el.id === id);
           to?.scrollIntoView({ block: 'start' });
+        }}
+        // 中クリックも既定のブラウザへ (止めないと WebView が別の窓を開こうとする)。右クリックもここに来るので button で分ける
+        onAuxClick={(e) => {
+          const a = (e.target as HTMLElement).closest('a');
+          if (!a || e.button !== 1) return;
+          e.preventDefault();
+          const href = a.getAttribute('href') ?? '';
+          if (WEB_HREF.test(href)) onOpenUrl(href);
         }}
         dangerouslySetInnerHTML={{ __html: html }}
       />

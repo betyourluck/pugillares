@@ -29,6 +29,7 @@
     "formCancelled": "Cancelled — the AI will be told you declined",
     "macroPlayed": "Played the key macro {count} times",
     "exported": "Exported: {name}",
+    "openUrlFailed": "Couldn't open the link: {reason}",
     "exportFailed": "Couldn't export: {reason}",
     "dropFailed": "Couldn't open: {names} (UTF-8 text files up to 5 MB)",
     "dropOpenFailed": "Couldn't open {name}: {reason}",

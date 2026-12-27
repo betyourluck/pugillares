@@ -21,7 +21,7 @@ The name comes from the wax tablets of ancient Rome (pugillares — a notebook y
 - **Export and drop** — "Export to file" in the tab menu writes a copy wherever you choose; the tab and its keep time stay as they are (you can also make Ctrl+S do this, under General in Settings).
   Drop a UTF-8 text file (up to 5 MB) on the window to open a copy of it in a new expiring tab. The app never saves back to a file.
 - **Editor** — CodeMirror 6. Syntax highlighting per language, find and replace, a ruler. Box selection modeled on Hidemaru (lines up even with full-width characters) and keyboard macro recording and playback. SQL formatting (PostgreSQL style, uppercase keywords).
-- **Preview** — renders Markdown close to GitHub (task checkboxes, tables, Mermaid, math, alerts, footnotes, code highlighting).
+- **Preview** — renders Markdown close to GitHub (task checkboxes, tables, Mermaid, math, alerts, footnotes, code highlighting). Clicking an http or https link opens it in your default browser.
 - **Running code** — Python and Lean tabs get a ▶ button. Output streams into the right pane; ■ stops it. Lean errors are red, warnings amber.
 - **MCP server** — an AI can read notes and archives, search them (grep), write to a new tab, replace text inside a note (sed — you can undo it with Ctrl+Z),
   show an input form, and ask to run code (it runs only if you approve it in a confirmation dialog).

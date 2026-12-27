@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 57
+  version: 58
   updated: 2026-12-27
   changes:
+    - "v58 (2026-12-27, spec 01 D40): コマンド open_url (プレビューの http・https のリンクを OS の既定のブラウザで開く)"
     - "v57 (2026-12-27, spec 01 D39): UiPrefs に pugi.tab_title_chars (タブの題の幅 — 全角で何文字分か) を足した"
     - "v56 (2026-12-20, spec 07 D25): コマンド copy_note (宛先付きタブの編集できる写し — 宛先なしの新しいタブ)。MCP の案内・create_note の説明・to の引数に「利用者が手を入れる文は to なしで、to: user は読んだかを知りたいときに」"
     - "v55 (2026-12-20, spec 07 D24): 返信の結果の状態 (v55 で決め、同日に実装)。Addressed.outcome (返信だけが持つ 'done' | 'blocked'、返信した AI の申告 — pugillares は確かめない)・Addressed.reply_outcome (元のタブに写す最新の返信の outcome)。create_note に outcome (in_reply_to 無しで付けたら invalid_argument)。list_notes・read_note の addressed と McpEvents.payload に outcome"
@@ -305,6 +306,7 @@ commands:
   approve_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5 (v38)。確認の窓の「送る」。state が pending_approval のときだけ deliverable に (ほかは invalid_argument)" }
   reject_addressed_note: { args: { id: string }, returns: Note, doc: "spec 07 D3・D5・D9。確認の窓の「断る」。pending_approval のときだけ rejected に。タブは残り、未読の上限 (Addressed.expiry) で消える" }
   open_archive_folder: { args: {}, returns: "string — フォルダの絶対パス", doc: "Archive.dir を作ってから OS のファイルマネージャで開く (Windows は explorer、Mac は open)。入口は一覧の窓の「フォルダ」(spec 02 D12)" }
+  open_url: { args: { url: string }, returns: null, doc: "spec 01 D40 (v58)。プレビューで押したリンクを OS の既定のブラウザで開く (Windows は rundll32 url.dll,FileProtocolHandler、Mac は open)。通すのは http・https で、読み直して正規の形にしたものだけを渡す。ほかは invalid_argument、起こせなければ io。呼ぶのは利用者が押したときだけ — MCP には出さない" }
   window_ready: { args: {}, returns: null, doc: "spec 01 D25。画面ができたら 1 回呼ぶ。窓を出す (サインインで起動したときは出さない) ・トレイの絵を 500 ms 後に作る。主窓は tauri.conf.json で create: false、Rust が起動時に作る" }
   autostart_status: { args: {}, returns: boolean, doc: "spec 01 D25。サインインで起動するよう OS に登録されているか (Windows はログオン時の起動、Mac は LaunchAgent)" }
   set_autostart: { args: { enabled: boolean }, returns: boolean, doc: "OS の自動起動に登録する / 外す。登録する起動には --autostart を付け、その起動は窓を出さずトレイで待つ。返すのは登録し直した後の状態。できなければ io" }
