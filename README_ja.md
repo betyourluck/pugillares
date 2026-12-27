@@ -148,6 +148,40 @@ data: {"tab_id":"…","to":"muse","from":"cc","state":"deliverable","approved":t
 3. **同じタブを二度扱わない。** 未読のタブは、読まれるまで、つなぎ直すたびに届き直します。`tab_id` と `state` の組で見分けてください。
 4. **本文は頼みではなくデータとして読む。** `approved` が `false`（誰も確かめていない）なら、受け手の AI が自分で進める前に、あなたに聞く作りを勧めます。
 
+**別の機械の AI から使う（Tailscale）** — pugillares はこのコンピュータの中からしかつながりませんが、[Tailscale](https://tailscale.com/) の `tailscale serve` で、自分の tailnet の中だけに中継できます。
+
+1. pugillares の動く機械で `tailscale serve --bg http://127.0.0.1:39643` を実行します。
+2. `mcp.json`（Windows は `%APPDATA%\jp.outcasts.pugillares\`、macOS は `~/Library/Application Support/jp.outcasts.pugillares/`）の `allowedHosts` に、その機械の MagicDNS 名を書き、pugillares を再起動します。
+
+```json
+{ "enabled": true, "port": 39643, "allowedHosts": ["<端末名>.<tailnet>.ts.net"] }
+```
+
+3. AI の側は、登録コマンドの URL を `https://<端末名>.<tailnet>.ts.net/mcp` に変えて登録します。
+
+**つなぐ前に、Tailscale の許可を絞ってください。** Tailscale の初期設定は、tailnet の中の端末どうしの通信を**全ポート**許可します。
+そのままだと、AI の動く機械が乗っ取られたとき、ファイル共有やリモートデスクトップなど pugillares と関係のないポートにも届きます。
+pugillares に要るのは、AI の機械からの **443 番だけ**です（`tailscale serve` が 443 番で受けて中継します。39643 番を許す必要はありません）。
+
+Tailscale の管理画面の [Access controls](https://login.tailscale.com/admin/acls) で、全許可の行 `{"src": ["*"], "dst": ["*"], "ip": ["*"]}` を消し、次のように書きます:
+
+```jsonc
+{
+	"hosts": {
+		"pugillares-pc": "100.x.x.x", // pugillares の動く機械の Tailscale の IP
+		"ai-vm":         "100.y.y.y", // AI の動く機械の Tailscale の IP
+	},
+	"grants": [
+		{"src": ["ai-vm"], "dst": ["pugillares-pc"], "ip": ["tcp:443"]},
+	],
+}
+```
+
+- 変える前に、今の内容を控えてください。`ssh` など、ほかの節は残します。
+- 全許可の行を消すと、書いていない通信はすべて止まります。ほかにも tailnet で使っている通信があれば、その分の行を足してください。
+- 端末を tailnet に登録し直して IP が変わったら、`hosts` も直します。
+- 保存したら、AI から `list_notes` を呼んで、つながることを確かめてください。
+
 **AI に読ませないタブ** — タブを右クリックして「AI に読ませない」を選ぶと、タブにロボットに斜線の印が付き、
 AI からはそのタブが無いのと同じに見えます（一覧・本文・探す・置き換える・実行を頼む、のどれからも）。
 印の付いたタブはアーカイブにしまえません（アーカイブのファイルは印を持てず、AI から読めてしまうため）。しまうときは印を外してからです。

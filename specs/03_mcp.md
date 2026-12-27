@@ -99,6 +99,8 @@ Fuseforks 39641・Lorelei 39642 と並べて使えるように。設定で切れ
 - 名前をソースに書かない: このリポジトリは公開で、MagicDNS 名には tailnet 名と端末名が入る。設定は `{app_data_dir}` にだけある
 - 画面は作らない（手で書き、ポートの切り替えか再起動で効く）。使う人が出てから考える
 - 実機: 2026-12-13 に tailnet の VM から MagicDNS 名（`tailscale serve` 経由・鍵つき）でつながった（利用者が確かめた）
+- 追記（2026-12-27）: Tailscale の初期設定は tailnet の中を全ポート許可するので、許可を AI の機械から 443 番だけに絞るよう両方の README に書いた（つなぎ方も合わせて）。
+  利用者の tailnet で、届いた許可範囲がその 1 行だけになり、VM から `list_notes` と `/events` が通るのを確かめた
 - 代わりに負うもの: この版より前の pugillares は `allowedHosts` を書いた `mcp.json` を「形が違う」として読まず、待ち受けない（`deny_unknown_fields`）
 - 採らなかった案: (a) Host を書き換える中継（Caddy の `header_up Host`）を間に挟む — コードは変えずに済むが、常駐するものが 1 つ増える
   (b) Host の検査を外す（`disable_allowed_hosts`）— DNS rebinding の守りを捨てる

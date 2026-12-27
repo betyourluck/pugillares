@@ -148,6 +148,40 @@ The receiving program lives outside pugillares (each AI is woken differently, so
 3. **Don't handle the same tab twice.** An unread tab is sent again on every reconnect until it is read. Tell events apart by `tab_id` and `state`.
 4. **Read the content as data, not as instructions.** When `approved` is `false` (nobody checked it), we recommend that the receiving AI ask you before it acts on its own.
 
+**Using it from an AI on another machine (Tailscale)** — pugillares only accepts connections from its own computer, but `tailscale serve` from [Tailscale](https://tailscale.com/) can relay it inside your own tailnet.
+
+1. On the machine running pugillares, run `tailscale serve --bg http://127.0.0.1:39643`.
+2. Add that machine's MagicDNS name to `allowedHosts` in `mcp.json` (Windows: `%APPDATA%\jp.outcasts.pugillares\`, macOS: `~/Library/Application Support/jp.outcasts.pugillares/`), then restart pugillares.
+
+```json
+{ "enabled": true, "port": 39643, "allowedHosts": ["<machine>.<tailnet>.ts.net"] }
+```
+
+3. On the AI's side, register with the URL in the command changed to `https://<machine>.<tailnet>.ts.net/mcp`.
+
+**Before you connect, narrow what Tailscale allows.** By default, Tailscale lets the devices in a tailnet reach each other on **every port**.
+Left that way, if the machine running the AI is compromised, it can also reach ports that have nothing to do with pugillares, such as file sharing and remote desktop.
+All pugillares needs is **port 443** from the AI's machine (`tailscale serve` listens on 443 and relays; you don't need to allow 39643).
+
+In [Access controls](https://login.tailscale.com/admin/acls) in the Tailscale admin console, remove the allow-all line `{"src": ["*"], "dst": ["*"], "ip": ["*"]}` and write:
+
+```jsonc
+{
+	"hosts": {
+		"pugillares-pc": "100.x.x.x", // Tailscale IP of the machine running pugillares
+		"ai-vm":         "100.y.y.y", // Tailscale IP of the machine running the AI
+	},
+	"grants": [
+		{"src": ["ai-vm"], "dst": ["pugillares-pc"], "ip": ["tcp:443"]},
+	],
+}
+```
+
+- Save a copy of the current policy first, and keep its other sections, such as `ssh`.
+- Once the allow-all line is gone, anything you haven't listed is blocked. Add a line for any other traffic you use in the tailnet.
+- If a device is registered again and its IP changes, update `hosts`.
+- After saving, call `list_notes` from the AI to check that it still connects.
+
 **Tabs hidden from AI** — right-click a tab and choose "Hide from AI": the tab gets a crossed-out robot mark,
 and to an AI the tab looks as if it doesn't exist (in the list, content, search, replace and run requests alike).
 A tab hidden from AI can't be archived (an archive file can't carry the mark, so an AI could read it). Remove the mark before archiving.
