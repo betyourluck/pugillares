@@ -211,8 +211,8 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 240px;
-  min-width: 100px;
+  /* 短い題でも押しやすい幅。題の文字数 (spec 01 D39) を減らしたらそれに合わせて縮む (51px = 余白・✕・線) */
+  min-width: min(100px, calc(var(--tab-title-chars, 14) * 1em + 51px));
   padding: 0 8px 0 14px;
   border-right: 1px solid var(--border-color);
   color: var(--text-muted);
@@ -257,6 +257,8 @@ select {
 
 .tab-title {
   flex: 1;
+  /* 全角で何文字分まで出すか (spec 01 D39) */
+  max-width: calc(var(--tab-title-chars, 14) * 1em);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -626,6 +628,11 @@ body.resizing {
   display: flex;
   overflow: hidden;
   padding: 0;
+}
+
+/* 焦点を持てるのは Ctrl+A を受けるため (spec 01 D39)。枠は出さない */
+.preview.md-preview:focus {
+  outline: none;
 }
 
 .md-preview > .markdown-body {

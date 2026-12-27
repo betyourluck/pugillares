@@ -1068,6 +1068,100 @@ describe('App', () => {
     expect(wide()).toBe(false);
   });
 
+  it('プレビューを押してから Ctrl+A は、プレビューの本文だけを選ぶ。エディタに焦点があれば今までどおり (spec 01 D39)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const pane = container.querySelector('.md-preview') as HTMLElement;
+    const body = pane.querySelector('.markdown-body') as HTMLElement;
+    const sel = window.getSelection() as Selection;
+    sel.removeAllRanges();
+
+    // エディタに焦点がある間は横取りしない (プレビューは選ばれない)
+    const content = container.querySelector('.cm-content') as HTMLElement;
+    content.focus();
+    fireEvent.keyDown(content, { key: 'a', ctrlKey: true });
+    expect(sel.rangeCount > 0 && body.contains(sel.getRangeAt(0).startContainer)).toBe(false);
+
+    // 押すと焦点を持てる
+    expect(pane.tabIndex).toBe(-1);
+    pane.focus();
+    expect(fireEvent.keyDown(pane, { key: 'a', ctrlKey: true })).toBe(false);
+    expect(sel.toString().trim()).toBe(body.textContent?.trim());
+    expect(sel.getRangeAt(0).commonAncestorContainer).toBe(body);
+  });
+
+  it('プレビューを広げている間は、押していなくても Ctrl+A はプレビューの本文だけ。設定画面の間は触らない (spec 01 D39)', async () => {
+    const { container } = start({ preview: 'split' });
+    await screen.findByRole('tab', { name: /見出し/ });
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    const body = container.querySelector('.markdown-body') as HTMLElement;
+    fireEvent.keyDown(window, { key: 'F12' });
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true })).toBe(false);
+    expect(window.getSelection()?.getRangeAt(0).commonAncestorContainer).toBe(body);
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    expect(fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true })).toBe(true);
+  });
+
+  it('F10 でプレビューを出す・隠す。連打・Shift+F10・設定画面では何もしない。隠したらエディタで打てる (spec 01 D39)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const eye = screen.getByRole('button', { name: 'プレビュー' });
+    const on = () => eye.getAttribute('aria-pressed') === 'true';
+    expect(eye.title).toContain('(F10)');
+    expect(on()).toBe(false);
+
+    expect(fireEvent.keyDown(window, { key: 'F10' })).toBe(false);
+    expect(on()).toBe(true);
+    fireEvent.keyDown(window, { key: 'F10', repeat: true });
+    expect(on()).toBe(true);
+    // Shift+F10 は右クリックのメニューのキー
+    expect(fireEvent.keyDown(window, { key: 'F10', shiftKey: true })).toBe(true);
+    expect(on()).toBe(true);
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+
+    (container.querySelector('.md-preview') as HTMLElement).focus();
+    fireEvent.keyDown(window, { key: 'F10' });
+    expect(on()).toBe(false);
+    await waitFor(() => expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(true));
+
+    // 広げたまま隠しても、エディタに戻る。広げていたことは覚えない
+    fireEvent.keyDown(window, { key: 'F10' });
+    await waitFor(() => expect(container.querySelector('.preview h1')).not.toBeNull(), { timeout: 5000 });
+    fireEvent.keyDown(window, { key: 'F12' });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(window, { key: 'F10' });
+    expect(container.querySelector('.preview-max')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.cm-editor')?.classList.contains('cm-focused')).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await screen.findByRole('region', { name: '設定' });
+    fireEvent.keyDown(window, { key: 'F10' });
+    expect(on()).toBe(false);
+  });
+
+  it('設定画面の「一般」でタブの題の文字数を決める。すぐ効いて覚えている (spec 01 D39)', async () => {
+    const { container } = start();
+    await screen.findByRole('tab', { name: /見出し/ });
+    const bar = container.querySelector('.tabbar') as HTMLElement;
+    expect(bar.style.getPropertyValue('--tab-title-chars')).toBe('14');
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    const page = await screen.findByRole('region', { name: '設定' });
+    const input = within(page).getByRole('spinbutton', { name: 'タブの題の文字数' }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '6' } });
+    expect(bar.style.getPropertyValue('--tab-title-chars')).toBe('6');
+    await waitFor(() => expect(localStorage.getItem('pugi.tab_title_chars')).toBe('6'));
+    // 範囲の外は効かせず、離れたら今の値に戻す
+    fireEvent.change(input, { target: { value: '99' } });
+    expect(bar.style.getPropertyValue('--tab-title-chars')).toBe('6');
+    fireEvent.blur(input);
+    expect(input.value).toBe('6');
+  });
+
   it('設定画面の「エディタ」で行番号を消し、空白と改行の印を出せる。覚えている (spec 01 D38)', async () => {
     const { container } = start();
     await screen.findByRole('tab', { name: /見出し/ });

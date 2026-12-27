@@ -7,7 +7,9 @@ import {
   DEFAULT_FONT_FAMILY,
   fontLevelLabel,
   MAX_FONT,
+  MAX_TAB_TITLE,
   MIN_FONT,
+  MIN_TAB_TITLE,
   cssFontFamily,
   fontPx,
   levelPxs,
@@ -192,6 +194,17 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
             <p className="settings-hint">{t('settings.ctrlSHint')}</p>
           </div>
           <div className="settings-field">
+            {/* タブの題の幅 (spec 01 D39)。上のタブ列にすぐ出る */}
+            <NumberInput
+              label={t('settings.tabTitleChars')}
+              min={MIN_TAB_TITLE}
+              max={MAX_TAB_TITLE}
+              value={prefs.tabTitleChars}
+              onCommit={(n) => patch({ tabTitleChars: n })}
+            />
+            <p className="settings-hint">{t('settings.tabTitleCharsHint', { min: MIN_TAB_TITLE, max: MAX_TAB_TITLE })}</p>
+          </div>
+          <div className="settings-field">
             <label className="settings-choice">
               <input
                 type="checkbox"
@@ -240,7 +253,7 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
           <div className="settings-field">
             <span className="settings-label">{t('settings.fontBase')}</span>
             <div className="settings-levels">
-              <LevelInput label={fontLevelLabel(2)} value={prefs.fontBase} onCommit={(px) => patch({ fontBase: px })} />
+              <NumberInput label={fontLevelLabel(2)} name={`${fontLevelLabel(2)} (px)`} min={MIN_FONT} max={MAX_FONT} value={prefs.fontBase} onCommit={(px) => patch({ fontBase: px })} />
             </div>
             <p className="settings-hint">{levelPxs(prefs.fontBase).map((px, i) => `${fontLevelLabel(i)} ${px}`).join(t('settings.listSep'))} px</p>
             <p className="settings-hint">
@@ -379,8 +392,23 @@ export default function SettingsPage({ prefs, onPrefs, mcp, onMcpStatus, focus, 
   );
 }
 
-/** 段の px。打っている途中は字のまま持ち、範囲の中の整数になったら効かせる。離れたら今の値に戻す */
-function LevelInput({ label, value, onCommit }: { label: string; value: number; onCommit(px: number): void }) {
+/** 範囲のある整数の欄 (標準の px・タブの題の文字数)。打っている途中は字のまま持ち、範囲の中の整数になったら効かせる。離れたら今の値に戻す */
+function NumberInput({
+  label,
+  name = label,
+  min,
+  max,
+  value,
+  onCommit,
+}: {
+  label: string;
+  /** 読み上げの名前。省けば label */
+  name?: string;
+  min: number;
+  max: number;
+  value: number;
+  onCommit(n: number): void;
+}) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   return (
@@ -389,15 +417,15 @@ function LevelInput({ label, value, onCommit }: { label: string; value: number; 
       <input
         type="number"
         className="settings-input settings-px"
-        aria-label={`${label} (px)`}
-        min={MIN_FONT}
-        max={MAX_FONT}
+        aria-label={name}
+        min={min}
+        max={max}
         step={1}
         value={text}
         onChange={(e) => {
           setText(e.target.value);
           const n = Number(e.target.value);
-          if (Number.isInteger(n) && n >= MIN_FONT && n <= MAX_FONT) onCommit(n);
+          if (Number.isInteger(n) && n >= min && n <= max) onCommit(n);
         }}
         onBlur={() => setText(String(value))}
       />

@@ -57,6 +57,8 @@ export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide
   return (
     <div
       ref={paneRef}
+      // 押したら焦点を持つ — Ctrl+A がプレビューの本文だけを選ぶため (選ぶのは App — spec 01 D39)
+      tabIndex={-1}
       className="preview md-preview"
       // 透明な板を重ねると、その幅の本文が選べなくなるので、マウスの位置で決める
       onMouseMove={(e) => {
@@ -75,6 +77,8 @@ export default function Preview({ text, basePx, zoom, onZoom, wide, onToggleWide
           // TODO: 本文の [ ] を入れ替える。チェックの見た目は本文から描き直す
           if (target instanceof HTMLInputElement && target.dataset.task !== undefined) {
             e.preventDefault();
+            // 描き直しでチェックごと焦点が消えるので、枠に移しておく
+            paneRef.current?.focus({ preventScroll: true });
             onToggleTask(Number(target.dataset.task));
             return;
           }

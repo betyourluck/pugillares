@@ -5,6 +5,7 @@
 // 数式と図と色分けは、ここでは置き場 (中身は文字のまま) だけを作り、描くのは enhance.ts (部品はその書き方があるときだけ読む)
 import { Marked, type Tokens, type TokenizerAndRendererExtension } from 'marked';
 import markedFootnote from 'marked-footnote';
+import { cjkEmphasis, resetEmphasis } from './emphasis';
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -123,9 +124,11 @@ const md = new Marked({
 });
 md.use(markedFootnote());
 md.use({ extensions: [blockMath, inlineMath] });
+md.use(cjkEmphasis);
 
 export function renderMarkdown(text: string): string {
   taskIndex = 0;
   slugs.clear();
+  resetEmphasis();
   return md.parse(text, { async: false });
 }

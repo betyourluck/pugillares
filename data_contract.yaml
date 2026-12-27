@@ -3,9 +3,10 @@
 # status: draft の名詞は spec の未決 (U) に依存していて、まだ実装してよい形ではない。accepted は実装してよい形。
 
 meta:
-  version: 56
-  updated: 2026-12-20
+  version: 57
+  updated: 2026-12-27
   changes:
+    - "v57 (2026-12-27, spec 01 D39): UiPrefs に pugi.tab_title_chars (タブの題の幅 — 全角で何文字分か) を足した"
     - "v56 (2026-12-20, spec 07 D25): コマンド copy_note (宛先付きタブの編集できる写し — 宛先なしの新しいタブ)。MCP の案内・create_note の説明・to の引数に「利用者が手を入れる文は to なしで、to: user は読んだかを知りたいときに」"
     - "v55 (2026-12-20, spec 07 D24): 返信の結果の状態 (v55 で決め、同日に実装)。Addressed.outcome (返信だけが持つ 'done' | 'blocked'、返信した AI の申告 — pugillares は確かめない)・Addressed.reply_outcome (元のタブに写す最新の返信の outcome)。create_note に outcome (in_reply_to 無しで付けたら invalid_argument)。list_notes・read_note の addressed と McpEvents.payload に outcome"
     - "v54 (2026-12-20, spec 07 D21): 上限の知らせは状態欄の札。画面は addressed_rate_limited を受けたら「● MCP」の左に <from> の赤い札 (あと N 分 — 断った時刻 + retry_after_ms まで、札がある間だけ 1 分ごとに書き換え、その時刻に消える。押すと AI の接続)。3 秒の赤い文は出さない。ID を消したら札も消す。payload は変えない。実装した (lib/rateBadge.ts・App.tsx。v53 の「状態欄に 1 回」の文と辞書の addressed.rateLimited は外した)"
@@ -457,6 +458,7 @@ UiPrefs:
     pugi.ruler: "true | false — 既定 true (前身と同じ。spec 01 D14)"
     pugi.line_numbers: "true | false — エディタの行番号を出すか。既定 true (spec 01 D38)"
     pugi.whitespace: "true | false — 半角空白・タブ・全角空白・改行に印を出すか。既定 false (spec 01 D38)"
+    pugi.tab_title_chars: "2〜40 の整数の文字列 — タブの題の幅を全角で何文字分まで出すか (半角はおよそ 2 倍入る)。超えた分は … で切る。既定 14 (前の幅とほぼ同じ)。範囲の外は寄せ、読めない値は既定。固定した細いタブには効かない (spec 01 D39)"
     pugi.preview: "off | split"
     pugi.split_ratio: "0.2〜0.8 の小数の文字列 — エディタの幅の割合 (右のペインがあるとき)。既定 0.5。範囲の外・読めない値は既定 (spec 01 D16)"
 

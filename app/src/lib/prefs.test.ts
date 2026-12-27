@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, clampPreviewZoom, clampSplit, fontPx, levelPxs, loadPrefs, previewZoomStep, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
+import { DEFAULT_PREFS, clampPreviewZoom, clampTabTitle, clampSplit, fontPx, levelPxs, loadPrefs, previewZoomStep, resetPrefs, savePrefs, visibleChoices, zoomStep } from './prefs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -215,5 +215,22 @@ describe('prefs', () => {
     expect(zoomStep(3, 1)).toBe(4);
     expect(zoomStep(4, 1)).toBe(4);
     expect(zoomStep(0, -1)).toBe(0);
+  });
+});
+
+describe('タブの題の文字数 (spec 01 D39)', () => {
+  it('2〜40 に寄せ、読めなければ 14。書いて読め、「既定に戻す」でも残す', () => {
+    expect(clampTabTitle(1)).toBe(2);
+    expect(clampTabTitle(99)).toBe(40);
+    expect(clampTabTitle(Number.NaN)).toBe(14);
+    localStorage.clear();
+    expect(loadPrefs().tabTitleChars).toBe(14);
+    const p = { ...DEFAULT_PREFS, tabTitleChars: 6 };
+    savePrefs(p);
+    expect(loadPrefs().tabTitleChars).toBe(6);
+    expect(resetPrefs(p).tabTitleChars).toBe(6);
+    localStorage.setItem('pugi.tab_title_chars', 'x');
+    expect(loadPrefs().tabTitleChars).toBe(14);
+    localStorage.clear();
   });
 });

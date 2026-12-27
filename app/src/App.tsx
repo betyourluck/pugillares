@@ -1,6 +1,7 @@
 // 画面の殻: タブ列・道具の帯・エディタ (+ プレビュー)・状態欄。本文は EditorHost が持ち、ここは一覧と設定だけを持つ。
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Archive, Copy, List, Play, Ruler, Square } from 'lucide-react';
+import { selectPreview } from './preview/select';
 import { EditorHost, type Stats } from './editor/host';
 import { api } from './lib/tauri';
 import { clampMove, moveItem, pinnedFirst, renumber } from './lib/order';
@@ -905,6 +906,18 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
   }, []);
 
+  /** プレビューを出す・隠す (目のボタンと F10 — spec 01 D39) */
+  const togglePreview = useCallback(() => {
+    if (prefsRef.current.preview === 'split') {
+      // 焦点がプレビューの中にあるか、広げていたら、隠した後はエディタで打てるように
+      if (previewWideRef.current) refocusRef.current = true;
+      else if (document.activeElement?.closest('.md-preview')) hostRef.current?.focus();
+    }
+    // 閉じたら広げていたことは覚えない (spec 01 D34)
+    setPreviewMax(false);
+    setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }));
+  }, []);
+
   // --- キー (前身と同じ: Ctrl+T 新規・Ctrl+W 閉じる。足したのは Ctrl+Shift+T、Ctrl+S のアーカイブ・Ctrl+O の一覧 — spec 02 D7・D12) ---
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -926,6 +939,17 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         if (e.repeat || modalRef.current || showSettingsRef.current || !previewShownRef.current) return;
         refocusRef.current = previewWideRef.current;
         setPreviewMax(!previewWideRef.current);
+        return;
+      }
+      if (e.key === 'F10' && !mod && !e.altKey && !e.shiftKey) {
+        // F10 でプレビューを出す・隠す (spec 01 D39)。Windows の F10 (メニューへ移る) も止める。Shift+F10 は右クリックのメニュー
+        e.preventDefault();
+        if (e.repeat || modalRef.current || showSettingsRef.current) return;
+        togglePreview();
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && !modalRef.current && !showSettingsRef.current && selectPreview(previewWideRef.current)) {
+        e.preventDefault();
         return;
       }
       if (e.key === 'F5' && !mod && !e.altKey) {
@@ -967,7 +991,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [archiveNote, closeNote, exportNote, newNote, restoreClosed]);
+  }, [archiveNote, closeNote, exportNote, newNote, restoreClosed, togglePreview]);
 
   /** ▶: エディタの今の本文を実行する (spec 05 D2)。出力は右のペイン */
   /** 起こす。requestId は AI の頼みを承認したとき (spec 05 D7) */
@@ -1154,11 +1178,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onMove={(from, to) => void moveTab(from, to)}
         onNew={() => void newNote()}
         previewOn={prefs.preview === 'split'}
-        onTogglePreview={() => {
-          // 閉じたら広げていたことは覚えない (spec 01 D34)
-          setPreviewMax(false);
-          setPrefs((p) => ({ ...p, preview: p.preview === 'split' ? 'off' : 'split' }));
-        }}
+        onTogglePreview={togglePreview}
         onSearch={() => {
           setShowSettings(false);
           hostRef.current?.toggleSearch();
@@ -1171,6 +1191,7 @@ export function App({ initialPrefs }: { initialPrefs: Prefs }) {
         onTabAction={onTabAction}
         canReopen={canReopen}
         ctrlS={prefs.ctrlS}
+        titleChars={prefs.tabTitleChars}
         onMenuOpenChange={setTabMenuOpen}
       />
       {!showSettings && (

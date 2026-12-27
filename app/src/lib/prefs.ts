@@ -24,6 +24,8 @@ export interface Prefs {
   lineNumbers: boolean;
   /** 半角空白・タブ・全角空白・改行に印を出すか (spec 01 D38) */
   whitespace: boolean;
+  /** タブの題を全角で何文字分まで出すか。2〜40 (spec 01 D39) */
+  tabTitleChars: number;
   preview: PreviewMode;
   /** エディタの幅の割合 (右のペインがあるとき)。0.2〜0.8 (spec 01 D16) */
   splitRatio: number;
@@ -74,6 +76,7 @@ const KEYS = {
   ruler: 'pugi.ruler',
   lineNumbers: 'pugi.line_numbers',
   whitespace: 'pugi.whitespace',
+  tabTitleChars: 'pugi.tab_title_chars',
   preview: 'pugi.preview',
   splitRatio: 'pugi.split_ratio',
   durations: 'pugi.durations',
@@ -97,6 +100,7 @@ export const DEFAULT_PREFS: Prefs = {
   ruler: true,
   lineNumbers: true,
   whitespace: false,
+  tabTitleChars: 14,
   preview: 'off',
   splitRatio: 0.5,
   durations: DURATIONS.map((d) => d.ms),
@@ -168,6 +172,15 @@ export function previewZoomStep(zoom: number, step: 1 | -1): number {
   return clampPreviewZoom(zoom + step * 10);
 }
 
+export const MIN_TAB_TITLE = 2;
+export const MAX_TAB_TITLE = 40;
+
+/** タブの題の文字数を 2〜40 の整数に寄せる。読めなければ 14 (spec 01 D39) */
+export function clampTabTitle(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_PREFS.tabTitleChars;
+  return Math.min(MAX_TAB_TITLE, Math.max(MIN_TAB_TITLE, Math.round(n)));
+}
+
 /** 仕切りの位置を 0.2〜0.8 に寄せ、小数 2 桁に丸める。読めなければ半分 */
 export function clampSplit(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_PREFS.splitRatio;
@@ -213,13 +226,14 @@ export function normalizePrefs(p: Prefs): Prefs {
     fontBase: clampFontSize(p.fontBase),
     fontFamily: p.fontFamily.trim(),
     previewZoom: clampPreviewZoom(p.previewZoom),
+    tabTitleChars: clampTabTitle(p.tabTitleChars),
     durations,
     languages,
     defaultLanguage,
   };
 }
 
-/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・行番号・空白の印・閉じたらしまう (D38)・プレビュー・仕切り・表示の言語は残す (spec 01 D25・spec 06)。
+/** 「既定に戻す」: 書体・文字サイズ・一覧・既定の言語・閉じたとき。テーマ・ルーラー・行番号・空白の印・閉じたらしまう (D38)・タブの題の文字数 (D39)・プレビュー・仕切り・表示の言語は残す (spec 01 D25・spec 06)。
  *  AI のタブの切り替えも残す (MCP の設定と同じく別に決めるもの — spec 03 D7) */
 export function resetPrefs(p: Prefs): Prefs {
   return {
@@ -228,6 +242,7 @@ export function resetPrefs(p: Prefs): Prefs {
     ruler: p.ruler,
     lineNumbers: p.lineNumbers,
     whitespace: p.whitespace,
+    tabTitleChars: p.tabTitleChars,
     // 閉じたらしまう (D38) も残す — 既定 (消す) に戻ると、閉じたタブが知らずに消える
     closeArchive: p.closeArchive,
     ctrlS: p.ctrlS,
@@ -268,6 +283,7 @@ export function loadPrefs(storage: Storage = localStorage): Prefs {
     ruler: ruler !== 'false',
     lineNumbers: storage.getItem(KEYS.lineNumbers) !== 'false',
     whitespace: storage.getItem(KEYS.whitespace) === 'true',
+    tabTitleChars: clampTabTitle(Number.parseInt(storage.getItem(KEYS.tabTitleChars) ?? '', 10)),
     preview: preview === 'split' ? 'split' : 'off',
     splitRatio: split === null ? DEFAULT_PREFS.splitRatio : clampSplit(Number.parseFloat(split)),
     durations: parseList(storage.getItem(KEYS.durations), DEFAULT_PREFS.durations, Number),
@@ -293,6 +309,7 @@ export function savePrefs(p: Prefs, storage: Storage = localStorage): void {
   storage.setItem(KEYS.ruler, p.ruler ? 'true' : 'false');
   storage.setItem(KEYS.lineNumbers, p.lineNumbers ? 'true' : 'false');
   storage.setItem(KEYS.whitespace, p.whitespace ? 'true' : 'false');
+  storage.setItem(KEYS.tabTitleChars, String(p.tabTitleChars));
   storage.setItem(KEYS.preview, p.preview);
   storage.setItem(KEYS.splitRatio, String(p.splitRatio));
   storage.setItem(KEYS.durations, p.durations.join(','));

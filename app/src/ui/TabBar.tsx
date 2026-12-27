@@ -4,7 +4,7 @@
 // Tauri は押した要素そのものに属性があるときだけ動かすので、タブとボタンには付けない
 // 右端に検索とプレビュー (spec 01 D21)。絵は lucide-react (使う絵だけが束に入る)
 // タブを右クリックか長押し (約 0.5 秒、動かしたら長押しにしない — ドラッグとぶつけない) でメニュー (spec 01 D26)
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Bot, BotOff, ChevronLeft, Flame, ChevronRight, Eye, Moon, Pin, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { CtrlSAction, Theme } from '../lib/prefs';
@@ -50,6 +50,8 @@ interface Props {
   ctrlS?: CtrlSAction;
   /** メニューが出ているか。App は Esc を先に取らないために使う */
   onMenuOpenChange(open: boolean): void;
+  /** 題を全角で何文字分まで出すか (spec 01 D39) */
+  titleChars: number;
 }
 
 /** 宛先付きタブの説明 (spec 07)。利用者は「あなた」 */
@@ -101,6 +103,7 @@ export function TabBar({
   canReopen,
   ctrlS = 'archive',
   onMenuOpenChange,
+  titleChars,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   /** タブがあふれているか。あふれたときだけ送りボタンを出す (spec 01 D21) */
@@ -155,12 +158,12 @@ export function TabBar({
   useEffect(() => {
     updateButtons();
     listRef.current?.querySelector('.tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-  }, [notes, activeId, updateButtons]);
+  }, [notes, activeId, titleChars, updateButtons]);
 
   const scrollBy = (dx: number) => listRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
 
   return (
-    <div className={`tabbar platform-${platform}`} data-tauri-drag-region>
+    <div className={`tabbar platform-${platform}`} style={{ '--tab-title-chars': String(titleChars) } as CSSProperties} data-tauri-drag-region>
       {overflow && (
         <button className="tab-scroll" disabled={!canLeft} onClick={() => scrollBy(-160)} title={t('tabBar.scrollLeft')} aria-label={t('tabBar.scrollLeft')}>
           <ChevronLeft size={15} aria-hidden="true" />
