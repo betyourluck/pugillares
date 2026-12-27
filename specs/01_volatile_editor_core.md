@@ -584,7 +584,7 @@ spec 02〜04（アーカイブ・MCP・フォーム）はこの上に載るの�
     初めは閉じを探す段で写しを替えたら、marked の控えが効かず長い段落で 2 乗の手間になった（1 段落 51,200 字で 3,235 ms → 写しを作る段に移して 212 ms）。
   - 保存: UiPrefs に `pugi.tab_title_chars`（data_contract v57）。
   - 実装（2026-12-27）: `preview/emphasis.ts`・`preview/select.ts`・`App.tsx`（`togglePreview`・キー）・`ui/TabBar.tsx`（`--tab-title-chars`）・`ui/SettingsPage.tsx`（`NumberInput`）・辞書 2 鍵。
-    テストは先に赤（太字 7 本・ほか 5 本）→ 緑。画面 250 本・型 0。Rust は触っていない。起動時間は D24 の版（v0.7.0 と同じ中身）と 4 組・7 回ずつで −48・+58・−54.5・−38.5 ms、見分けられない（bench/app-startup/results/20261227-d39-a〜d）。実行ファイル +1.5 KB（21.07 MB）。実機の確かめはまだ（とくに F10 — Windows では OS もメニューのキーとして使う）。
+    テストは先に赤（太字 7 本・ほか 5 本）→ 緑。画面 250 本・型 0。Rust は触っていない。起動時間は D24 の版（v0.7.0 と同じ中身）と 4 組・7 回ずつで −48・+58・−54.5・−38.5 ms、見分けられない（bench/app-startup/results/20261227-d39-a〜d）。実行ファイル +1.5 KB（21.07 MB）。利用者が実機で確かめた（2026-12-27）。
 
 ## 案（未裁定 — 2026-12-10 に Neo が示したもの）
 
