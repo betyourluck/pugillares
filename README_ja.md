@@ -41,7 +41,7 @@ AI（MCP）からも読み書きでき、AI が渡した JSON Schema は入力�
 
 [リリース](https://github.com/betyourluck/pugillares/releases) から入れ物を取ってきます。
 
-- Windows: `pugillares_x.y.z_x64-setup.exe`
+- Windows: `pugillares_x.y.z_x64_en-US.msi`
 - macOS: `pugillares_x.y.z_universal.dmg`
 
 **署名していません。** Windows では SmartScreen が「WindowsによってPCが保護されました」と出すので、「詳細情報」→「実行」で進みます。

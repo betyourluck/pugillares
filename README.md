@@ -41,7 +41,7 @@ The name comes from the wax tablets of ancient Rome (pugillares — a notebook y
 
 Download the installer from [Releases](https://github.com/betyourluck/pugillares/releases).
 
-- Windows: `pugillares_x.y.z_x64-setup.exe`
+- Windows: `pugillares_x.y.z_x64_en-US.msi`
 - macOS: `pugillares_x.y.z_universal.dmg`
 
 **The installers are not signed.** On Windows, SmartScreen shows "Windows protected your PC"; click "More info" → "Run anyway".
