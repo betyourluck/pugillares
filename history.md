@@ -316,3 +316,4 @@
 - 2026-12-27〜28 D40 を利用者が実機で確かめた（「リンク開けてるよ」）→ 241319f を push、ci・macos とも成功。v0.7.1 には入っていない。winget の PR（0.4.0）は検証済みのまま承認待ち。CLAUDE.md の古い版に残っていた「Latest」と現状の日付を直した。
 - 2027-01-02 winget の PR（0.4.0）が 2027-01-01 にマージされたのを見た。利用者「v0.7.2 を出す。D40 を入れた版を出します。winget の更新と README はその後です」→ 版を 6 か所で 0.7.2 にした。
 - 2027-01-02 16f9e71 とタグ v0.7.2 を push。ci・macos・配布の workflow が通り、MSI と universal dmg の下書き。リリースノートの案を利用者「公開する」→ 公開（Latest）。できた MSI を入れての確認はしていない。
+- 2027-01-02 利用者「PR まで進める」→ winget の 0.7.2 の下書きを作り `winget validate` を通し、Windows Sandbox で新規・0.4.0 からの更新・起動・削除を確かめ、フォークをそろえて [microsoft/winget-pkgs#525467](https://github.com/microsoft/winget-pkgs/pull/525467) を提出。README はマージの後。
